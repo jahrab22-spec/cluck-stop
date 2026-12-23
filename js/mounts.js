@@ -1,0 +1,151 @@
+// The seven things you can ride between worlds. Just the models: how each one plays is in voyage.js.
+import { THREE, Builder } from './gfx.js';
+
+const TAU = Math.PI * 2;
+
+/* ---------- things to ride. Each faces +x. seat: where the bird's toes go. tail: where the fox hangs on. ---------- */
+
+const group = (...parts) => { const g = new THREE.Group(); g.add(...parts); return g; };
+
+export const BUILD = {
+  plane() {
+    const b = new Builder();
+    b.add('ball', '#ef3b36', [0, 0, 0], [1.75, 0.46, 0.46]);
+    b.add('tube', '#ffcf1f', [1.42, 0, 0], [0.4, 0.42, 0.4], [0, 0, Math.PI / 2]);
+    b.add('ball', '#39405e', [1.72, 0, 0], [0.16, 0.16, 0.16]);
+    b.add('box', '#ffffff', [0.35, -0.24, 0], [0.86, 0.08, 4.1]);
+    b.add('box', '#ef3b36', [0.4, 0.98, 0], [0.86, 0.08, 4.5]);
+    for (const z of [-1.95, 1.95]) b.add('box', '#ffcf1f', [0.4, 0.985, z], [0.88, 0.085, 0.5]);
+    for (const z of [-1.4, -0.55, 0.55, 1.4]) b.add('tube', '#e8edf2', [0.4, 0.38, z], [0.035, 1.22, 0.035]);
+    b.add('box', '#ffffff', [-1.55, 0.1, 0], [0.5, 0.07, 1.5]);
+    b.add('box', '#ef3b36', [-1.6, 0.42, 0], [0.46, 0.7, 0.08], [0, 0, 0.25]);
+    for (const z of [-0.4, 0.4]) { b.add('tube', '#39405e', [0.6, -0.72, z], [0.2, 0.12, 0.2], [Math.PI / 2, 0, 0]); b.add('tube', '#e8edf2', [0.6, -0.5, z * 0.8], [0.03, 0.4, 0.03]); }
+    const prop = new Builder().add('box', '#7a4526', [0, 0, 0], [0.06, 1.7, 0.16]).add('box', '#7a4526', [0, 0, 0], [0.06, 0.16, 1.7]).mesh();
+    prop.position.set(1.86, 0, 0);
+    return { root: group(b.mesh(), prop), seat: [-0.42, 0.36, 0], tail: [-2.3, -0.1, 0], dock: [2.6, -0.5], update(t, go) { prop.rotation.x = t * (6 + go * 34); } };
+  },
+  /** The first stands on its own rock, just past the plank. The rest float, on a cloud. */
+  cannon(floating = false) {
+    const b = new Builder();
+    if (floating) for (const [x, y, z, s] of [[-0.7, -1.35, -0.5, 0.95], [0.6, -1.4, 0.6, 1.05], [0.1, -1.6, -0.9, 0.8], [-0.3, -1.55, 0.9, 0.85], [0.9, -1.45, -0.4, 0.75]]) b.add('blob', '#ffffff', [x, y, z], [s, s * 0.7, s]);
+    else { b.add('blob', '#c9523c', [0, -2.1, 0], [1.5, 1.3, 1.35]); b.add('blob', '#ac4034', [0.2, -3.3, 0.1], [0.95, 1.4, 0.9]); b.add('tube', '#ffcf6b', [0, -1.02, 0], [1.42, 0.22, 1.3]); }
+    const tilt = 0.62;
+    for (const [d, w, c] of [[-0.55, 0.66, '#2b3048'], [0.05, 0.62, '#39405e'], [0.65, 0.56, '#2b3048'], [1.25, 0.52, '#39405e'], [1.6, 0.64, '#ffcf1f']]) {
+      b.add('tube', c, [Math.cos(tilt) * d, Math.sin(tilt) * d, 0], [w, 0.62, w], [0, 0, tilt - Math.PI / 2]);
+    }
+    b.add('tube', '#11142a', [Math.cos(tilt) * 1.93, Math.sin(tilt) * 1.93, 0], [0.46, 0.03, 0.46], [0, 0, tilt - Math.PI / 2]);
+    b.add('ball', '#2b3048', [-Math.cos(tilt) * 0.9, -Math.sin(tilt) * 0.9, 0], [0.6, 0.6, 0.6]);
+    for (const z of [-0.72, 0.72]) { b.add('tube', '#b5652f', [0, -0.42, z], [0.55, 0.16, 0.55], [Math.PI / 2, 0, 0]); b.add('tube', '#ffcf1f', [0, -0.42, z * 1.1], [0.18, 0.1, 0.18], [Math.PI / 2, 0, 0]); }
+    const m = b.mesh();
+    const pop = { k: 0 };
+    return {
+      root: group(m), seat: [Math.cos(tilt) * 1.9 , Math.sin(tilt) * 1.9, 0], tail: [Math.cos(tilt) * 1.5, Math.sin(tilt) * 1.5, 0], dock: [3.1, -0.3], stays: true,
+      update(t, go, dt) { pop.k = Math.max(0, pop.k - dt * 3); m.scale.setScalar(1 + (go > 0 && go < 0.6 ? Math.sin(t * 70) * 0.02 : 0) + pop.k * 0.22); },
+      fire() { pop.k = 1; },
+    };
+  },
+  whale() {
+    const b = new Builder();
+    b.add('ball', '#6a63e8', [0.2, 0, 0], [2.35, 1.12, 1.22]);
+    b.add('ball', '#f3f0ff', [0.42, -0.26, 0], [2.02, 0.96, 1.08]);
+    b.add('ball', '#6a63e8', [-1.7, 0.14, 0], [1.2, 0.56, 0.56], [0, 0, -0.2]);
+    for (const z of [-1, 1]) {
+      b.add('ball', '#ffffff', [1.52, 0.12, z * 0.92], [0.2, 0.22, 0.12]);
+      b.add('ball', '#14203a', [1.6, 0.12, z * 1.0], [0.11, 0.13, 0.08]);
+      b.add('ball', '#ff9ccb', [1.2, -0.14, z * 1.06], [0.18, 0.1, 0.06]);
+    }
+    for (let k = 0; k < 5; k++) b.add('box', '#cfc9fa', [1.1 + k * 0.05, -0.72, -0.5 + k * 0.25], [1.5, 0.03, 0.04], [0, 0, 0.16]);
+    b.add('tube', '#443bb0', [0.75, 1.08, 0], [0.16, 0.08, 0.16]);
+    const fins = [-1, 1].map((z) => { const g = group(new Builder().add('ball', '#554bd0', [-0.15, 0, z * 0.6], [0.42, 0.1, 0.78], [0, z * 0.5, 0]).mesh()); g.position.set(0.6, -0.4, z * 1.0); return g; });
+    const fluke = group(new Builder().add('ball', '#554bd0', [-0.35, 0, 0.55], [0.42, 0.1, 0.72], [0, -0.6, 0]).add('ball', '#554bd0', [-0.35, 0, -0.55], [0.42, 0.1, 0.72], [0, 0.6, 0]).mesh());
+    fluke.position.set(-2.75, 0.36, 0);
+    return {
+      root: group(b.mesh(), fluke, ...fins), seat: [-0.25, 1.08, 0], tail: [-2.6, 0.5, 0], dock: [3.6, -2.35],
+      update(t, go) { const w = Math.sin(t * (2 + go * 4)); fluke.rotation.z = w * 0.55; fins.forEach((f, k) => { f.rotation.x = (k ? 1 : -1) * w * 0.5; }); },
+    };
+  },
+  dragon() {
+    const root = new THREE.Group();
+    const h = new Builder();
+    h.add('ball', '#e63946', [0, 0, 0], [0.72, 0.56, 0.6]);
+    h.add('box', '#e63946', [0.68, -0.1, 0], [0.76, 0.34, 0.6]);
+    h.add('box', '#ffcf1f', [0.6, -0.34, 0], [0.74, 0.12, 0.52]);
+    for (const z of [-1, 1]) {
+      h.add('ball', '#ffffff', [0.28, 0.34, z * 0.34], [0.2, 0.22, 0.17]);
+      h.add('ball', '#14203a', [0.4, 0.36, z * 0.38], [0.1, 0.12, 0.1]);
+      h.add('spike', '#ffcf1f', [-0.3, 0.72, z * 0.3], [0.1, 0.7, 0.1], [z * 0.2, 0, 0.7]);
+      h.add('ball', '#ffcf1f', [1.0, 0.1, z * 0.17], [0.09, 0.07, 0.08]);
+      h.add('tube', '#ffcf1f', [0.7, -0.05, z * 0.62], [0.03, 1.0, 0.03], [z * 1.2, 0, 0.9]);
+      h.add('ball', '#ff8a3d', [-0.45, 0.1, z * 0.5], [0.4, 0.3, 0.14], [0, z * -0.5, 0]);
+    }
+    const head = h.mesh();
+    head.position.set(1.3, 0.35, 0);
+    const parts = Array.from({ length: 9 }, (_, k) => {
+      const w = 0.5 * (1 - k * 0.07);
+      const s = new Builder().add('ball', k % 2 ? '#e63946' : '#ff5a4d', [0, 0, 0], [0.56, w, w]).add('ball', '#ffcf1f', [0, -0.14, 0], [0.5, w * 0.82, w * 0.82]).add('spike', '#ffcf1f', [-0.05, w + 0.1, 0], [0.13, 0.34, 0.05]);
+      if (k === 1 || k === 5) for (const z of [-1, 1]) s.add('tube', '#e63946', [0.1, -w * 0.9, z * 0.3], [0.09, 0.4, 0.09]).add('ball', '#ffcf1f', [0.16, -w * 0.9 - 0.2, z * 0.3], [0.14, 0.08, 0.12]);
+      if (k === 8) s.add('spike', '#ff8a3d', [-0.6, 0.05, 0], [0.24, 0.8, 0.1], [0, 0, Math.PI / 2]);
+      return s.mesh();
+    });
+    root.add(head, ...parts);
+    const wave = (t, k) => Math.sin(t * 5.5 - k * 0.75) * 0.13 * (1 + k * 0.28);
+    const self = {
+      sway: null, // where the head was a moment ago, so the body follows it round
+      root, seat: [-0.1, 0.62, 0], tail: [-5.2, 0, 0], dock: [3.2, -1.1],
+      update(t) {
+        head.position.y = 0.35 + wave(t, -1); head.rotation.z = Math.sin(t * 5.5) * 0.08;
+        parts.forEach((p, k) => { p.position.set(0.55 - k * 0.68, wave(t, k), Math.sin(t * 2.3 - k * 0.5) * 0.09 * k + (self.sway?.(k) ?? 0)); });
+        self.seat[1] = 0.5 + wave(t, 1); self.tail[1] = wave(t, 8); self.tail[2] = self.sway?.(8) ?? 0;
+      },
+    };
+    return self;
+  },
+  rocket() {
+    const b = new Builder(), Q = Math.PI / 2;
+    b.add('tube', '#ffffff', [0, 0, 0], [0.62, 2.5, 0.62], [0, 0, Q]);
+    b.add('cone', '#ef3b36', [1.75, 0, 0], [0.62, 1.05, 0.62], [0, 0, -Q]);
+    for (const x of [0.95, -0.95]) b.add('tube', '#ef3b36', [x, 0, 0], [0.64, 0.2, 0.64], [0, 0, Q]);
+    b.add('tube', '#39405e', [-1.38, 0, 0], [0.46, 0.3, 0.46], [0, 0, Q]);
+    for (let k = 0; k < 4; k++) { const a = k * Q + Q / 2; b.add('box', '#ef3b36', [-1.08, Math.cos(a) * 0.86, Math.sin(a) * 0.86], [0.8, 0.62, 0.1], [a, 0, 0]); }
+    for (const z of [-1, 1]) { b.add('tube', '#ffcf1f', [0.35, 0.05, z * 0.58], [0.3, 0.12, 0.3], [Q, 0, 0]); b.add('tube', '#7fd6f7', [0.35, 0.05, z * 0.61], [0.22, 0.12, 0.22], [Q, 0, 0]); }
+    const flame = new Builder().add('cone', '#ff7a1c', [-0.6, 0, 0], [0.42, 1.3, 0.42], [0, 0, Q]).add('cone', '#ffe066', [-0.42, 0, 0], [0.26, 0.9, 0.26], [0, 0, Q]).mesh({ cast: false, receive: false });
+    flame.position.set(-1.5, 0, 0);
+    return { root: group(b.mesh(), flame), seat: [-0.05, 0.6, 0], tail: [-1.5, 0.75, 0], dock: [2.7, -0.75], shiver: 0.05, update(t, go) { flame.scale.set(0.15 + go * (1.1 + Math.sin(t * 60) * 0.3), 0.6 + go * 0.5, 0.6 + go * 0.5); } };
+  },
+  comet() {
+    const star = new THREE.Group();
+    // Five points lying flat, so it can be stood on like a surfboard.
+    const s = new Builder();
+    s.add('ball', '#ffd21f', [0, 0, 0], [0.8, 0.2, 0.8]);
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * TAU, c = Math.cos(a), z = Math.sin(a), n = 0.62;
+      const tip = [c * 1.75, 0, z * 1.75], l = [-z * n + c * 0.45, 0, c * n + z * 0.45], q = [z * n + c * 0.45, 0, -c * n + z * 0.45], up = [c * 0.4, 0.2, z * 0.4], dn = [c * 0.4, -0.2, z * 0.4];
+      s.tri(l, tip, up, '#ffe66b'); s.tri(tip, q, up, '#ffc61a'); s.tri(tip, l, dn, '#ffb400'); s.tri(q, tip, dn, '#ffb400');
+    }
+    star.add(s.mesh());
+    const tail = new Builder();
+    for (let k = 0; k < 8; k++) tail.add('blob', ['#ffffff', '#ffe9a3', '#9fe6ff', '#7bb8ff'][k % 4], [-1.5 - k * 0.72, -0.12, Math.sin(k * 2.1) * 0.3], 0.38 - k * 0.04);
+    const trail = tail.mesh({ cast: false });
+    return { root: group(star, trail), seat: [0, 0.2, 0], tail: [-1.9, 0.25, 0], dock: [2.7, -0.55], update(t, go) { star.rotation.y = t * (0.8 + go * 2.4); trail.scale.set(0.25 + go, 1, 1); trail.visible = go > 0.02; } };
+  },
+  phoenix() {
+    const b = new Builder();
+    b.add('ball', '#ff6a1c', [0, 0, 0], [1.15, 0.52, 0.52]);
+    b.add('ball', '#ffb01f', [0.25, -0.12, 0], [0.86, 0.44, 0.44]);
+    b.add('tube', '#ff6a1c', [1.15, 0.38, 0], [0.2, 0.9, 0.2], [0, 0, -0.75]);
+    b.add('ball', '#ff6a1c', [1.55, 0.72, 0], [0.34, 0.3, 0.29]);
+    b.add('cone', '#ffcf1f', [1.98, 0.68, 0], [0.13, 0.42, 0.13], [0, 0, -Math.PI / 2]);
+    for (const z of [-1, 1]) { b.add('ball', '#ffffff', [1.7, 0.82, z * 0.2], [0.1, 0.11, 0.08]); b.add('ball', '#3b1020', [1.76, 0.82, z * 0.23], [0.05, 0.065, 0.05]); }
+    for (let k = 0; k < 3; k++) b.add('spike', k % 2 ? '#ffcf1f' : '#ff3b1c', [1.38 - k * 0.14, 1.04 + k * 0.02, 0], [0.08, 0.5, 0.06], [0, 0, 0.6 + k * 0.35]);
+    for (let k = 0; k < 5; k++) b.add('ball', ['#ff3b1c', '#ffb01f', '#ffe066'][k % 3], [-1.75, 0.02, (k - 2) * 0.2], [0.95, 0.07, 0.13], [0, (k - 2) * 0.2, 0.1]);
+    const wings = [-1, 1].map((z) => {
+      const w = new Builder();
+      w.add('ball', '#ff6a1c', [0, 0, z * 0.8], [0.52, 0.09, 0.95]);
+      for (let k = 0; k < 5; k++) w.add('ball', ['#ffb01f', '#ff3b1c', '#ffe066'][k % 3], [-0.35 - k * 0.03, -0.01, z * (0.75 + k * 0.34)], [0.62 - k * 0.04, 0.06, 0.2], [0, z * (0.15 + k * 0.12), 0]);
+      const g = group(w.mesh());
+      g.position.set(0.25, 0.22, z * 0.36);
+      return g;
+    });
+    return { root: group(b.mesh(), ...wings), seat: [-0.25, 0.48, 0], tail: [-2.4, 0.1, 0], dock: [3, -0.9], update(t, go) { const k = Math.sin(t * (4 + go * 5)); wings[0].rotation.x = 0.25 + k * 0.6; wings[1].rotation.x = -wings[0].rotation.x; } };
+  },
+};

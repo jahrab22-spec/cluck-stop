@@ -1,0 +1,258 @@
+// The flock: every bird is assembled from the same parts with different settings.
+import { THREE, Builder } from './gfx.js';
+
+export const FLOCK = [
+  { id: 'hen', name: 'Henrietta', at: 0, line: 'Nerves of eggshell.', body: '#ffffff', wing: '#e9eef5', beak: '#ff9d1c', leg: '#ff9d1c', comb: '#f0352b', tail: 'fan', tailColor: '#ffffff' },
+  { id: 'rooster', name: 'Big Kev', at: 30, line: 'Thinks the cliff should move.', body: '#d9572b', wing: '#8f2f1c', beak: '#ffc21a', leg: '#ffc21a', comb: '#ff2a2a', bigComb: true, tail: 'plume', tailColor: '#14655a', chest: '#f6a53a' },
+  { id: 'duck', name: 'Sir Quacks', at: 80, line: 'Could fly. Forgot.', body: '#ffd52e', wing: '#f5bd12', beak: '#ff7d1a', leg: '#ff7d1a', bill: true, tail: 'flick', tailColor: '#ffd52e' },
+  { id: 'penguin', name: 'Slippy', at: 160, line: 'Finds ice relaxing.', body: '#2b3350', wing: '#1f263e', beak: '#ffa51f', leg: '#ffa51f', chest: '#ffffff', face: '#ffffff', tail: 'stub', tailColor: '#1f263e' },
+  { id: 'flamingo', name: 'Flo', at: 280, line: 'Stops on one leg. Shows off.', body: '#ff7fae', wing: '#ff5b96', beak: '#2e2733', leg: '#ff5b96', neck: 0.42, legs: 0.25, tail: 'flick', tailColor: '#ff5b96', small: true },
+  { id: 'turkey', name: 'Gravy', at: 450, line: 'Has nothing left to lose.', body: '#7c4a33', wing: '#5f3524', beak: '#ffc861', leg: '#e88b3c', comb: '#ff4b3e', tail: 'wheel', tailColor: '#e07a2d', head: '#6fb7d6' },
+  { id: 'robot', name: 'CL-UK 3000', at: 700, line: 'Calculated it. Still fell.', body: '#b8c6d6', wing: '#8093a8', beak: '#ffcf1f', leg: '#5d6d80', comb: '#22d3c5', tail: 'antenna', tailColor: '#22d3c5', eye: '#22d3c5', boxy: true },
+  { id: 'golden', name: 'The Goose', at: 1000, line: 'Worth more than you.', body: '#ffcb1f', wing: '#f2ab00', beak: '#ff7d1a', leg: '#ff7d1a', neck: 0.3, bill: true, tail: 'flick', tailColor: '#ffe37a', crown: true, chest: '#ffe37a' },
+];
+export const birdById = (id) => FLOCK.find((b) => b.id === id) ?? FLOCK[0];
+
+const S = 1.12; // overall size
+
+export function makeBird(id) {
+  const c = birdById(id);
+  const root = new THREE.Group();
+  const lean = new THREE.Group(); // pivots at the toes
+  const body = new THREE.Group();
+  const head = new THREE.Group();
+  root.add(lean);
+  lean.add(body);
+  root.scale.setScalar(S);
+
+  const legLen = 0.27 + (c.legs ?? 0);
+  const neck = c.neck ?? 0;
+  const k = c.small ? 0.84 : 1;
+  const main = c.boxy ? 'box' : 'ball';
+  const bs = c.boxy ? [0.72, 0.62, 0.62] : [0.45 * k, 0.4 * k, 0.38 * k];
+
+  const b = new Builder();
+  b.add(main, c.body, [0, 0.33 * k, 0], bs, [0, 0, 0.18]);
+  if (c.chest) b.add('ball', c.chest, [0.12, 0.3 * k, 0], [0.37 * k, 0.33 * k, 0.33 * k], [0, 0, 0.2]);
+  if (!c.boxy) b.add('ball', c.body, [0.19, 0.58 * k, 0], [0.25 * k, 0.32, 0.26 * k], [0, 0, -0.35]);
+  if (neck) b.add('tube', c.body, [0.27, 0.7 + neck / 2, 0], [0.095, neck + 0.3, 0.095], [0, 0, -0.06]);
+  if (c.boxy) {
+    b.add('tube', '#ffcf1f', [0.37, 0.4, 0], [0.11, 0.04, 0.11], [0, 0, Math.PI / 2]);
+    for (const z of [-0.2, 0.2]) b.add('ball', '#5d6d80', [-0.34, 0.5, z], 0.045);
+  }
+  // The tail is its own piece, because the fox can bite it off.
+  const hull = b.mesh();
+  const t = c.tailColor;
+  const plume = new Builder();
+  if (c.tail === 'fan') for (const [z, h] of [[-0.13, 0.27], [0, 0.35], [0.13, 0.27]]) plume.add('ball', t, [-0.43, 0.6, z], [0.12, h, 0.08], [z * 2, 0, 0.75]);
+  if (c.tail === 'plume') for (let q = 0; q < 5; q++) plume.add('ball', q % 2 ? '#0f4d5a' : t, [-0.5 - q * 0.035, 0.76 - q * 0.1, (q % 2 ? 0.07 : -0.05)], [0.1, 0.44 - q * 0.03, 0.06], [0, 0, 0.55 + q * 0.22]);
+  if (c.tail === 'flick') plume.add('cone', t, [-0.47 * k, 0.5 * k, 0], [0.15, 0.34, 0.17], [0, 0, 0.95]);
+  if (c.tail === 'stub') plume.add('cone', t, [-0.42, 0.2, 0], [0.13, 0.26, 0.16], [0, 0, 1.7]);
+  if (c.tail === 'wheel') for (let q = -3; q <= 3; q++) {
+    plume.add('ball', t, [-0.4, 0.62 + Math.cos(q * 0.42) * 0.36, Math.sin(q * 0.42) * 0.5], [0.05, 0.34, 0.12], [q * 0.42, 0, 0]);
+    plume.add('ball', '#fff0cf', [-0.41, 0.62 + Math.cos(q * 0.42) * 0.62, Math.sin(q * 0.42) * 0.76], [0.045, 0.07, 0.085], [q * 0.42, 0, 0]);
+  }
+  if (c.tail === 'antenna') { plume.add('tube', '#5d6d80', [-0.42, 0.75, 0], [0.022, 0.42, 0.022], [0, 0, 0.4]); plume.add('ball', t, [-0.51, 0.97, 0], 0.075); }
+  const tailMesh = plume.mesh();
+  const sore = new Builder().add('ball', '#ff9db0', [-0.4 * k, 0.42 * k, 0], [0.13, 0.16, 0.17]).add('box', '#fff3d6', [-0.52 * k, 0.45 * k, 0], [0.03, 0.05, 0.19], [0.7, 0, 0]).add('box', '#fff3d6', [-0.52 * k, 0.45 * k, 0], [0.03, 0.05, 0.19], [-0.7, 0, 0]).mesh();
+  sore.visible = false;
+  body.add(hull, tailMesh, sore);
+
+  // Head
+  const h = new Builder();
+  const hc = c.head ?? c.body;
+  h.add(main, hc, [0, 0, 0], c.boxy ? [0.46, 0.4, 0.46] : 0.265);
+  if (c.face) h.add('ball', c.face, [0.07, -0.02, 0], [0.225, 0.2, 0.235]);
+  if (c.bill) h.add('ball', c.beak, [0.31, -0.055, 0], [0.19, 0.05, 0.13]);
+  else if (c.id === 'flamingo') { h.add('ball', '#ffe3ec', [0.27, -0.04, 0], [0.1, 0.07, 0.07]); h.add('cone', c.beak, [0.37, -0.12, 0], [0.065, 0.18, 0.065], [0, 0, Math.PI + 0.35]); }
+  else h.add('cone', c.beak, [0.33, -0.04, 0], [0.095, 0.22, 0.1], [0, 0, -Math.PI / 2]);
+  if (c.comb) {
+    const m = c.bigComb ? 1.45 : 1;
+    for (const [x, y, r] of [[-0.12, 0.25, 0.075], [0, 0.29, 0.095], [0.12, 0.26, 0.075]]) h.add(c.boxy ? 'box' : 'ball', c.comb, [x, y + (m - 1) * 0.08, 0], [r * m * (c.boxy ? 1.4 : 1), r * 1.25 * m, 0.055 * m]);
+    h.add('ball', c.comb, [0.24, -0.2, 0], [0.06, 0.1 * m, 0.06]);
+  }
+  if (c.crown) {
+    h.add('tube', '#ff4b6e', [0, 0.28, 0], [0.15, 0.1, 0.15]);
+    for (let q = 0; q < 5; q++) h.add('cone', '#ff4b6e', [Math.cos(q * 1.257) * 0.12, 0.38, Math.sin(q * 1.257) * 0.12], [0.045, 0.14, 0.045]);
+  }
+  head.add(h.mesh());
+  const eyes = [];
+  for (const z of [-1, 1]) {
+    const e = new THREE.Group();
+    const w = new Builder().add('ball', '#ffffff', [0, 0, 0], [0.1, 0.11, 0.075]).mesh({ receive: false, cast: false });
+    const p = new Builder().add('ball', c.eye ?? '#1d1626', [0.055, 0, z * 0.035], [0.055, 0.062, 0.05]).mesh({ receive: false, cast: false });
+    e.add(w, p);
+    e.position.set(0.15, 0.065, z * 0.19);
+    head.add(e);
+    eyes.push({ e, p });
+  }
+  head.position.set(0.31, (neck ? 0.86 + neck : 0.9 * (c.small ? 0.94 : 1)), 0);
+  body.add(head);
+
+  // Wings and legs pivot at the shoulder and hip.
+  const wings = [-1, 1].map((z) => {
+    const g = new THREE.Group();
+    const w = new Builder();
+    w.add(main, c.wing, [-0.1, -0.13, z * 0.02], c.boxy ? [0.42, 0.3, 0.07] : [0.27 * k, 0.2 * k, 0.07], [0, 0, 0.3]);
+    g.add(w.mesh());
+    g.position.set(0.02, 0.47 * k, z * 0.35 * k);
+    body.add(g);
+    return g;
+  });
+  const legs = [-1, 1].map((z) => {
+    const g = new THREE.Group();
+    const l = new Builder();
+    l.add('tube', c.leg, [0, -legLen / 2, 0], [0.036, legLen, 0.036]);
+    for (const q of [-0.5, 0, 0.5]) l.add('ball', c.leg, [0.08, -legLen + 0.022, q * 0.12], [0.11, 0.028, 0.034], [0, -q, 0]);
+    g.add(l.mesh());
+    g.position.set(0, legLen, z * 0.15);
+    lean.add(g);
+    return g;
+  });
+
+  const st = { pose: 'idle', lean: 0, flap: 0, squash: 1, eye: 1, look: 0, phase: 0, turn: 0, blink: 2 };
+  const ease = (a, b, r, dt) => a + (b - a) * (1 - Math.exp(-r * dt));
+
+  return {
+    root, id: c.id, info: c, state: st,
+    grow(k) { root.scale.setScalar(S * k); },
+    /** The fox takes the tail, a gold stop grows it back. */
+    tail(on) { tailMesh.visible = on; sore.visible = !on; },
+    /** pose: idle | run | skid | teeter | air | panic | cheer */
+    update(dt, t, pose, speed = 0) {
+      st.pose = pose;
+      let lean01 = 0, flap = 0, eye = 1, squash = 1, bob = 0, l0 = 0, l1 = 0, look = 0, nod = 0, roll = 0;
+      if (pose === 'idle') {
+        bob = Math.sin(t * 3.2) * 0.018; squash = 1 + Math.sin(t * 3.2) * 0.02;
+        nod = Math.sin(t * 0.9) > 0.86 ? -0.55 : 0; look = Math.sin(t * 0.7) * 0.35;
+      } else if (pose === 'run') {
+        st.phase += dt * (5 + speed * 2.5);
+        const p = st.phase;
+        l0 = Math.sin(p) * 1.05; l1 = -l0;
+        bob = Math.abs(Math.sin(p)) * 0.1; lean01 = -0.12 - speed * 0.022;
+        flap = 0.25 + Math.sin(p * 2) * 0.2 + speed * 0.03; nod = Math.sin(p * 2) * 0.12; eye = 1.05;
+      } else if (pose === 'skid') {
+        lean01 = 0.36 + Math.sin(t * 60) * 0.02; l0 = 0.72; l1 = 0.95; flap = 1.45 + Math.sin(t * 34) * 0.35; eye = 1.42; squash = 0.93; nod = -0.12;
+      } else if (pose === 'teeter') {
+        const w = Math.sin(t * 9.5);
+        lean01 = -0.2 + w * 0.24; l0 = 0.25 - w * 0.2; l1 = 0.1; flap = 1.55 + Math.sin(t * 42) * 0.75; eye = 1.55; nod = -0.2 - w * 0.2; roll = Math.sin(t * 6) * 0.08;
+      } else if (pose === 'air') {
+        flap = 1.3 + Math.sin(t * 40) * 0.8; l0 = -0.5; l1 = -0.8; lean01 = -0.08; squash = 1.05;
+      } else if (pose === 'slam') { // wings in, feet first
+        flap = 0.1; l0 = 0.5; l1 = 0.35; lean01 = 0.12; squash = 1.3; eye = 1.6; nod = -0.3;
+      } else if (pose === 'fly') { // superbird
+        flap = 1.35 + Math.sin(t * 24) * 0.35; l0 = -1.3; l1 = -1.45; lean01 = -1.0; eye = 1.35; nod = 0.7; squash = 1.05;
+      } else if (pose === 'ride') {
+        flap = 1.1 + Math.sin(t * 13) * 0.5; l0 = 0.35; l1 = -0.35; lean01 = -0.14 + Math.sin(t * 5) * 0.05; eye = 1.25; nod = Math.sin(t * 6) * 0.12; bob = Math.abs(Math.sin(t * 6.5)) * 0.05;
+      } else if (pose === 'panic') {
+        flap = 1.5 + Math.sin(t * 55) * 1; l0 = Math.sin(t * 32) * 1.1; l1 = -l0; eye = 1.7; look = 1.7; lean01 = 0.1;
+      } else if (pose === 'scared') { // frozen, looking back at the fox
+        look = 2.3; eye = 1.75; squash = 0.92 + Math.sin(t * 50) * 0.02; flap = 0.5 + Math.sin(t * 46) * 0.25; roll = Math.sin(t * 38) * 0.03; l0 = 0.15; l1 = -0.15; lean01 = -0.12;
+      } else if (pose === 'cheer') {
+        bob = Math.abs(Math.sin(t * 11)) * 0.26; flap = 1.5 + Math.sin(t * 30) * 0.5; squash = 1 + Math.sin(t * 22) * 0.06; look = 1.1; nod = 0.15;
+      }
+      const f = pose === 'run' ? 30 : 18;
+      st.lean = ease(st.lean, lean01, 14, dt);
+      st.flap = ease(st.flap, flap, 30, dt);
+      st.squash = ease(st.squash, squash, 16, dt);
+      st.eye = ease(st.eye, eye, 18, dt);
+      st.look = ease(st.look, look, 10, dt);
+      lean.rotation.z = st.lean;
+      lean.rotation.x = roll;
+      body.position.set(-0.05, legLen + bob, 0);
+      body.scale.set(1 / Math.sqrt(st.squash), st.squash, 1 / Math.sqrt(st.squash));
+      head.rotation.set(0, -st.look, ease(head.rotation.z, nod - st.lean * 0.6, 14, dt));
+      wings[0].rotation.x = ease(wings[0].rotation.x, st.flap, f, dt);
+      wings[1].rotation.x = -wings[0].rotation.x;
+      legs[0].rotation.z = ease(legs[0].rotation.z, l0, f, dt);
+      legs[1].rotation.z = ease(legs[1].rotation.z, l1, f, dt);
+      st.blink -= dt;
+      const shut = st.blink < 0.1 && st.eye < 1.2;
+      if (st.blink < 0) st.blink = 1.6 + (t % 1) * 2.4;
+      for (const { e } of eyes) e.scale.set(st.eye, shut ? 0.12 : st.eye, st.eye);
+    },
+    dispose() {
+      root.removeFromParent();
+      root.traverse((o) => o.geometry?.dispose());
+    },
+  };
+}
+
+export function makeFox() {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  const head = new THREE.Group();
+  const tail = new THREE.Group();
+  root.add(body);
+  const O = '#f47a20', D = '#3b2026', W = '#fff4e6';
+  const b = new Builder();
+  b.add('ball', O, [0, 0, 0], [0.62, 0.29, 0.28]);
+  b.add('ball', O, [0.36, 0.06, 0], [0.32, 0.32, 0.3]);
+  b.add('ball', W, [0.5, -0.05, 0], [0.24, 0.25, 0.22]);
+  body.add(b.mesh());
+  const h = new Builder();
+  h.add('ball', O, [0, 0, 0], [0.31, 0.27, 0.33]);
+  h.add('cone', O, [0.33, -0.07, 0], [0.15, 0.36, 0.17], [0, 0, -Math.PI / 2 - 0.08]);
+  h.add('ball', W, [0.13, -0.12, 0.14], [0.22, 0.13, 0.15]);
+  h.add('ball', W, [0.13, -0.12, -0.14], [0.22, 0.13, 0.15]);
+  h.add('ball', D, [0.52, -0.09, 0], 0.062);
+  for (const z of [-1, 1]) {
+    h.add('spike', O, [-0.06, 0.31, z * 0.2], [0.13, 0.34, 0.11], [z * 0.2, 0, 0]);
+    h.add('spike', D, [-0.03, 0.4, z * 0.215], [0.075, 0.2, 0.07], [z * 0.2, 0, 0]);
+  }
+  head.add(h.mesh());
+  const lids = [];
+  for (const z of [-1, 1]) {
+    const e = new Builder().add('ball', '#ffffff', [0, 0, 0], [0.06, 0.08, 0.055]).add('ball', D, [0.036, 0, z * 0.015], [0.036, 0.045, 0.036]).mesh({ cast: false, receive: false });
+    e.position.set(0.23, 0.07, z * 0.15);
+    const brow = new Builder().add('box', D, [0, 0, 0], [0.04, 0.03, 0.11], [z * 0.45, 0, 0]).mesh({ cast: false, receive: false });
+    brow.position.set(0.25, 0.145, z * 0.15);
+    head.add(e, brow);
+    lids.push(e);
+  }
+  head.position.set(0.66, 0.3, 0);
+  body.add(head);
+  tail.add(new Builder().add('ball', O, [-0.36, 0.05, 0], [0.42, 0.19, 0.19]).add('ball', W, [-0.7, 0.06, 0], [0.19, 0.15, 0.15]).mesh());
+  tail.position.set(-0.52, 0.08, 0);
+  body.add(tail);
+  const legs = [[0.38, -0.17], [0.38, 0.17], [-0.38, -0.17], [-0.38, 0.17]].map(([x, z]) => {
+    const g = new THREE.Group();
+    g.add(new Builder().add('tube', O, [0, -0.12, 0], [0.075, 0.26, 0.075]).add('ball', D, [0.03, -0.29, 0], [0.1, 0.08, 0.08]).mesh());
+    g.position.set(x, 0.36, z);
+    root.add(g);
+    return g;
+  });
+  const st = { phase: 0 };
+  const ease = (a, b2, r, dt) => a + (b2 - a) * (1 - Math.exp(-r * dt));
+  root.scale.setScalar(1.12);
+  return {
+    root,
+    /** pose: sleep | prowl | run | stalk | leap | flop | brake | sulk | smug */
+    update(dt, t, pose, speed = 0) {
+      let by = 0.46, ry = 0, hn = 0, hy = 0, tl = Math.sin(t * 3) * 0.2, lids01 = 1, amp = 0, sq = 1;
+      if (pose === 'sleep') { by = 0.24; hn = -0.35; lids01 = 0.1; sq = 1 + Math.sin(t * 2) * 0.05; tl = 1.1; }
+      if (pose === 'prowl') { by = 0.38 + Math.sin(t * 5) * 0.015; hn = -0.12; amp = 0.28; st.phase += dt * 6; tl = Math.sin(t * 7) * 0.45; }
+      if (pose === 'run') { st.phase += dt * (6 + speed * 1.9); amp = 0.95; by = 0.46 + Math.abs(Math.sin(st.phase)) * 0.12; ry = Math.sin(st.phase) * 0.1; tl = Math.sin(st.phase) * 0.3; }
+      if (pose === 'brake') { by = 0.4; ry = 0.18; hn = 0.1; }
+      if (pose === 'sulk') { by = 0.42; hn = -0.1 + Math.sin(t * 12) * 0.05; hy = Math.sin(t * 5) * 0.35; tl = Math.sin(t * 14) * 0.5; }
+      if (pose === 'stalk') { by = 0.27; ry = -0.12; hn = 0.16; tl = Math.sin(t * 22) * 0.6; sq = 1 + Math.sin(t * 30) * 0.03; }
+      if (pose === 'flop') { by = 0.16; ry = -0.05; hn = -0.45 + Math.sin(t * 9) * 0.05; hy = Math.sin(t * 9) * 0.5; sq = 0.72; lids01 = 0.35; tl = 0; }
+      if (pose === 'leap') { by = 0.5; ry = 0.12; amp = 0; }
+      if (pose === 'smug') { by = 0.44; hn = 0.22; hy = 1.35; tl = Math.sin(t * 5) * 0.7; }
+      body.position.y = ease(body.position.y, by, 16, dt);
+      body.rotation.z = ease(body.rotation.z, ry, 14, dt);
+      body.scale.y = sq;
+      head.rotation.z = ease(head.rotation.z, hn, 10, dt);
+      head.rotation.y = ease(head.rotation.y, -hy, 10, dt);
+      tail.rotation.y = ease(tail.rotation.y, tl, 12, dt);
+      lids.forEach((l) => { l.scale.y = lids01; });
+      const p = st.phase;
+      const spread = pose === 'leap' ? 0.9 : pose === 'flop' ? 1.35 : pose === 'stalk' ? 0.8 : pose === 'brake' ? 0.6 : 0;
+      legs.forEach((g, i) => {
+        const front = i < 2;
+        const swing = amp ? Math.sin(p + (front ? 0 : Math.PI) + (i % 2) * 0.5) * amp : front ? spread : -spread * (pose === 'brake' ? -0.7 : 1);
+        g.rotation.z = ease(g.rotation.z, pose === 'sleep' ? 1.35 : swing, 26, dt);
+      });
+    },
+  };
+}

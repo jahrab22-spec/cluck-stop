@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cluck Stop</title>
+<meta name="claude:search" content="Cluck Stop is a one-touch arcade game of chicken in bright low-poly 3D. Hold to make a bird sprint along a floating ledge, let go to skid, and stop on the wooden plank before the drop. Water and ice stretch the slide, mud shortens it, trampolines launch you so you can slam down onto the plank, planks move or crumble, barriers and fog get in the way, giant corn makes the bird enormous, and feathers let you flap forward or save a fall. A streak of gold stops sets off gold fever. Every six ledges you ride to a new world on a biplane, a cannon shot, a whale, a dragon, a rocket, a shooting star or a phoenix. Worlds include a canyon, pirate ships at sea, blossom islands, snow, midnight and embers. Stop short and a fox catches you, overshoot and you fall. Barely reach the plank and the fox lunges, so you tap to dodge. A perfect stop earns a trick jump and a head start. It has Easy, Hard and 60-second Rush modes, goals, a daily challenge, corn to spend on birds and one-off power-ups, and dare links. Similar to hyper-casual timing games and Crossy Road in look.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="Hold to run. Let go to stop. Don't be too chicken. Don't be too cocky.">
+<meta name="theme-color" content="#2fb4ea">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cluck Stop">
+<meta property="og:title" content="Cluck Stop">
+<meta property="og:description" content="Hold to run. Let go to stop. Don't be too chicken. Don't be too cocky.">
+<meta property="og:image" content="https://jahrab22-spec.github.io/cluck-stop/icons/icon-512.png">
+<meta property="og:url" content="https://jahrab22-spec.github.io/cluck-stop/">
+<meta name="twitter:card" content="summary">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="home">
+<canvas id="game" tabindex="0" aria-label="Cluck Stop. Hold the screen or the space bar to run, let go to stop."></canvas>
+
+<div id="hud">
+  <div id="score">0</div>
+  <div id="under"></div>
+  <div id="feathers" aria-label="Feathers"><svg viewBox="0 0 24 24"><path d="M20 3C11 3 6 8 6 15l-3 6 1.600.600L7 17c7 0 12-5 13-14Z"/><path d="M7 17 15 8"/></svg><svg viewBox="0 0 24 24"><path d="M20 3C11 3 6 8 6 15l-3 6 1.600.600L7 17c7 0 12-5 13-14Z"/><path d="M7 17 15 8"/></svg><svg viewBox="0 0 24 24"><path d="M20 3C11 3 6 8 6 15l-3 6 1.600.600L7 17c7 0 12-5 13-14Z"/><path d="M7 17 15 8"/></svg></div>
+</div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-corn" viewBox="0 0 24 24"><path d="M12 1.500c3.600 2.500 5 6.500 5 11 0 5-2 9-5 9s-5-4-5-9c0-4.500 1.400-8.500 5-11Z" fill="#ffcf1f" stroke="#2a1a3a" stroke-width="2"/><path d="M12 22.500c-5 0-8.500-4-8.500-10 3.500 1 6.500 3.500 8.500 7 2-3.500 5-6 8.500-7 0 6-3.500 10-8.500 10Z" fill="#58bf3f" stroke="#2a1a3a" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-feather" viewBox="0 0 24 24"><path d="M20 3C11 3 6 8 6 15l-3 6 1.600.600L7 17c7 0 12-5 13-14Z" fill="#ffcf1f" stroke="#2a1a3a" stroke-width="2" stroke-linejoin="round"/><path d="M7 17 15 8" stroke="#2a1a3a" stroke-width="1.800"/></symbol>
+  <symbol id="i-magnet" viewBox="0 0 24 24"><path d="M4 3v9a8 8 0 0 0 16 0V3h-5v9a3 3 0 0 1-6 0V3Z" fill="#ef2f2a" stroke="#2a1a3a" stroke-width="2" stroke-linejoin="round"/><path d="M4 3h5v4H4ZM15 3h5v4h-5Z" fill="#fff" stroke="#2a1a3a" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-nap" viewBox="0 0 24 24"><path d="M14 3a9 9 0 1 0 7 13.500A8 8 0 0 1 14 3Z" fill="#b9a6ff" stroke="#2a1a3a" stroke-width="2" stroke-linejoin="round"/><path d="M16 4h5l-5 6h5" fill="none" stroke="#2a1a3a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-egg" viewBox="0 0 24 24"><path d="M12 2c4.500 0 8 6.500 8 11.500S16.500 22 12 22s-8-3.500-8-8.500S7.500 2 12 2Z" fill="#ffcf1f" stroke="#2a1a3a" stroke-width="2"/><path d="M8 10.500c.4-2 1.400-3.600 2.600-4.500" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></symbol>
+</svg>
+<div id="left"><div id="clock" aria-label="Time left"></div><div id="purse" aria-label="Corn this run"><svg viewBox="0 0 24 24"><use href="#i-corn"/></svg><b>0</b></div><div id="kit"></div></div>
+<div id="danger"></div>
+<div id="veil"></div>
+<div id="pops" aria-live="polite"></div>
+<div id="banner"></div>
+
+<section id="home">
+  <h1 aria-label="Cluck Stop"><span>CLUCK</span><b><i>STOP</i></b></h1>
+  <p id="dare"></p>
+  <p id="goal"></p>
+  <div id="hint"><svg viewBox="0 0 40 48" aria-hidden="true"><path d="M14 27V8a4 4 0 0 1 8 0v13l9 2.4c3 .8 5 3 4.600 6.200L34 38c-.6 4.500-4 7-8 7h-5c-3 0-5-1-7-3.600L5.500 31.500c-1.600-2-.4-5 2.200-5 1.200 0 2 .3 3 1.200Z" fill="#fff" stroke="#2a1a3a" stroke-width="2.600" stroke-linejoin="round"/></svg><p><b>Hold to run.</b> Let go to stop.</p></div>
+  <div id="modes" role="radiogroup" aria-label="Mode">
+    <button data-mode="easy" role="radio">Easy<small></small></button>
+    <button data-mode="hard" role="radio">Hard<small></small></button>
+    <button data-mode="rush" role="radio">Rush<small></small></button>
+  </div>
+  <p id="mode-line"></p>
+  <nav>
+    <button id="b-daily" class="btn"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2.600"/><path d="M3 10.500h18M8 2.500v4M16 2.500v4" stroke="currentColor" stroke-width="2.600" stroke-linecap="round"/></svg><span>Daily<small id="daily-tag"></small></span></button>
+    <button id="b-flock" class="btn"><svg viewBox="0 0 24 24"><use href="#i-corn"/></svg><span>Shop<small id="flock-tag"></small></span></button>
+    <button id="b-sfx" class="btn icon" aria-label="Sound effects"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Z" fill="currentColor"/><path class="wave" d="M16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"/></svg></button>
+    <button id="b-music" class="btn icon" aria-label="Music"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linejoin="round"/><circle cx="6.500" cy="18" r="3" fill="currentColor"/><circle cx="17.500" cy="16" r="3" fill="currentColor"/></svg></button>
+  </nav>
+</section>
+
+<section id="over" aria-live="polite">
+  <div class="card">
+    <h2 id="o-title"></h2>
+    <p id="o-why"></p>
+    <div id="o-main">
+      <div id="o-nums"></div>
+      <img id="o-photo" alt="Photo finish of your closest stop">
+    </div>
+    <div id="o-days"></div>
+    <div id="o-goal"></div>
+    <div id="o-next"></div>
+    <button id="b-again" class="btn big">Go again</button>
+    <div class="row">
+      <button id="b-share" class="btn">Dare a friend</button>
+      <button id="b-home" class="btn icon" aria-label="Home"><svg viewBox="0 0 24 24"><path d="M3 11.500 12 4l9 7.500V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1Z" fill="currentColor"/></svg></button>
+    </div>
+  </div>
+</section>
+
+<section id="flock">
+  <div class="card">
+    <header><h2>Shop</h2><p id="f-corn"><svg viewBox="0 0 24 24"><use href="#i-corn"/></svg><b>0</b></p><button id="b-close" class="btn icon" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="3.400" stroke-linecap="round"/></svg></button></header>
+    <div id="f-scroll">
+      <h3>For your next run</h3>
+      <div id="f-kit"></div>
+      <h3>Birds</h3>
+      <div id="f-list"></div>
+    </div>
+  </div>
+</section>
+<div id="coach"><svg viewBox="0 0 40 48" aria-hidden="true"><path d="M14 27V8a4 4 0 0 1 8 0v13l9 2.4c3 .8 5 3 4.600 6.200L34 38c-.6 4.500-4 7-8 7h-5c-3 0-5-1-7-3.600L5.500 31.500c-1.600-2-.4-5 2.200-5 1.200 0 2 .3 3 1.200Z" fill="#fff" stroke="#2a1a3a" stroke-width="2.600" stroke-linejoin="round"/></svg><b></b><b></b></div>
+<div id="toast" role="status"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
