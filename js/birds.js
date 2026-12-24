@@ -1,5 +1,6 @@
 // The flock: every bird is assembled from the same parts with different settings.
 import { THREE, Builder } from './gfx.js';
+import { makeHair, makeSwing, makeUp, makeEyes, setEye, dress, bustle, sleeve, boot, makeFlair } from './glam.js';
 
 export const FLOCK = [
   { id: 'hen', name: 'Henrietta', at: 0, line: 'Nerves of eggshell.', body: '#ffffff', wing: '#e9eef5', beak: '#ff9d1c', leg: '#ff9d1c', comb: '#f0352b', tail: 'fan', tailColor: '#ffffff' },
@@ -8,6 +9,8 @@ export const FLOCK = [
   { id: 'penguin', name: 'Slippy', at: 160, line: 'Finds ice relaxing.', body: '#2b3350', wing: '#1f263e', beak: '#ffa51f', leg: '#ffa51f', chest: '#ffffff', face: '#ffffff', tail: 'stub', tailColor: '#1f263e' },
   { id: 'flamingo', name: 'Flo', at: 280, line: 'Stops on one leg. Shows off.', body: '#ff7fae', wing: '#ff5b96', beak: '#2e2733', leg: '#ff5b96', neck: 0.42, legs: 0.25, tail: 'flick', tailColor: '#ff5b96', small: true },
   { id: 'turkey', name: 'Gravy', at: 450, line: 'Has nothing left to lose.', body: '#7c4a33', wing: '#5f3524', beak: '#ffc861', leg: '#e88b3c', comb: '#ff4b3e', tail: 'wheel', tailColor: '#e07a2d', head: '#6fb7d6' },
+  { id: 'glam', name: 'Pumpkin', at: 550, line: 'Never out of season.', body: '#ffdf3d', wing: '#ffdf3d', beak: '#ff8a2a', leg: '#ffdf3d', legs: 0.05, tail: 'bustle', tailColor: '#ffc527', glam: true, eye: ['#a5602a', '#4a2412'],
+    curl: ['#472419', '#eda547', '#1b0d10'], lid: ['#c4662a', '#ffdf3d'], lips: ['#b3134f', '#dd3f78'], blush: '#ff8a5c', jacket: ['#12a274', '#07694d'], skirt: ['#ffd93b', '#f7b81c'], trim: '#fff6dc', gold: '#ffbe2e', gem: '#1fc79a', bag: ['#07694d', '#ffbe2e'], bow: '#0f8a63', boots: ['#12a274', '#ffbe2e'] },
   { id: 'robot', name: 'CL-UK 3000', at: 700, line: 'Calculated it. Still fell.', body: '#b8c6d6', wing: '#8093a8', beak: '#ffcf1f', leg: '#5d6d80', comb: '#22d3c5', tail: 'antenna', tailColor: '#22d3c5', eye: '#22d3c5', boxy: true },
   { id: 'golden', name: 'The Goose', at: 1000, line: 'Worth more than you.', body: '#ffcb1f', wing: '#f2ab00', beak: '#ff7d1a', leg: '#ff7d1a', neck: 0.3, bill: true, tail: 'flick', tailColor: '#ffe37a', crown: true, chest: '#ffe37a' },
 ];
@@ -32,7 +35,7 @@ export function makeBird(id) {
   const bs = c.boxy ? [0.72, 0.62, 0.62] : [0.45 * k, 0.4 * k, 0.38 * k];
 
   const b = new Builder();
-  b.add(main, c.body, [0, 0.33 * k, 0], bs, [0, 0, 0.18]);
+  b.add(main, c.skirt?.[0] ?? c.body, [0, 0.33 * k, 0], bs, [0, 0, 0.18]); // under a gown it is a petticoat, for when she flips
   if (c.chest) b.add('ball', c.chest, [0.12, 0.3 * k, 0], [0.37 * k, 0.33 * k, 0.33 * k], [0, 0, 0.2]);
   if (!c.boxy) b.add('ball', c.body, [0.19, 0.58 * k, 0], [0.25 * k, 0.32, 0.26 * k], [0, 0, -0.35]);
   if (neck) b.add('tube', c.body, [0.27, 0.7 + neck / 2, 0], [0.095, neck + 0.3, 0.095], [0, 0, -0.06]);
@@ -40,6 +43,7 @@ export function makeBird(id) {
     b.add('tube', '#ffcf1f', [0.37, 0.4, 0], [0.11, 0.04, 0.11], [0, 0, Math.PI / 2]);
     for (const z of [-0.2, 0.2]) b.add('ball', '#5d6d80', [-0.34, 0.5, z], 0.045);
   }
+  if (c.glam) dress(b, c);
   // The tail is its own piece, because the fox can bite it off.
   const hull = b.mesh();
   const t = c.tailColor;
@@ -53,6 +57,7 @@ export function makeBird(id) {
     plume.add('ball', '#fff0cf', [-0.41, 0.62 + Math.cos(q * 0.42) * 0.62, Math.sin(q * 0.42) * 0.76], [0.045, 0.07, 0.085], [q * 0.42, 0, 0]);
   }
   if (c.tail === 'antenna') { plume.add('tube', '#5d6d80', [-0.42, 0.75, 0], [0.022, 0.42, 0.022], [0, 0, 0.4]); plume.add('ball', t, [-0.51, 0.97, 0], 0.075); }
+  if (c.tail === 'bustle') bustle(plume, c);
   const tailMesh = plume.mesh();
   const sore = new Builder().add('ball', '#ff9db0', [-0.4 * k, 0.42 * k, 0], [0.13, 0.16, 0.17]).add('box', '#fff3d6', [-0.52 * k, 0.45 * k, 0], [0.03, 0.05, 0.19], [0.7, 0, 0]).add('box', '#fff3d6', [-0.52 * k, 0.45 * k, 0], [0.03, 0.05, 0.19], [-0.7, 0, 0]).mesh();
   sore.visible = false;
@@ -64,6 +69,7 @@ export function makeBird(id) {
   h.add(main, hc, [0, 0, 0], c.boxy ? [0.46, 0.4, 0.46] : 0.265);
   if (c.face) h.add('ball', c.face, [0.07, -0.02, 0], [0.225, 0.2, 0.235]);
   if (c.bill) h.add('ball', c.beak, [0.31, -0.055, 0], [0.19, 0.05, 0.13]);
+  else if (c.glam) makeUp(h, c);
   else if (c.id === 'flamingo') { h.add('ball', '#ffe3ec', [0.27, -0.04, 0], [0.1, 0.07, 0.07]); h.add('cone', c.beak, [0.37, -0.12, 0], [0.065, 0.18, 0.065], [0, 0, Math.PI + 0.35]); }
   else h.add('cone', c.beak, [0.33, -0.04, 0], [0.095, 0.22, 0.1], [0, 0, -Math.PI / 2]);
   if (c.comb) {
@@ -76,8 +82,8 @@ export function makeBird(id) {
     for (let q = 0; q < 5; q++) h.add('cone', '#ff4b6e', [Math.cos(q * 1.257) * 0.12, 0.38, Math.sin(q * 1.257) * 0.12], [0.045, 0.14, 0.045]);
   }
   head.add(h.mesh());
-  const eyes = [];
-  for (const z of [-1, 1]) {
+  const eyes = c.glam ? makeEyes(head, c) : [];
+  if (!c.glam) for (const z of [-1, 1]) {
     const e = new THREE.Group();
     const w = new Builder().add('ball', '#ffffff', [0, 0, 0], [0.1, 0.11, 0.075]).mesh({ receive: false, cast: false });
     const p = new Builder().add('ball', c.eye ?? '#1d1626', [0.055, 0, z * 0.035], [0.055, 0.062, 0.05]).mesh({ receive: false, cast: false });
@@ -88,12 +94,15 @@ export function makeBird(id) {
   }
   head.position.set(0.31, (neck ? 0.86 + neck : 0.9 * (c.small ? 0.94 : 1)), 0);
   body.add(head);
+  const swing = c.glam ? makeSwing() : null, flair = c.glam ? makeFlair() : null;
+  if (c.glam) head.add(makeHair(c));
 
   // Wings and legs pivot at the shoulder and hip.
   const wings = [-1, 1].map((z) => {
     const g = new THREE.Group();
     const w = new Builder();
-    w.add(main, c.wing, [-0.1, -0.13, z * 0.02], c.boxy ? [0.42, 0.3, 0.07] : [0.27 * k, 0.2 * k, 0.07], [0, 0, 0.3]);
+    if (c.glam) sleeve(w, c, z);
+    else w.add(main, c.wing, [-0.1, -0.13, z * 0.02], c.boxy ? [0.42, 0.3, 0.07] : [0.27 * k, 0.2 * k, 0.07], [0, 0, 0.3]);
     g.add(w.mesh());
     g.position.set(0.02, 0.47 * k, z * 0.35 * k);
     body.add(g);
@@ -102,8 +111,9 @@ export function makeBird(id) {
   const legs = [-1, 1].map((z) => {
     const g = new THREE.Group();
     const l = new Builder();
-    l.add('tube', c.leg, [0, -legLen / 2, 0], [0.036, legLen, 0.036]);
-    for (const q of [-0.5, 0, 0.5]) l.add('ball', c.leg, [0.08, -legLen + 0.022, q * 0.12], [0.11, 0.028, 0.034], [0, -q, 0]);
+    if (c.glam) boot(l, c, legLen);
+    else l.add('tube', c.leg, [0, -legLen / 2, 0], [0.036, legLen, 0.036]);
+    if (!c.glam) for (const q of [-0.5, 0, 0.5]) l.add('ball', c.leg, [0.08, -legLen + 0.022, q * 0.12], [0.11, 0.028, 0.034], [0, -q, 0]);
     g.add(l.mesh());
     g.position.set(0, legLen, z * 0.15);
     lean.add(g);
@@ -151,6 +161,8 @@ export function makeBird(id) {
       } else if (pose === 'cheer') {
         bob = Math.abs(Math.sin(t * 11)) * 0.26; flap = 1.5 + Math.sin(t * 30) * 0.5; squash = 1 + Math.sin(t * 22) * 0.06; look = 1.1; nod = 0.15;
       }
+      const sass = flair?.(dt, pose);
+      if (sass) { look += (sass.look - look) * sass.on; nod += (sass.nod - nod) * sass.on; flap += sass.arm * 0.45; }
       const f = pose === 'run' ? 30 : 18;
       st.lean = ease(st.lean, lean01, 14, dt);
       st.flap = ease(st.flap, flap, 30, dt);
@@ -169,7 +181,12 @@ export function makeBird(id) {
       st.blink -= dt;
       const shut = st.blink < 0.1 && st.eye < 1.2;
       if (st.blink < 0) st.blink = 1.6 + (t % 1) * 2.4;
-      for (const { e } of eyes) e.scale.set(st.eye, shut ? 0.12 : st.eye, st.eye);
+      if (!sass) { for (const { e } of eyes) e.scale.set(st.eye, shut ? 0.12 : st.eye, st.eye); return; }
+      // Heavy lids when she is at ease, wide open when she isn't.
+      for (let k = 0; k < 2; k++) setEye(eyes[k], 1 + (st.eye - 1) * 0.5, shut || (sass.wink && k) ? 0 : 1.22 + (st.eye - 1) * 1.6);
+      body.rotation.x = sass.hip; head.rotation.x = -sass.hip * 1.3;
+      wings[1].rotation.x -= sass.arm * 2.2; // one hand in her hair
+      swing.update(dt, head, root.scale.x);
     },
     dispose() {
       root.removeFromParent();

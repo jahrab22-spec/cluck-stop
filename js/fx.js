@@ -81,6 +81,10 @@ export function makeFx(scene) {
     trail(x, y, z, color, size = 0.2, life = 0.7, spread = 0.2) {
       spawn({ x: x + R(-spread, spread), y: y + R(-spread, spread), z: z + R(-spread, spread), vx: R(-1, 1), vy: R(-0.5, 0.8), vz: R(-1, 1), size: size * R(0.7, 1.3), life: life * R(0.7, 1.2), color, drag: 1.5, grow: 0.6 });
     },
+    /** Petals, sparks or snow hanging in the air ahead, for flying through. */
+    drift(p, n, color) {
+      for (let i = 0; i < n; i++) { const a = R(0, 6.283), d = R(1.8, 6); spawn({ x: p.x + R(6, 40), y: p.y + 0.6 + Math.sin(a) * d, z: p.z + Math.cos(a) * d, vx: R(-2, 1), vy: R(-0.6, 0.8), vz: R(-1, 1), size: R(0.1, 0.2), sx: 1.4, sy: 0.3, sz: 0.7, life: R(1.2, 2.2), color: i % 4 ? color : '#ffffff', drag: 0.4, sway: R(1, 4) }); }
+    },
     puff(x, y, z, n, color = '#ffffff', power = 1) {
       for (let i = 0; i < n; i++) {
         const a = R(0, 6.283);

@@ -1,42 +1,44 @@
 // Ledges, scenery, planks and clouds.
 import { THREE, Builder, SHAPES, paintInstanced } from './gfx.js';
-import { heightAt, gateDrop, PAD_HEIGHT } from './physics.js';
+import { heightAt, gateDrop, PAD_HEIGHT, SEESAW_TILT } from './physics.js';
+import { WORLD } from './levels.js';
 import { hashString, makeRng } from './rng.js';
+import { makeGear, gearCuts, gearLane, gearNear } from './gear.js';
 
 export const BACK = -3.2; // where each ledge starts, behind the bird
 export const GAP = 2.3;
 const HALF = 1.5;
 const LANE = 1.22;
 
-export const WORLD = 6; // ledges in each world
+export { WORLD };
 
 export const BIOMES = [
   {
-    name: 'Meadow', sky: ['#2fb4ea', '#c3f4e4'], sun: '#fff6cf',
+    name: 'Meadow', sky: ['#2fb4ea', '#c3f4e4'], sun: '#fff6cf', dusk: ['#5a78d6', '#ffc58f', '#ffe08a'],
     top: ['#93d94a', '#84cc3d'], lip: '#57a32a', rock: ['#d08a57', '#b96f44', '#e3a873'], scene: 'meadow',
   },
   {
-    name: 'Canyon', sky: ['#ff7a4d', '#ffe09a'], sun: '#fff3c4',
+    name: 'Canyon', sky: ['#ff7a4d', '#ffe09a'], sun: '#fff3c4', dusk: ['#a83f6b', '#ffab6b', '#ffd27a'],
     top: ['#ffcf6b', '#f8c055'], lip: '#dd9434', rock: ['#c9523c', '#ac4034', '#e2744f'], scene: 'canyon',
   },
   {
-    name: 'High Seas', sky: ['#1aa3e8', '#e6fbff'], sun: '#fffbe0',
+    name: 'High Seas', sky: ['#1aa3e8', '#e6fbff'], sun: '#fffbe0', dusk: ['#3f6fd0', '#ffd9a0', '#ffe39a'],
     top: ['#ecd2a0', '#e0c48e'], lip: '#fff3d6', rock: ['#8e4726', '#73361c', '#a35730'], scene: 'sea',
   },
   {
-    name: 'Blossom', sky: ['#f56f9f', '#ffe7dc'], sun: '#ffffff',
+    name: 'Blossom', sky: ['#f56f9f', '#ffe7dc'], sun: '#ffffff', dusk: ['#8f5fc4', '#ffc2b0', '#fff0c4'],
     top: ['#b6e07c', '#a7d56c'], lip: '#74ad4c', rock: ['#9a7396', '#836083', '#b58fae'], scene: 'blossom',
   },
   {
-    name: 'Snowline', sky: ['#3d7fd9', '#d9f1ff'], sun: '#ffffff',
+    name: 'Snowline', sky: ['#3d7fd9', '#d9f1ff'], sun: '#ffffff', dusk: ['#4b55b8', '#f3cfe6', '#ffe9d0'],
     top: ['#c4dff2', '#b0d2ec'], lip: '#86b4d8', rock: ['#6d87b5', '#5b739f', '#8aa3cc'], scene: 'snow',
   },
   {
-    name: 'Midnight', sky: ['#10153f', '#4a5cc0'], sun: '#fff9dc',
+    name: 'Midnight', sky: ['#10153f', '#4a5cc0'], sun: '#fff9dc', dusk: ['#2a2468', '#b36bb8', '#fff0c0'], // here, the first light
     top: ['#45b39d', '#3aa28d'], lip: '#27786c', rock: ['#514f97', '#413f7e', '#6a68b4'], scene: 'night',
   },
   {
-    name: 'Ember', sky: ['#4a1030', '#ff6b3d'], sun: '#ffd27a',
+    name: 'Ember', sky: ['#4a1030', '#ff6b3d'], sun: '#ffd27a', dusk: ['#241238', '#d8433f', '#ffb05a'],
     top: ['#7b5a6b', '#6e4f60'], lip: '#ff8a3d', rock: ['#3f2b3c', '#332231', '#533a4d'], scene: 'ember',
   },
 ];
@@ -189,6 +191,20 @@ export function cornShape() {
   return cb;
 }
 
+/* ---------- antibiotic ---------- */
+
+/** A fat two-tone capsule with a white plus on the red half. Its front is +z. */
+export function capsuleShape() {
+  const cb = new Builder();
+  const R = 0.21, H = 0.24;
+  cb.add('tube', '#ffffff', [0, -H / 2, 0], [R, H, R]).add('ball', '#ffffff', [0, -H, 0], R);
+  cb.add('tube', '#f0202c', [0, H / 2, 0], [R * 1.06, H, R * 1.06]).add('ball', '#f0202c', [0, H, 0], R * 1.06);
+  cb.add('box', '#ffffff', [0, H * 0.85, R * 0.98], [0.25, 0.085, 0.06]).add('box', '#ffffff', [0, H * 0.85, R * 0.98], [0.085, 0.25, 0.06]);
+  cb.add('ball', '#c9d6e6', [-0.09, -H * 0.8, R * 0.86], [0.035, 0.11, 0.03]).add('ball', '#ff9aa0', [-0.13, H * 1.25, R * 0.6], [0.03, 0.08, 0.03], [0, 0, 0.3]); // shine
+  return cb;
+}
+const TO_CAMERA = -1.2; // turned this far, a thing's front faces the play camera
+
 /* ---------- stop sign lettering ---------- */
 
 const signShape = new THREE.PlaneGeometry(0.54, 0.27);
@@ -246,7 +262,7 @@ export function buildLedge(ledge, seed) {
   const patchAt = (x) => ledge.patches.find((p) => x > p.a && x < p.b);
 
   // Top surface, mown in one-metre stripes so distance can be read at a glance.
-  const cuts = new Set([BACK, ledge.cliff]);
+  const cuts = new Set([BACK, ledge.cliff, ...gearCuts(ledge)]);
   for (let x = Math.ceil(BACK * 2) / 2; x < ledge.cliff; x += 0.5) cuts.add(x);
   for (const p of ledge.patches) { cuts.add(p.a); cuts.add(p.b); }
   for (const h of ledge.hills) for (let x = h.a; x < h.b; x += 0.25) cuts.add(x);
@@ -255,11 +271,11 @@ export function buildLedge(ledge, seed) {
     const x0 = xs[k], x1 = xs[k + 1], mid = (x0 + x1) / 2;
     const stripe = Math.abs(Math.floor(mid)) % 2;
     const y0 = y(x0), y1 = y(x1);
-    const patch = patchAt(mid);
-    const lane = patch ? (patch.type === 'ice' && biome.scene === 'snow' ? SNOW_ICE : PATCH[patch.type])[stripe] : biome.top[stripe];
+    const patch = patchAt(mid), gear = gearLane(ledge, mid, stripe);
+    const lane = patch ? (patch.type === 'ice' && biome.scene === 'snow' ? SNOW_ICE : PATCH[patch.type])[stripe] : gear ?? biome.top[stripe];
     const strip = (z0, z1, c) => b.quad([x0, y0, z1], [x1, y1, z1], [x1, y1, z0], [x0, y0, z0], c);
     strip(-HALF, -LANE, biome.top[stripe]);
-    strip(-LANE, LANE, lane);
+    if (gear !== null) strip(-LANE, LANE, lane); // null is a hole
     strip(LANE, HALF, biome.top[stripe]);
   }
 
@@ -327,7 +343,7 @@ export function buildLedge(ledge, seed) {
   if (ship) rig(b, r, ledge, y);
 
   // The trampoline and the barrier's post stand on the ground; their moving parts come later.
-  const clear = (x) => (ledge.gate && Math.abs(x - ledge.gate.at) < 0.7) || (ledge.spring != null && Math.abs(x - ledge.spring) < 0.8) || (ledge.net != null && x > ledge.net - 1.2 && x < ledge.net + 2) || (ship && Math.abs(x - mastAt(ledge)) < 0.7);
+  const clear = (x) => gearNear(ledge, x) || (ledge.gate && Math.abs(x - ledge.gate.at) < 0.7) || (ledge.spring != null && Math.abs(x - ledge.spring) < 0.8) || (ledge.net != null && x > ledge.net - 1.2 && x < ledge.net + 2) || (ship && Math.abs(x - mastAt(ledge)) < 0.7);
   if (ledge.net != null) for (let k = 0; k < 3; k++) { // arrows on the ground: run into it!
     const ax = ledge.net - 0.75 - k * 0.62, ay = y(ax) + 0.012;
     for (const s of [-1, 1]) b.add('box', k ? '#ffffff' : '#ffcf1f', [ax, ay, s * 0.2], [0.56, 0.014, 0.15], [0, s * 0.72, 0]);
@@ -355,20 +371,34 @@ export function buildLedge(ledge, seed) {
   group.add(word);
 
   // Struts hold up the plank.
-  const reach = Math.max(0.3, Math.min(ledge.edge0 - (ledge.slide?.amp ?? 0) - ledge.cliff - 0.3, 1.6));
+  const see = ledge.seesaw, middle = ledge.edge0 - ledge.cliff, rise = see ? SEESAW_TILT * middle : 0;
+  const reach = see ? middle : Math.max(0.3, Math.min((ledge.gap?.a ?? ledge.edge0) - (ledge.slide?.amp ?? 0) - ledge.cliff - 0.3, 1.6));
   for (const z of [-0.75, 0.75]) {
-    const len = Math.hypot(reach, 0.9);
-    b.add('box', '#8b5a33', [ledge.cliff + reach / 2, -0.7, z], [len, 0.12, 0.12], [0, 0, Math.atan2(0.9, reach)]);
+    const up = 0.9 + (see ? rise - 0.1 : 0), len = Math.hypot(reach, up);
+    b.add('box', '#8b5a33', [ledge.cliff + reach / 2, -1.15 + up / 2, z], [len, 0.12, 0.12], [0, 0, Math.atan2(up, reach)]);
+    if (ledge.gap) b.add('box', '#8b5a33', [(ledge.cliff + ledge.edge0) / 2, -0.2, z], [middle, 0.09, 0.09]); // rails carry the far piece
   }
+  if (see) { // what it rocks on
+    b.add('tube', '#ffffff', [ledge.edge0, rise - 0.19, 0], [0.12, 2.3, 0.12], [Math.PI / 2, 0, 0]);
+    for (const z of [-1.15, 1.15]) b.add('ball', '#ff3d6e', [ledge.edge0, rise - 0.19, z], 0.17);
+  }
+  const gear = makeGear(ledge, group, b, y, biome);
   const ground = b.mesh();
   group.add(ground);
 
   // Plank boards are separate so they can shake loose and fall.
   const boards = [];
-  const lay = (from, to, colors) => {
+  const lay = (from, to, colors, far = false) => {
     const n = Math.max(1, Math.round((to - from) / 0.3));
     for (let k = 0; k < n; k++) {
-      boards.push({ x: from + ((k + 0.5) * (to - from)) / n, w: (to - from) / n - 0.025, c: colors[k % colors.length], y: 0, vy: 0, rz: 0, rx: 0, t: Infinity, spin: r.range(-2, 2) });
+      boards.push({ x: from + ((k + 0.5) * (to - from)) / n, w: (to - from) / n - 0.025, z: 0, d: 1.95, c: colors[k % colors.length], y: 0, vy: 0, rz: 0, rx: 0, t: Infinity, spin: r.range(-2, 2), far });
+    }
+  };
+  /** Splintered ends either side of a hole. `way` is 1 on the near side of it, -1 on the far side. */
+  const snapOff = (x, way, colors) => {
+    for (let k = 0; k < 7; k++) {
+      const w = r.range(0.06, 0.24);
+      boards.push({ x: x + (way * w) / 2, w, z: (k - 3) * 0.278, d: 0.26, c: colors[k % 2], y: 0, vy: 0, rz: 0, rx: 0, t: Infinity, spin: r.range(-2, 2) });
     }
   };
   const cr = ledge.crumble;
@@ -377,8 +407,11 @@ export function buildLedge(ledge, seed) {
   if (ledge.slide) lay(ledge.cliff - ledge.slide.amp - 0.1, ledge.cliff, wood); // tucked under the grass
   if (cr) lay(ledge.cliff, ledge.edge0, wood); // the gold tip moves back as boards drop
   else {
-    lay(ledge.cliff, ledge.gold0, wood);
+    if (see) lay(ledge.cliff, see.hold, ['#ef4a3c', '#ffffff'], true); // neither end of a see-saw will hold you
+    lay(see?.hold ?? ledge.cliff, ledge.gap?.a ?? ledge.gold0, wood);
     lay(ledge.gold0, ledge.edge0, GOLD);
+    if (see) lay(ledge.edge0, ledge.edge0 + see.far, ['#ef4a3c', '#ffffff'], true);
+    if (ledge.gap) { snapOff(ledge.gap.a, 1, wood); snapOff(ledge.gap.b, -1, GOLD); }
   }
   const plank = new THREE.InstancedMesh(SHAPES.box, paintInstanced, boards.length);
   plank.castShadow = true;
@@ -387,7 +420,7 @@ export function buildLedge(ledge, seed) {
   boards.forEach((bd, k) => plank.setColorAt(k, new THREE.Color(bd.c)));
   group.add(plank);
 
-  const goldBoards = cr ? Math.round((ledge.edge0 - ledge.gold0) / cr.board) : 0;
+  let goldBoards = cr ? Math.round((ledge.edge0 - ledge.gold0) / cr.board) : 0;
   const tint = new THREE.Color();
   const paintBoard = (k, c) => { plank.setColorAt(k, tint.set(c)); plank.instanceColor.needsUpdate = true; };
 
@@ -405,12 +438,13 @@ export function buildLedge(ledge, seed) {
     group.add(chili);
   }
 
-  let corn = null;
+  let pill = null;
   if (ledge.giant != null) {
-    corn = cornShape().mesh();
-    corn.scale.setScalar(1.35);
-    corn.position.set(ledge.giant + 0.2, y(ledge.giant) + 0.8, 0);
-    group.add(corn);
+    pill = capsuleShape().mesh();
+    pill.scale.setScalar(1.6);
+    pill.rotation.order = 'YXZ';
+    pill.position.set(ledge.giant + 0.2, y(ledge.giant) + 0.85, 0);
+    group.add(pill);
   }
 
   let pad = null;
@@ -478,25 +512,51 @@ export function buildLedge(ledge, seed) {
 
   let lost = 0;
   let fever = false;
+  let painted = false;
   let broken = false;
   let kick = 0;
   const dress = () => { // repaint after boards drop, or when fever turns them all gold
-    boards.forEach((bd, k) => paintBoard(k, fever || (cr && k >= boards.length - lost - goldBoards) ? GOLD[k % 2] : bd.c));
+    boards.forEach((bd, k) => paintBoard(k, (fever && !bd.far) || (cr && k >= boards.length - lost - goldBoards) ? GOLD[k % 2] : bd.c));
   };
   if (cr) dress();
 
+  // A see-saw waits with its near end down, levels off as you reach the middle, and tips if you pass it.
+  const lean = see ? Math.atan(SEESAW_TILT) : 0;
+  let tip = lean, tipV = 0;
+
   const self = {
-    ledge, group, biome, chili, corn, boards,
+    ledge, group, biome, chili, pill, boards, gear, plank,
+    rider: null, // where the bird is on a see-saw, if it is on it
+    get tip() { return tip; },
+    /** How high the plank is at s. Only a see-saw's changes. */
+    deck: (s) => (see && s > ledge.cliff ? rise + (s - ledge.edge0) * Math.tan(tip) : 0),
+    end: ledge.edge0 + (see?.far ?? 0),
     fogged: true, // cleared when you let go, so you can watch the stop
     shaky: false, // the next board is about to drop
     get fever() { return fever; },
     get lost() { return lost; },
     setFever() { fever = true; dress(); },
+    get painted() { return painted; },
+    /** Gold paint: the gold tip doubles. It grows by whole boards, so what you see is exactly what counts. False if there is nothing left to paint. */
+    paint() {
+      const near = ledge.gap?.b ?? see?.hold ?? ledge.cliff; // gold only goes where it counts
+      const wood = boards.filter((bd) => !bd.far && bd.x > near && bd.x < ledge.gold0), tip = ledge.edge0 - ledge.gold0;
+      let n = Math.min(Math.max(1, Math.round(tip / (wood[0]?.w ?? 1))), Math.max(1, Math.floor(wood.length * 0.6)), wood.length);
+      if (!n) return false;
+      painted = true;
+      const from = wood[wood.length - n];
+      ledge.gold0 = from.x - (wood.length > n ? (from.x - wood[wood.length - n - 1].x) / 2 : from.x - near);
+      ledge.gold = ledge.edge - (ledge.edge0 - ledge.gold0);
+      if (cr) goldBoards += n; else boards.forEach((bd, k) => { if (!bd.far && bd.x > ledge.gold0) bd.c = GOLD[k % 2]; });
+      dress();
+      return true;
+    },
     setGate(k) { if (arm) arm.rotation.x = -(1 - k) * 1.42; },
     spring() { kick = 1; },
     x: 0, y: 0, bounce: 0,
+    extras: [], // the prize and the trap main.js hangs on this ledge
     place(x, wy) { self.x = x; self.y = wy; group.position.set(x, wy, 0); },
-    height: (s) => (s > ledge.cliff ? 0 : y(s)),
+    height: (s) => (s > ledge.cliff ? self.deck(s) : y(s)),
     breakPlank() { broken = true; boards.forEach((bd, k) => { if (bd.t === Infinity) bd.t = 0.05 * (boards.length - k); }); },
     update(dt, t) {
       if (cr && !broken) {
@@ -509,7 +569,13 @@ export function buildLedge(ledge, seed) {
           dress();
         }
       }
-      const shift = cr ? 0 : ledge.edge - ledge.edge0;
+      gear.update(dt, t);
+      if (see) {
+        const at = self.rider, want = at == null ? lean + Math.sin(t * 2.2) * 0.035 : at > ledge.edge ? -0.75 : lean * clamp01((ledge.edge - at) / (ledge.edge - see.hold));
+        tipV += ((want - tip) * (want < 0 ? 30 : 160) - tipV * (want < 0 ? 5 : 15)) * dt;
+        tip += tipV * dt;
+      }
+      const shift = cr ? 0 : ledge.edge - ledge.edge0, cos = Math.cos(tip), sin = Math.sin(tip);
       for (let k = 0; k < boards.length; k++) {
         const bd = boards[k];
         if (bd.t !== Infinity) {
@@ -519,9 +585,10 @@ export function buildLedge(ledge, seed) {
         // The tip sags under the bird's weight.
         const reach01 = clamp01((bd.x + shift - ledge.cliff) / Math.max(0.01, ledge.edge - ledge.cliff));
         const sag = -self.bounce * reach01 * reach01 + (self.shaky && k === boards.length - lost - 1 ? Math.sin(t * 55) * 0.03 : 0);
-        _o.position.set(bd.x + shift, -0.075 + bd.y + sag, 0);
-        _o.rotation.set(bd.rx, 0, bd.rz);
-        _o.scale.set(bd.w, 0.13, 1.95);
+        if (see) { const d = bd.x - ledge.edge0; _o.position.set(ledge.edge0 + d * cos + 0.075 * sin, rise + d * sin - 0.075 * cos + bd.y, 0); }
+        else _o.position.set(bd.x + shift, -0.075 + bd.y + sag, bd.z);
+        _o.rotation.set(bd.rx, 0, bd.rz + (see ? tip : 0));
+        _o.scale.set(bd.w, 0.13, bd.d);
         _o.updateMatrix();
         plank.setMatrixAt(k, _o.matrix);
       }
@@ -530,9 +597,9 @@ export function buildLedge(ledge, seed) {
         chili.rotation.y = t * 2.6;
         chili.position.y = y(ledge.chili) + 0.75 + Math.sin(t * 4) * 0.08;
       }
-      if (corn) {
-        corn.rotation.y = t * 2.2;
-        corn.position.y = y(ledge.giant) + 0.8 + Math.sin(t * 4) * 0.08;
+      if (pill) {
+        pill.rotation.set(-0.6, TO_CAMERA + Math.sin(t * 2.2) * 0.45, -0.62 + Math.sin(t * 3.1) * 0.12); // rocks, so the plus always shows
+        pill.position.y = y(ledge.giant) + 0.85 + Math.sin(t * 4) * 0.08;
       }
       if (pad) {
         kick = Math.max(0, kick - dt * 2.4);
@@ -555,8 +622,10 @@ export function buildLedge(ledge, seed) {
     dispose() {
       group.removeFromParent();
       ground.geometry.dispose();
-      for (const m of [chili, corn, pad, arm]) m?.geometry.dispose();
+      for (const m of [chili, pill, pad, arm]) m?.geometry.dispose();
+      gear.dispose();
       if (fog) { fog.material.dispose(); fog.dispose(); }
+      for (const e of self.extras) e.dispose();
       plank.dispose();
     },
   };
@@ -587,9 +656,11 @@ export function makeClouds(scene, count = 11) {
     scene.add(m);
     items.push({ m, v: r.range(0.1, 0.35), dy: m.position.y });
   }
+  const want = new THREE.Color('#ffffff');
   return {
-    tint(hex) { mat.color.set(hex); },
+    tint(hex, instant) { want.set(hex); if (instant) mat.color.copy(want); },
     update(dt, focusX, groundY) {
+      mat.color.lerp(want, 1 - Math.exp(-dt * 3));
       for (const c of items) {
         c.m.position.x -= c.v * dt;
         c.m.position.y += (groundY + c.dy - c.m.position.y) * Math.min(1, dt * 2);

@@ -1,7 +1,7 @@
 // Game modes, the fox's patience, bites and goals. No graphics here, so tests and the simulator use it too.
 
 import { runPath, ticksToReach } from './physics.js';
-import { hashString } from './rng.js';
+import { hashString, makeRng } from './rng.js';
 
 export const MODES = {
   easy: { name: 'Easy', line: 'Take your time. The fox waits.', tag: '' },
@@ -10,7 +10,7 @@ export const MODES = {
 };
 export const modeByTag = (tag) => Object.keys(MODES).find((m) => MODES[m].tag === (tag ?? '')) ?? 'easy';
 
-export const RUSH = { seconds: 60, gold: 1.5, miss: 3 };
+export const RUSH = { seconds: 60, gold: 1.25, miss: 3 };
 
 /** A perfect stop flings you up to this much further onto the next ledge, away from the fox. */
 export const LEAP = 1.2;
@@ -53,22 +53,65 @@ export const lateBy = (style) => (style === 'hard' ? 0.075 : 0.14);
 export const AWAY = 2; // ledges until it climbs back
 
 export const MAX_FEATHERS = 3;
-/** Two golden feathers left where the fox can reach. Stop on them and they're yours, but it pounces. */
-export const BAIT = 2;
+/** A pile of corn on a trap, left where the fox can reach. Dare to stop on it and it's yours, but it pounces. */
+export const BAIT = 8;
 export function hasBait(seed, ledge) {
-  if (ledge.i < 7 || ledge.tiny || ledge.giant != null || biteReach(ledge) < 0.3) return false;
-  return hashString(`bait/${seed}/${ledge.i}`) % 4 === 0;
+  if (ledge.i < 7 || ledge.tiny || ledge.seesaw || ledge.giant != null || biteReach(ledge) < 0.3 || prizeFor(seed, ledge)) return false;
+  return hashString(`bait/${seed}/${ledge.i}`) % 5 === 0;
+}
+
+/**
+ * Prizes float over the gold tip, and only a perfect stop collects one: a dare, never a safety net.
+ * `odds`: how often each turns up. `lasts`: ledges, planks or jumps it is good for. `hint` is said the first time you win one.
+ */
+export const PRIZES = {
+  feathers: { name: 'Power feathers', hint: 'Spend them to dodge or flap', odds: 5, gives: 2 },
+  paint: { name: 'Gold paint', hint: 'Bigger gold tips for 3 planks', odds: 4, lasts: 3 },
+  slow: { name: 'Slow motion', hint: 'Take your time for 2 ledges', odds: 4, lasts: 2 },
+  popcorn: { name: 'Popcorn', hint: 'Your next 2 gold jumps rain corn', odds: 3, lasts: 2 },
+  bone: { name: 'Bone', hint: 'The fox is gone for 2 ledges', odds: 3, lasts: AWAY },
+  jet: { name: 'Jetpack', hint: 'Fly right over the next 3 ledges', odds: 1.4, lasts: 3 },
+};
+export const SLOW_PACE = 0.6; // how fast slow motion runs
+export const SHOWER = 10; // corn in a popcorn jump, instead of the usual three
+const FIRST_PRIZE = 4, SPACING = 4; // one prize in every four ledges, never two in a row
+
+/** Which prize comes up n-th. Never the same as either of the last two, so there is always something new to want. */
+function prizeKind(seed, n) {
+  const rng = makeRng(hashString(`prizes/${seed}`));
+  let last = '', before = '';
+  for (let k = 0; k <= n; k++) {
+    const open = Object.entries(PRIZES).filter(([id]) => id !== last && id !== before);
+    let pick = rng.next() * open.reduce((sum, [, p]) => sum + p.odds, 0);
+    before = last;
+    last = (open.find(([, p]) => (pick -= p.odds) < 0) ?? open[0])[0];
+  }
+  return last;
+}
+/** The prize over this ledge's plank, or null. `left`: ledges after it in this world. `lucky`: twice as many. */
+export function prizeFor(seed, ledge, { left = Infinity, lucky = false } = {}) {
+  const at = ledge.i - FIRST_PRIZE;
+  if (at < 0 || ledge.fog) return null; // over a plank in fog it would give the game away
+  const n = Math.floor(at / SPACING), spot = makeRng(hashString(`spot/${seed}/${n}`)).int(0, SPACING - 2);
+  const extra = lucky && at % SPACING === (spot + 2) % SPACING;
+  if (at % SPACING !== spot && !extra) return null;
+  const kind = prizeKind(extra ? `${seed}/extra` : seed, n);
+  return kind === 'jet' && left < PRIZES.jet.lasts + 1 ? 'slow' : kind; // it can't fly past a ride
 }
 
 /** Corn is money, not score. Hard pays double. */
 export const PAY = { dodge: 1, late: 3, gate: 3 }; // and one for each of the three on a trick jump
 export const NAP = 5;
+export const START_JET = 4;
 /** One-off power-ups: buy one and it is used up on your next run. */
 export const POWERS = {
   feather: { name: 'Spare feather', line: 'Start with a feather', price: 10 },
   magnet: { name: 'Corn magnet', line: 'Pulls in ride corn', price: 15 },
   nap: { name: 'Sleepy fox', line: `Harmless for ${NAP} ledges`, price: 20 },
   egg: { name: 'Golden egg', line: 'Hatch back once', price: 35 },
+  lucky: { name: 'Lucky clover', line: 'Twice as many prizes', price: 20 },
+  jet: { name: 'Jetpack', line: `Fly past the first ${START_JET} ledges`, price: 25 },
+  fever: { name: 'Golden start', line: 'Begin in gold fever', price: 40 },
 };
 
 /** Trick jumps after a perfect stop. They get sillier as the streak grows. */
@@ -76,13 +119,16 @@ export const TRICKS = ['flip', 'twirl', 'back', 'double', 'super'];
 export const trickFor = (combo) => TRICKS[Math.min(combo, TRICKS.length) - 1] ?? TRICKS[0];
 
 // One goal at a time, always just out of reach. `n` reads progress from the run.
+// Finished ones are remembered by their words, so new goals can go anywhere in the list.
 const on = (style, n) => (r) => (r.style === style ? n(r) : 0);
 const within = (cm) => (r) => (r.closest != null && r.closest <= cm ? 1 : 0);
 export const GOALS = [
   { text: 'Clear 4 ledges in one run', of: 4, n: (r) => r.cleared, pay: 10 },
   { text: 'Stop on the gold tip twice in a row', of: 2, n: (r) => r.bestCombo, pay: 10 },
-  { text: 'Ride to a new world', of: 1, n: (r) => r.rides, pay: 15 },
   { text: 'Dodge a fox bite', of: 1, n: (r) => r.dodges, pay: 15 },
+  { text: 'Win a prize with a gold stop', of: 1, n: (r) => r.prizes, pay: 15 },
+  { text: 'Clear 7 ledges in one run', of: 7, n: (r) => r.cleared, pay: 15 },
+  { text: 'Ride to a new world', of: 1, n: (r) => r.rides, pay: 20 },
   { text: 'Grab 6 corn on one ride', of: 6, n: (r) => r.corn, pay: 15 },
   { text: 'Slam onto a plank off a bouncy net', of: 1, n: (r) => r.slams, pay: 15 },
   { text: 'Clear 4 ledges on Hard', of: 4, n: on('hard', (r) => r.cleared), pay: 20 },
@@ -94,12 +140,24 @@ export const GOALS = [
   { text: 'Set off gold fever', of: 1, n: (r) => r.fevers, pay: 30 },
   { text: 'Dodge 2 bites in one run', of: 2, n: (r) => r.dodges, pay: 25 },
   { text: 'Snatch the fox’s bait', of: 1, n: (r) => r.baits, pay: 25 },
-  { text: 'Take 2 rides in one run', of: 2, n: (r) => r.rides, pay: 30 },
+  { text: 'Fly with a jetpack', of: 1, n: (r) => r.jets, pay: 25 },
   { text: 'Grab all 10 corn on one ride', of: 10, n: (r) => r.corn, pay: 30 },
+  { text: 'Win 3 prizes in one run', of: 3, n: (r) => r.prizes, pay: 30 },
   { text: 'Clear 10 ledges on Hard', of: 10, n: on('hard', (r) => r.cleared), pay: 40 },
   { text: 'Score 40 in Rush', of: 40, n: on('rush', (r) => r.score), pay: 40 },
   { text: 'Get 8 golds in one run', of: 8, n: (r) => r.perfects, pay: 40 },
   { text: 'Stop within 3 cm of the edge', of: 1, n: within(3), pay: 40 },
-  { text: 'Clear 20 ledges in one run', of: 20, n: (r) => r.cleared, pay: 50 },
+  { text: 'Clear 15 ledges in one run', of: 15, n: (r) => r.cleared, pay: 40 },
+  { text: 'Take 2 rides in one run', of: 2, n: (r) => r.rides, pay: 60 },
   { text: 'Clear 20 ledges on Hard', of: 20, n: on('hard', (r) => r.cleared), pay: 80 },
 ];
+export const nextGoal = (done) => GOALS.find((g) => !done.includes(g.text));
+/** Saves used to hold how many goals were done, counted in this order. */
+const FIRST_GOALS = [
+  'Clear 4 ledges in one run', 'Stop on the gold tip twice in a row', 'Ride to a new world', 'Dodge a fox bite', 'Grab 6 corn on one ride',
+  'Slam onto a plank off a bouncy net', 'Clear 4 ledges on Hard', 'Hold all three feathers', 'Get 3 golds in a row', 'Score 20 in Rush',
+  'Stop within 8 cm of the edge', 'Dodge late, send the fox overboard', 'Set off gold fever', 'Dodge 2 bites in one run',
+  'Snatch the fox’s bait', 'Take 2 rides in one run', 'Grab all 10 corn on one ride', 'Clear 10 ledges on Hard', 'Score 40 in Rush',
+  'Get 8 golds in one run', 'Stop within 3 cm of the edge', 'Clear 20 ledges in one run', 'Clear 20 ledges on Hard',
+];
+export const goalsDone = (count) => FIRST_GOALS.slice(0, count);

@@ -49,12 +49,17 @@ export function heightAt(ledge, s) {
   return y;
 }
 
+export const SEESAW_TILT = 0.3;
 export function slopeAt(ledge, s) {
   let d = 0;
   for (const h of ledge.hills) {
     if (s <= h.a || s >= h.b) continue;
     const w = h.b - h.a;
     d += ((h.h * Math.PI) / w) * Math.sin((2 * Math.PI * (s - h.a)) / w);
+  }
+  if (ledge.seesaw && s > ledge.cliff) { // a ramp up to its middle
+    const k = Math.min(1, (s - ledge.cliff) / 0.25);
+    d += SEESAW_TILT * k * k * (3 - 2 * k);
   }
   return d;
 }
@@ -93,83 +98,172 @@ export function flightHeight(air) {
   return PAD_HEIGHT * (1 - p) + AIR_HEIGHT * Math.sin(Math.PI * p);
 }
 
+// Things on the track. All of them depend only on where you are and how fast, so letting go later
+// still always stops you further on.
+//
+// belt   { a, b, v }     the ground itself moves. Forwards, it carries you off its end however slowly
+//                        you go. Backwards, you can't stop on it: it drags you back to its start
+// boosts [at, ...]       each strip kicks you on, running or skidding
+// crates { at, cost }    smashing through takes energy, and too little of it stops you dead
+// portal { a, b }        in at a, out at b, at the same speed
+// loop   { at }          round once, then it throws you out fast. Letting go inside it slows you for the rest of the way
+// seesaw { hold, far }   a ramp up to its middle. Stop before `hold` and you slide back down it; pass the edge (its middle) and it tips
+export const BOOST = 13; // speed squared
+export const LOOP_R = 1.3;
+export const LOOP_LENGTH = 2 * Math.PI * LOOP_R;
+const LOOP_CRAWL = 1.3; // once over the top, you always come down the other side
+const LOOP_THROW = 42; // speed squared
+const loopDrag = (ledge, turn) => (ledge.giant != null ? 0.6 : 1) * (4.6 + 0.6 * Math.sin(turn / LOOP_R));
+
+const beltGrip = (c) => (c > 0 ? 0.65 : c < 0 ? 1.6 : 1); // carried along, or fighting it
+
+/** How fast the ground is moving at s. */
+export const beltAt = (ledge, s) => (ledge.belt && s >= ledge.belt.a && s < ledge.belt.b ? ledge.belt.v : 0);
+
+/** Everything that acts the instant your toes reach it, nearest first. */
+function trackOf(ledge) {
+  const t = [];
+  if (ledge.net != null) t.push({ at: ledge.net, kind: 'net' });
+  else if (ledge.spring != null) t.push({ at: ledge.spring, kind: 'spring' });
+  if (ledge.loop) t.push({ at: ledge.loop.at, kind: 'loop' });
+  if (ledge.portal) t.push({ at: ledge.portal.a, kind: 'portal' });
+  if (ledge.crates) t.push({ at: ledge.crates.at, kind: 'crates' });
+  if (ledge.boosts) for (const at of ledge.boosts) t.push({ at, kind: 'boost' });
+  if (ledge.belt) t.push({ at: ledge.belt.a, kind: 'belt' }, { at: ledge.belt.b, kind: 'belt' });
+  return t.length > 1 ? t.sort((p, q) => p.at - q.at) : t;
+}
+const kicked = (u, energy) => Math.sqrt(Math.max(0, u * u + energy));
+
+/** The spot `d` further along the track, or behind if it is negative. A portal joins its two ends. */
+export function along(ledge, s, d) {
+  const p = ledge.portal, to = s + d;
+  if (!p) return to;
+  if (s < p.a && to >= p.a) return to + p.b - p.a;
+  return s >= p.b && to < p.b ? to - (p.b - p.a) : to;
+}
+
 /** Running path from standstill at `from` until the toes pass `until`. Index = ticks held. */
 export function runPath(ledge, until, from = 0) {
   const s = [from];
   const v = [0];
   const air = [0]; // ticks of flight left
+  const arc = [0]; // how far round a loop
   const net = ledge.net != null;
-  const pad = ledge.net ?? ledge.spring ?? Infinity;
+  const track = trackOf(ledge);
   let x = from;
   let u = 0;
   let fly = 0;
+  let turn = 0;
+  let k = 0;
   for (let n = 0; n < 480 * 12 && x < until; n++) {
     if (fly > 0) {
       fly--;
       x += (net ? airSpeed(ledge, u) : u) * TICK;
+    } else if (turn > 0) {
+      u = Math.max(u, Math.min(targetSpeed(ledge, x), u + ACCEL * TICK));
+      turn += u * TICK;
+      if (turn >= LOOP_LENGTH) { turn = 0; u = kicked(u, LOOP_THROW); }
     } else {
-      const want = targetSpeed(ledge, x), was = u;
+      while (k < track.length && track[k].at <= x) k++;
+      const want = targetSpeed(ledge, x) + beltAt(ledge, x), was = u;
       if (want >= u) u = Math.min(want, u + ACCEL * TICK);
       else u = Math.max(want, u - Math.min(6, 0.9 * skidDecel(ledge, x)) * TICK);
-      const to = x + u * TICK;
-      if (x < pad && to >= pad) { u = was + ((u - was) * (pad - x)) / (to - x); x = pad; fly = net ? AIR_TICKS : SPRING_TICKS; } else x = to; // launch at the speed it had right at the pad
+      const to = x + u * TICK, hit = k < track.length && to >= track[k].at ? track[k] : null;
+      if (hit) { // it acts on the speed you had right there
+        u = was + ((u - was) * (hit.at - x)) / (to - x);
+        x = hit.at;
+        if (hit.kind === 'net') fly = AIR_TICKS;
+        else if (hit.kind === 'spring') fly = SPRING_TICKS;
+        else if (hit.kind === 'loop') turn = 1e-9;
+        else if (hit.kind === 'portal') x = ledge.portal.b;
+        else if (hit.kind === 'boost') u = kicked(u, BOOST);
+        else if (hit.kind === 'crates') u = Math.max(2.5, kicked(u, -ledge.crates.cost));
+      } else x = to;
     }
     s.push(x);
     v.push(u);
     air.push(fly);
+    arc.push(turn);
   }
-  return { s, v, air };
+  return { s, v, air, arc };
 }
 
-function slide(ledge, s0, v0, fly, out) {
+function slide(ledge, s0, v0, fly, turn, out) {
   const net = ledge.net != null;
-  const pad = net ? (fly > 0 ? Infinity : ledge.net) : ledge.spring ?? Infinity;
+  const track = trackOf(ledge);
   let x = s0;
   let u = v0;
   let grip = 1;
+  let k = 0;
+  const log = () => { if (out) { out.s.push(x); out.v.push(u); out.air.push(fly); out.arc.push(turn); } };
   if (net && fly > 0) {
     fly = 0;
     const vx = airSpeed(ledge, v0);
-    for (let k = SLAM_TICKS - 1; k >= 0; k--) {
+    for (let q = SLAM_TICKS - 1; q >= 0; q--) {
       x += vx * 0.45 * TICK;
-      if (out) { out.s.push(x); out.v.push(vx * 0.45); out.air.push(k); }
+      if (out) { out.s.push(x); out.v.push(vx * 0.45); out.air.push(q); out.arc.push(0); }
     }
     u = vx * 0.35;
     grip = 1.6; // a belly flop doesn't slide far
   }
-  while (u > 0) {
+  while (u > 0 || beltAt(ledge, x)) {
+    while (k < track.length && track[k].at <= x) k++;
     if (fly > 0) {
       fly--;
       x += u * TICK;
+    } else if (turn > 0) {
+      const a = loopDrag(ledge, turn), over = turn > LOOP_LENGTH / 2;
+      const slower = Math.max(over ? LOOP_CRAWL : 0, u - a * TICK);
+      const to = turn + slower * TICK;
+      if (slower <= 0) { // not enough to get over the top: back down to the foot of it
+        for (u = 0; turn > 0;) { u -= 9 * TICK; turn = Math.max(0, turn + u * TICK); log(); }
+        u = 0;
+      } else if (to >= LOOP_LENGTH) {
+        u = kicked(Math.max(LOOP_CRAWL, kicked(u, -2 * a * (LOOP_LENGTH - turn))), LOOP_THROW);
+        turn = 0;
+      } else { u = slower; turn = to; }
     } else {
-      const a = grip * skidDecel(ledge, x);
-      const slower = Math.max(0, u - a * TICK);
-      const to = x + slower * TICK;
-      if (x < pad && to >= pad) {
-        // Work out the exact speed at the pad, so the time step can't blur the launch.
-        if (net) u = 0; else { u = Math.sqrt(Math.max(0, u * u - 2 * a * (pad - x))); fly = SPRING_TICKS; }
-        x = pad;
+      const c = beltAt(ledge, x), a = grip * skidDecel(ledge, x) * beltGrip(c);
+      const slower = u >= c ? Math.max(c, u - a * TICK) : Math.min(c, u + a * TICK);
+      const to = x + slower * TICK, hit = k < track.length && to >= track[k].at ? track[k] : null;
+      if (hit) {
+        // Work out the exact speed on arrival, so the time step can't blur what happens next.
+        const at = kicked(u, (u >= c ? -2 : 2) * a * (hit.at - x));
+        u = c > 0 ? (u >= c ? Math.max(c, at) : Math.min(c, at)) : at;
+        x = hit.at;
+        if (hit.kind === 'net') u = 0;
+        else if (hit.kind === 'spring') fly = SPRING_TICKS;
+        else if (hit.kind === 'loop') turn = u > 0 ? 1e-9 : 0;
+        else if (hit.kind === 'portal') x = ledge.portal.b;
+        else if (hit.kind === 'boost') u = kicked(u, BOOST);
+        else if (hit.kind === 'crates') u = kicked(u, -ledge.crates.cost);
       } else {
         u = slower;
         x = to;
+        if (c < 0 && x <= ledge.belt.a) { x = ledge.belt.a; u = 0; log(); break; } // dragged all the way back
       }
     }
-    if (out) { out.s.push(x); out.v.push(u); out.air.push(fly); }
+    log();
+  }
+  if (ledge.seesaw && x >= ledge.cliff && x < ledge.seesaw.hold) { // back down the ramp, to a hair short of the plank
+    const foot = ledge.cliff - 1e-6;
+    if (out) while (x > foot) { u -= 5 * TICK; x = Math.max(foot, x + u * TICK); log(); }
+    return foot;
   }
   return x;
 }
 
 /** Skid path after letting go at (s0, v0). Carries on past the edge; the caller judges it. */
-export function skidPath(ledge, s0, v0, fly = 0) {
+export function skidPath(ledge, s0, v0, fly = 0, turn = 0) {
   const slam = ledge.net != null && fly > 0 ? SLAM_TICKS : 0;
-  const out = { s: [s0], v: [v0], air: [slam || fly], slam, from: slam ? flightHeight(fly) : 0 };
-  slide(ledge, s0, v0, fly, out);
+  const out = { s: [s0], v: [v0], air: [slam || fly], arc: [turn], slam, from: slam ? flightHeight(fly) : 0 };
+  slide(ledge, s0, v0, fly, turn, out);
   return out;
 }
 
 export function stopPoint(ledge, path, ticks) {
   const n = Math.max(0, Math.min(path.s.length - 1, ticks));
-  return slide(ledge, path.s[n], path.v[n], path.air[n], null);
+  return slide(ledge, path.s[n], path.v[n], path.air[n], path.arc[n], null);
 }
 
 /** First hold length (ticks) that stops at or past `target`. */
@@ -226,20 +320,22 @@ export function flapPath(ledge, s0, v0) {
   const s = [];
   const v = [];
   const air = [];
+  v0 = Math.max(0, v0); // a belt may be dragging you backwards
   for (let k = 0; k < FLAP_TICKS; k++) {
-    s.push(s0 + (FLAP_REACH * k) / FLAP_TICKS);
+    s.push(along(ledge, s0, (FLAP_REACH * k) / FLAP_TICKS));
     v.push(v0);
     air.push(0);
   }
-  const rest = skidPath(ledge, s0 + FLAP_REACH, v0);
-  return { s: s.concat(rest.s), v: v.concat(rest.v), air: air.concat(rest.air), flap: FLAP_TICKS };
+  const rest = skidPath(ledge, along(ledge, s0, FLAP_REACH), v0);
+  return { s: s.concat(rest.s), v: v.concat(rest.v), air: air.concat(rest.air), arc: air.concat(rest.arc), flap: FLAP_TICKS };
 }
 
 /** 'short' (the fox gets you), 'safe', 'perfect' or 'fall'. */
 export function judge(ledge, stop) {
   if (stop > ledge.edge) return 'fall';
+  if (ledge.gap && stop > ledge.gap.a && stop < ledge.gap.b) return 'fall'; // a broken plank: straight down the hole
   if (stop < ledge.cliff) return 'short';
-  return stop >= ledge.gold ? 'perfect' : 'safe';
+  return stop >= Math.max(ledge.gold, ledge.gap?.b ?? 0) ? 'perfect' : 'safe'; // a longer gold tip never reaches back over the hole
 }
 
 export function edgeCm(ledge, stop) {

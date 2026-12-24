@@ -143,6 +143,8 @@ export const sound = {
   whoosh: run(() => { hiss({ f: 300, f2: 1700, q: 0.7, a: 0.28, d: 0.5, v: 0.42 }); }),
   fuse: run(() => { hiss({ f: 2600, f2: 3400, q: 1, a: 0.08, d: 0.55, v: 0.2 }); }),
   boom: run(() => { tone({ f: 150, f2: 28, d: 0.6, v: 1 }); hiss({ f: 1600, f2: 90, d: 0.7, v: 0.8, type: 'lowpass' }); hiss({ f: 1800, f2: 400, d: 0.12, v: 0.4 }); cluck(1.8, 0.06, 0.25, 0.4); }),
+  /** The clouds part: a slow warm chord opening upwards, over a rush of air. */
+  reveal: run(() => { [0, 2, 4].forEach((s, i) => note('keys', STEPS[s] + tune.key, ac.currentTime + i * 0.05, 0.34, sfx)); [2, 4, 5, 7].forEach((s, i) => chime(s, 0.1 + i * 0.1, 0.4)); hiss({ f: 260, f2: 1200, q: 0.6, a: 0.35, d: 0.7, v: 0.32 }); }),
   /** Each ride has its own voice. */
   ride: run((kind) => {
     if (kind === 'plane') { tone({ type: 'sawtooth', f: 70, f2: 118, a: 0.5, d: 4.6, v: 0.16, filter: ['lowpass', 520, 2] }); tone({ type: 'square', f: 35, f2: 59, a: 0.5, d: 4.6, v: 0.1, filter: ['lowpass', 300, 1] }); }
@@ -154,9 +156,31 @@ export const sound = {
   }),
   bonk: run(() => { tone({ type: 'triangle', f: 330, f2: 110, d: 0.11, v: 0.55 }); tone({ f: 620, f2: 590, d: 0.3, v: 0.2 }); hiss({ f: 800, q: 1.5, d: 0.04, v: 0.3 }); cluck(0.75, 0.1, 0.14, 0.45); }),
   ding: run(() => { chime(9, 0, 0.36); }),
-  grow: run(() => { [48, 55, 60, 67].forEach((n, i) => tone({ type: 'sawtooth', f: midi(n), f2: midi(n + 5), t: i * 0.07, d: 0.16, v: 0.2, filter: ['lowpass', 1400, 2] })); cluck(0.5, 0.3, 0.22, 0.6); }),
+  grow: run((t0 = 0) => { [48, 55, 60, 67].forEach((n, i) => tone({ type: 'sawtooth', f: midi(n), f2: midi(n + 5), t: t0 + i * 0.07, d: 0.16, v: 0.2, filter: ['lowpass', 1400, 2] })); cluck(0.5, t0 + 0.3, 0.22, 0.6); }),
+  /** Swallowing the capsule: glug, glug, then it fizzes. */
+  gulp: run(() => {
+    tone({ f: 260, f2: 105, a: 0.01, d: 0.09, v: 0.55 }); tone({ f: 120, f2: 300, t: 0.1, a: 0.01, d: 0.09, v: 0.5 });
+    hiss({ f: 900, f2: 1700, q: 0.8, t: 0.2, a: 0.1, d: 0.7, v: 0.13 });
+    for (let i = 0; i < 9; i++) tone({ f: 300 + Math.random() * 260, f2: 620, t: 0.22 + i * 0.07, a: 0.008, d: 0.035, v: 0.1 });
+  }),
+  /** A prize leaves its hoop and lands in your wings. */
+  grab: run((rare) => { hiss({ f: 400, f2: 1400, q: 0.7, a: 0.16, d: 0.14, v: 0.22 }); (rare ? [0, 2, 4, 5, 7, 9] : [2, 4, 7]).forEach((s, i) => chime(s, 0.24 + i * 0.07, 0.46)); [2, 4].forEach((s) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.3, 0.26, sfx)); }),
+  /** Time winding down, or back up. */
+  tape: run((up) => { tone({ type: 'triangle', f: up ? 110 : 420, f2: up ? 420 : 90, a: 0.03, d: 0.55, v: 0.34, filter: ['lowpass', 900, 0.8] }); }),
+  splat: run(() => { hiss({ f: 700, f2: 180, q: 1, d: 0.16, v: 0.5, type: 'lowpass' }); tone({ f: 240, f2: 80, d: 0.12, v: 0.35 }); hiss({ f: 500, f2: 200, t: 0.12, d: 0.12, v: 0.3, type: 'lowpass' }); }),
+  pop: run((k = 0) => { tone({ f: 250 + (k % 5) * 45, f2: 540 + (k % 5) * 40, a: 0.004, d: 0.045, v: 0.3 }); chime(3 + (k % 7), 0.01, 0.26); }),
+  /** Two soft whistles and an excited fox. */
+  fetch: run(() => { tone({ f: 420, f2: 560, a: 0.03, d: 0.12, v: 0.24 }); tone({ f: 560, f2: 400, t: 0.18, a: 0.03, d: 0.14, v: 0.24 }); cluck(1.1, 0.34, 0.07, 0.4); cluck(1.25, 0.46, 0.08, 0.4); }),
+  jet: run((secs = 2.6) => { hiss({ f: 260, f2: 620, q: 0.6, a: 0.25, d: secs, v: 0.55, type: 'lowpass' }); tone({ type: 'sawtooth', f: 60, f2: 105, a: 0.3, d: secs, v: 0.2, filter: ['lowpass', 380, 1] }); cluck(1.7, 0.1, 0.2, 0.35); }),
   stomp: run(() => { tone({ f: 95, f2: 36, d: 0.15, v: 0.65 }); hiss({ f: 300, f2: 90, d: 0.12, v: 0.4, type: 'lowpass' }); }),
   fever: run(() => { [2, 4, 5, 7, 9, 10, 12].forEach((s, i) => chime(s, i * 0.06, 0.4)); [2, 4, 5].forEach((s) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.42, 0.34, sfx)); hiss({ f: 700, f2: 2400, q: 0.6, a: 0.25, d: 0.5, v: 0.12 }); }),
+  /** Contraptions: a motor, a kick, a gulp, splintering wood, a swoop and a creak. */
+  belt: run((on) => { const f = on ? 66 : 54; tone({ type: 'sawtooth', f, f2: f * (on ? 1.12 : 0.88), a: 0.08, d: 0.42, v: 0.2, filter: ['lowpass', 340, 1.5] }); for (let i = 0; i < 3; i++) hiss({ f: 420, q: 2, t: i * 0.14, d: 0.04, v: 0.1 }); }),
+  boost: run((k) => { const p = 1 + k * 0.19; tone({ type: 'triangle', f: 150 * p, f2: 430 * p, a: 0.015, d: 0.24, v: 0.42, filter: ['lowpass', 1300, 0.8] }); hiss({ f: 300, f2: 1300, q: 0.7, a: 0.04, d: 0.32, v: 0.34 }); chime(3 + k * 2, 0.03, 0.36); }),
+  portal: run(() => { tone({ f: 520, f2: 130, a: 0.01, d: 0.14, v: 0.34 }); tone({ f: 130, f2: 560, t: 0.12, a: 0.02, d: 0.2, v: 0.36 }); hiss({ f: 900, f2: 260, q: 1.2, a: 0.02, d: 0.28, v: 0.24 }); cluck(1.5, 0.24, 0.07, 0.26); }),
+  smash: run(() => { tone({ f: 150, f2: 40, d: 0.2, v: 0.7 }); hiss({ f: 1300, f2: 180, d: 0.24, v: 0.6, type: 'lowpass' }); for (let i = 0; i < 6; i++) tone({ type: 'triangle', f: 260 + Math.random() * 240, f2: 120, t: 0.02 + i * 0.045 + Math.random() * 0.03, d: 0.05, v: 0.26 - i * 0.025 }); }),
+  loop: run(() => { hiss({ f: 260, f2: 1250, q: 0.7, a: 0.45, d: 0.6, v: 0.38 }); tone({ f: 170, f2: 440, a: 0.35, d: 0.5, v: 0.16 }); cluck(1.4, 0.05, 0.16, 0.3); }),
+  tip: run(() => { [0, 0.13].forEach((t, i) => tone({ type: 'sawtooth', f: 150 - i * 25, f2: 95 - i * 20, t, a: 0.02, d: 0.16, v: 0.3, filter: ['bandpass', 520, 4] })); tone({ type: 'triangle', f: 420, f2: 150, t: 0.12, a: 0.04, d: 0.5, v: 0.2 }); }),
   tap: run(() => { chime(7, 0, 0.3); }),
   unlock: run(() => { [2, 4, 5, 7, 9, 10].forEach((s, i) => chime(s, i * 0.09, 0.44)); [2, 4, 5].forEach((s) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.56, 0.36, sfx)); }),
   tick: run(() => { tone({ f: 760, f2: 600, a: 0.003, d: 0.03, v: 0.1 }); }),
@@ -229,6 +253,9 @@ export function setTune(i, now) {
 function rung(ch, k) { const up = ch.slice(1), n = k + 1; return up[n % up.length] + 12 * Math.floor(n / up.length); }
 
 export function setHeat(h) { heat = h; }
+let pace = 1;
+/** Slow motion slows the band down too. */
+export function setPace(k) { pace = k; }
 export function duck(k) { ducking = k; if (ac) setAudio({}); }
 
 export function tickMusic() {
@@ -237,7 +264,7 @@ export function tickMusic() {
   while (nextBeat < ac.currentTime + 0.12) {
     const q = beat % 16, bar = Math.floor(beat / 16);
     if (q === 0 && coming) { tune = coming; coming = null; }
-    const step = 60 / (tune.bpm + Math.min(4, heat) * 3) / 4;
+    const step = 60 / (tune.bpm + Math.min(4, heat) * 3) / 4 / pace;
     const ch = tune.chords[bar % 4], k = tune.key, t = nextBeat + (q % 2 ? step * 0.16 : 0), off = t - ac.currentTime; // a little swing
     const soft = () => 0.88 + Math.random() * 0.2; // nobody hits every note the same
     if (on.music) {
