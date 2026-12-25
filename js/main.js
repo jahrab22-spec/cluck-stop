@@ -17,6 +17,8 @@ import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STA
 import { fillCourses, openMaker, keepCourse, markCourse } from './menus.js';
 import { makeDuo, makeFlag, SIDES, DUO_FLOORS, DUO_WINS, floorName, floorColors, isDecider } from './duo.js';
 import { makeRoom, warmUp, readCode, parseJoin, joinHash } from './net.js';
+import { makeCloud, cleanName, parseFriend, isOnline } from './cloud.js';
+import { makeFriends } from './friends.js';
 import { makeReel, wakeCamera } from './reel.js';
 
 const $ = (id) => document.getElementById(id);
@@ -226,7 +228,8 @@ function beginRun(mode, opts = {}) {
   if (bird.id !== store.bird) wear(store.bird);
   clearLedges();
   $('bank').className = 'btn hot';
-  $('fuse').className = $('gain').className = '';
+  $('fuse').className = $('gain').className = $('rival').className = '';
+  document.body.classList.remove('racing');
   $('banner').style.color = '';
   document.body.dataset.style = '';
   document.body.dataset.play = mode;
@@ -729,6 +732,7 @@ function showScore(bump) {
   $('feathers').classList.toggle('full', winged());
   showKit();
   if (bump) { s.classList.remove('bump'); void s.offsetWidth; s.classList.add('bump'); checkRecord(); }
+  if (run.race) { showRival(); raceTell(); }
 }
 
 /* ---------- floating text ---------- */
@@ -979,8 +983,9 @@ function pauseGame() {
     : run.mode === 'close' && !run.pass ? run.course.name
     : party ? 'Everyone take a breather.'
     : `Score ${run.score}${run.left != null ? `, ${Math.ceil(Math.max(0, run.left))} s on the clock` : ''}.${run.style === 'nest' && run.score ? ' Quitting loses what you haven’t banked.' : ''}`;
-  $('pz-again').hidden = daily;
-  $('pz-quit').lastChild.textContent = daily ? 'Give up' : run.test ? 'Edit' : run.mode === 'close' || party ? 'Leave' : 'Quit';
+  if (run.race) $('pz-line').textContent = 'The race goes on for them while you’re here.';
+  $('pz-again').hidden = daily || !!run.race;
+  $('pz-quit').lastChild.textContent = daily ? 'Give up' : run.test ? 'Edit' : run.mode === 'close' || party || run.race ? 'Leave' : 'Quit';
   $('pz-sfx').classList.toggle('off', !store.sfx);
   $('pz-music').classList.toggle('off', !store.music);
   document.body.classList.add('paused');
@@ -1027,6 +1032,7 @@ function quit() {
   }
   if (duo) { showParty(); return; }
   if (run.mode === 'close') { leaveCourse(); return; }
+  if (run.race) { room?.send('rq'); leaveRoom(); goHome(); return; }
   abandon();
   goHome();
 }
@@ -1846,6 +1852,7 @@ function overCard({ title, why, nums, days = [], share, again: label, corn }) {
 }
 
 function endRun() {
+  if (run.race) { raceOver(); return; }
   go('over');
   document.body.classList.remove('fever', 'slowmo', 'frozen');
   setPace(1);
@@ -1860,6 +1867,9 @@ function endRun() {
   if (best) store.bests[style] = run.score;
   store.best = store.bests.easy;
   if (run.closest !== null && (store.bestCm === null || run.closest < store.bestCm)) store.bestCm = run.closest;
+  if (run.score > 0 && ['easy', 'hard', 'rush'].includes(style)) store.lastRun = { kind: 'score', seed: run.seed, style, target: run.score };
+  dareDone(run.score);
+  syncProfile();
   const L = cur.ledge;
   const over = fall?.over ?? 0;
   const why = run.banked ? `${run.score} corn, safe in your pocket.` : lost ? `${lost} corn gone. It was right there.` : run.cause === 'time' ? `${run.cleared} ${run.cleared === 1 ? 'ledge' : 'ledges'} in ${Math.round(Math.max(RUSH.seconds, run.played))} seconds, ${run.perfects} gold${run.bestCombo > 1 ? `, best streak ×${run.bestCombo}` : ''}.`
@@ -1953,6 +1963,7 @@ function again() {
 function goHome() {
   duck(1);
   leaveRoom();
+  friendsUI.leave();
   if (dare) beginRun('duel', dare); else beginRun('endless');
   $('close-tag').textContent = `${COURSES.reduce((a, c) => a + starsFor(store.courses.best[courseKey(c)]), 0)} of ${COURSES.length * 3} stars`;
   $('dare').textContent = dare ? `You’ve been dared to beat ${dare.target}${dare.style === 'easy' ? '' : ` on ${MODES[dare.style].name}`}` : '';
@@ -1979,6 +1990,7 @@ function goHome() {
 function setBird(id) {
   store.bird = id;
   save();
+  syncProfile();
   wear(id);
 }
 function wear(id) {
@@ -2030,11 +2042,15 @@ for (const [id, key] of [['b-sfx', 'sfx'], ['b-music', 'music']]) {
 }
 click('b-share', async () => {
   if (run.rematch) { const t = await shareText(`🐔 ${$('o-title').textContent} ${$('o-why').textContent} Cluck Stop ${gameUrl()}`.trim()); if (t === 'copied') toast('Copied. Paste it to a friend'); return; }
+  if (run.mode !== 'daily' && store.lastRun?.seed === run.seed && friendsUI.pick(store.lastRun, shareRun)) return;
+  shareRun();
+});
+async function shareRun() {
   const photo = run.photo ? await new Promise((ok) => run.photo.toBlob(ok, 'image/png')) : null;
   const r = await shareText(shareMessage(), photo);
   if (r === 'copied') toast('Copied. Paste it to a friend');
   if (r === 'failed') toast('Couldn’t share from here');
-});
+}
 addEventListener('hashchange', () => { dare = parseDare(location.hash); if (!openLink()) goHome(); });
 
 /* ---------- Close Call: one course, as close to the edge as you dare ---------- */
@@ -2079,6 +2095,8 @@ function playCourse(course, opts = {}) {
 function openLink() {
   const code = parseJoin(location.hash);
   if (code) { openOnline(code); return true; }
+  const pal = parseFriend(location.hash);
+  if (pal) { history.replaceState(null, '', location.pathname + location.search); addByLink(pal); return true; }
   const c = parseCourse(location.hash);
   if (c) playCourse(c.course, { mark: c.cm });
   return !!c;
@@ -2093,6 +2111,7 @@ function landClose() {
   run.photo = takePhoto(cm);
   take.photo = run.photo;
   if (run.pass) { passed(cm); go('settle'); return; }
+  dareDone(cm);
   const mine = run.course.mine || run.test, r = markCourse(run.course, cm);
   if (mine) run.course = keepCourse(run.course, cm);
   take.r = r;
@@ -2260,13 +2279,17 @@ click('r-share', async () => {
   if (r === 'copied') toast('Link copied. Use Save for the video');
   if (r === 'failed') toast('Couldn’t share from here');
 });
-click('r-dare', async () => {
+click('r-dare', () => {
+  if (shown?.cm != null && friendsUI.pick({ kind: 'course', course: courseHash(run.course, shown.cm), target: Math.round(shown.cm * 10) / 10 }, shareCourse)) return;
+  shareCourse();
+});
+async function shareCourse() {
   const link = gameUrl(courseHash(run.course, shown.cm));
   if (!link) { toast('Links only work from the website or the app'); return; }
   const r = await shareText(`🐔 I stopped ${fmt(shown.cm)} cm from the edge on ${run.course.name}. Same course, your turn: ${link}`);
   if (r === 'copied') toast('Link copied. Send it to a friend');
   if (r === 'failed') toast('Couldn’t share from here');
-});
+}
 click('r-save', async () => { const r = await saveFile(await picture()); if (r === 'failed') toast('Couldn’t save it here'); if (r === 'saved') toast('Saved'); });
 click('r-again', () => { screen('play'); go('ready'); });
 click('r-list', leaveCourse);
@@ -2436,23 +2459,32 @@ function onlineCard(title, line, show) {
 function openOnline(code = null) {
   goHome();
   warmUp();
+  inviting = null;
+  $('n-invite').textContent = 'Invite a friend';
   tally = [0, 0];
   asked = [false, false];
   screen('online');
   if (window.claude?.use || navigator.onLine === false) { onlineCard(...ENDED.offline, []); return; } // a Claude page can't reach another phone
-  if (!code) { onlineCard('Duel online', 'Two phones, anywhere. You see both birds, and whoever stops closest wins.', ['n-start']); $('n-input').value = ''; return; }
+  if (!code) { onlineCard('Play online', RACES[onlineKind].line, ['n-start']); setOnlineKind(onlineKind); $('n-input').value = ''; return; }
   onlineCard('Finding your friend', `Room ${code}`, ['n-wait']);
   connect(code);
 }
 function connect(code) {
   duoPlan = null;
   const r = room = makeRoom({ code, on: {
-    code(c) { if (r !== room) return; $('n-code').querySelector('b').textContent = c; onlineCard('Invite a friend', 'Send them the link, then come back here and wait.', ['n-code', 'n-wait']); },
+    code(c) {
+      if (r !== room) return;
+      $('n-code').querySelector('b').textContent = c;
+      const f = inviting;
+      if (f && cloud.ready) { cloud.send(f.uid, { kind: 'live', code: c, mode: onlineKind }).catch(() => toast('Couldn’t reach them. Send the link instead')); onlineCard(`Waiting for ${f.name}`, `They’ll see your invite in the game. Or send the link.`, ['n-code', 'n-wait']); return; }
+      onlineCard('Invite a friend', 'Send them the link, then come back here and wait.', ['n-code', 'n-wait']);
+    },
     open() { if (r !== room) return; document.body.classList.remove('lost'); r.send('b', store.bird); },
     lost() { if (r !== room) return; if (duo) document.body.classList.add('lost'); duo?.letAllGo(); },
     message(m) { if (r === room) fromFriend(m); },
     end(why) {
       if (r !== room) return;
+      if (run?.race && !run.race.decided) { room = null; run.race.gone = true; toast(`${ENDED[why][0]}. Finish your run, it still counts`); showRival(); raceResult(); return; }
       const played = tally[0] + tally[1];
       goHome();
       screen('online');
@@ -2465,7 +2497,17 @@ function fromFriend(m) {
   const [kind, ...x] = m;
   if (kind === 'b') {
     theirBird = FLOCK.some((b) => b.id === x[0]) ? x[0] : 'hen';
-    if (room.host) hostMatch(!duoPlan); // the first time, or back after losing the line
+    if (room.host) { if (onlineKind === 'duel') hostMatch(!duoPlan); else if (!run?.race) askRace(onlineKind); } // the first time, or back after losing the line
+  } else if (kind === 'race' && !room.host) { // a race: the inviter picked it
+    const [what, seed, name] = x;
+    if (!RACES[what] || what === 'duel' || typeof seed !== 'string' || !/^[a-z0-9]{1,12}$/.test(seed)) { room.send('v'); endVersions(); return; }
+    theirName = cleanName(name) ?? 'Them';
+    room.send('ra', store.name ?? '');
+    startRace(what, seed);
+  } else if (kind === 'ra' && room.host) {
+    theirName = cleanName(x[0]) ?? 'Them';
+    if (raceWait) startRace(raceWait.kind, raceWait.seed);
+  } else if (kind === 'rp' || kind === 'rf' || kind === 'rq') { if (run?.race) raceHeard(kind, x);
   } else if (kind === 's' && !room.host) {
     const [seed, round, floor, w0, w1, decider, edge] = x;
     const known = Array.isArray(floor) && DUO_FLOORS.some((f) => f.join() === floor.join());
@@ -2503,13 +2545,236 @@ function farOver(champion, wins) {
   finishParty(won ? 'You win!' : 'They win!', tally[0] + tally[1] > 1 ? `Matches: you ${tally[0]}, them ${tally[1]}.` : won ? 'Closest to the edge, most often.' : 'They want to see you try again.', `<div class="num">${a} : ${b}</div>`, [], () => { asked[0] = true; room?.send('a'); rematch(); }, pay);
 }
 function rematch() {
-  if (asked[0] && asked[1]) { if (room.host) hostMatch(true); return; }
+  if (asked[0] && asked[1]) { if (room.host) { if (onlineKind === 'duel') hostMatch(true); else askRace(onlineKind); } return; }
   if (document.body.dataset.screen === 'over') $('b-again').textContent = asked[0] ? 'Waiting for them…' : asked[1] ? 'They want a rematch!' : 'Rematch';
+}
+/* ---------- friends: dares that wait in the app, and live invites ---------- */
+
+let inviting = null; // the friend a live invite is for
+const cloud = makeCloud({ on: {
+  me() { store.cloud = true; save(); syncProfile(); friendsUI.refresh(); },
+  friends(list) { const n = list.filter((f) => isOnline(f)).length; $('friends-tag').textContent = n ? `${n} online` : list.length ? `${list.length} ${list.length === 1 ? 'friend' : 'friends'}` : 'Dare them'; friendsUI.refresh(); },
+  dares(list, fresh) { friendsUI.dares(list); for (const d of fresh) heardDare(d); },
+} });
+const courseOf = (h) => parseCourse(h)?.course ?? null;
+const friendName = (uid) => cloud.friend(uid)?.name ?? 'your friend';
+const friendsUI = makeFriends({
+  cloud, store, save, toast, sound, screen, modes: MODES, tap: () => sound.tap(),
+  raceName: (k) => RACES[k]?.name ?? 'Duel', courseName: (d) => courseOf(d.course)?.name ?? 'a course', last: () => store.lastRun,
+  share: (t) => shareText(t), link: (h) => gameUrl(h), play: playDare, dareBack, live: liveInvite,
+});
+function syncProfile() { if (cloud.ready && cloud.me.name) cloud.profile({ bird: store.bird, best: { ...store.bests } }).catch(() => {}); }
+async function openFriends() {
+  friendsUI.show();
+  try { await cloud.start(); } catch { /* it says why */ }
+  friendsUI.refresh();
+}
+async function addByLink(code) {
+  await openFriends();
+  if (cloud.ready) friendsUI.add(code);
+}
+/** Something changed in a dare: tell whoever it matters to. */
+function heardDare(d) {
+  const me = cloud.me?.uid, recent = (t) => Date.now() - (t ?? 0) < 120000;
+  if (d.to === me && d.kind === 'live') { if (recent(d.at) && d.state === 'new') showInvite(d); return; }
+  if (d.to === me && d.state === 'new' && recent(d.at)) { toast(`${d.fromName || 'A friend'} sent you a dare!`); sound.goal(); }
+  if (d.from === me && d.state === 'played' && !store.tallied.includes(d.id)) {
+    store.tallied = [...store.tallied, d.id].slice(-300);
+    save();
+    cloud.tally(d.to, !d.won).catch(() => {});
+    if (recent(d.playedAt)) toast(d.won ? `${friendName(d.to)} beat your ${d.target}!` : `${friendName(d.to)} couldn’t beat your ${d.target}`);
+  }
+}
+let inviteFor = null, inviteTimer = 0;
+function showInvite(d) {
+  inviteFor = d;
+  $('iv-line').textContent = `${d.fromName || 'A friend'} wants a ${RACES[d.mode]?.name ?? 'Duel'}!`;
+  $('invite').classList.add('show');
+  sound.unlock();
+  buzz('win');
+  clearTimeout(inviteTimer);
+  inviteTimer = setTimeout(hideInvite, 30000);
+}
+function hideInvite() { $('invite').classList.remove('show'); inviteFor = null; }
+click('iv-go', () => { if (inviteFor) playDare(inviteFor); });
+click('iv-no', () => { if (inviteFor) cloud.dismiss(inviteFor.id); hideInvite(); });
+/** Play a dare: theirs to beat, or yours back off them. */
+function playDare(d) {
+  hideInvite();
+  const mine = d.from === cloud.me?.uid;
+  if (d.kind === 'live') {
+    cloud.dismiss(d.id);
+    if (Date.now() - d.at > 180000 || !readCode(d.code)) { toast('That invite has run out'); return; }
+    onlineKind = RACES[d.mode] ? d.mode : 'duel';
+    openOnline(readCode(d.code));
+    return;
+  }
+  const target = mine ? d.got : d.target, who = mine ? friendName(d.to) : d.fromName || friendName(d.from);
+  if (!Number.isFinite(target)) return;
+  cloud.seen(d.id);
+  if (d.kind === 'course') {
+    const c = courseOf(d.course);
+    if (!c) { toast('That course needs a newer game'); return; }
+    playCourse(c, { mark: target });
+    banner(c.name, 'intro', `${who} stopped ${fmt(target)} cm from the edge`);
+  } else {
+    if (typeof d.seed !== 'string' || !MODES[d.style]) return;
+    duck(1);
+    beginRun('duel', { seed: d.seed, target, style: d.style });
+    screen('play');
+    showScore();
+    banner(`Beat ${target}`, 'intro', `${who}’s ${MODES[d.style].name} dare. Same ledges`);
+  }
+  run.dare = mine ? null : d;
+  run.redare = mine ? d.to : null;
+  run.dareName = who;
+}
+/** A run or a landing finished: answer the dare it was for, or send a new one back. */
+function dareDone(got) {
+  const d = run.dare, close = run.mode === 'close';
+  if (d && cloud.ready && !(close && d.best != null && got >= d.best)) {
+    d.best = got;
+    if (!close) run.dare = null;
+    cloud.answer(d.id, got).then((won) => {
+      if (won == null) return;
+      if (!store.tallied.includes(d.id)) { store.tallied = [...store.tallied, d.id].slice(-300); save(); cloud.tally(d.from, won).catch(() => {}); }
+      setTimeout(() => toast(won ? `You beat ${run.dareName ?? 'their'} dare! They’ll see it` : `${run.dareName ?? 'They'} will see you got ${close ? `${fmt(got)} cm` : got}`), 900);
+    }).catch(() => {});
+  }
+  if (run.redare && cloud.ready && got > 0) {
+    const to = run.redare, who = run.dareName;
+    run.redare = null;
+    cloud.send(to, close ? { kind: 'course', course: courseHash(run.course, got), target: Math.round(got * 10) / 10 } : { kind: 'score', seed: run.seed, style: run.style, target: got })
+      .then(() => setTimeout(() => toast(`New dare sent to ${who}`), 1200)).catch(() => {});
+  }
+}
+function dareBack(d) {
+  if (!d.won) { playDare(d); return; } // lost it: have another go
+  const dare = d.kind === 'course' ? { kind: 'course', course: d.course, target: d.got } : { kind: 'score', seed: d.seed, style: d.style, target: d.got };
+  cloud.send(d.from, dare).then(() => { toast(`Dared ${d.fromName || 'them'} to beat your ${d.got}`); cloud.dismiss(d.id); }).catch(() => toast('Couldn’t send it. Check the internet'));
+}
+function liveInvite(f) {
+  openOnline();
+  inviting = f;
+  $('n-title').textContent = `Play ${f.name}`;
+  $('n-invite').textContent = `Invite ${f.name}`;
+}
+click('b-friends', openFriends);
+setInterval(() => { if (!document.hidden) cloud.beat(); }, 45000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) cloud.beat(); });
+if (store.cloud) setTimeout(() => cloud.start().catch(() => {}), 1500); // for the badge and live invites
+
+/* ---------- races: a phone each, the same ledges, the other score live on your screen ---------- */
+
+const RACES = {
+  duel: { name: 'Duel', line: 'Both birds on both screens. Closest to the edge wins, first to 3.', ask: 'Duel me' },
+  rush: { name: 'Rush race', line: 'The same ledges, 60 seconds each, their score live on your screen. Most points wins.', ask: 'Rush race me' },
+  last: { name: 'Last bird', line: 'The same ledges at the same time. Fall or get caught and you’re out. Outlast them.', ask: 'Race me to the last bird' },
+};
+let onlineKind = 'duel', theirName = 'Them', raceWait = null, raceSent = '';
+/** The inviter picks the race and a seed, and starts once the other phone says it can play it. Older games can't. */
+function askRace(kind) {
+  const seed = newSeed();
+  clearTimeout(raceWait?.timer);
+  raceWait = { kind, seed, timer: setTimeout(() => { if (raceWait?.seed === seed) { raceWait = null; room?.send('v'); endVersions(); } }, 7000) };
+  room.send('race', kind, seed, store.name ?? '');
+}
+function startRace(kind, seed) {
+  clearTimeout(raceWait?.timer);
+  raceWait = null;
+  onlineKind = kind;
+  asked = [false, false];
+  raceSent = '';
+  document.body.classList.remove('lost', 'far', 'picking');
+  beginRun('race', { seed, style: kind === 'rush' ? 'rush' : 'easy' });
+  run.race = { kind, them: { score: 0, i: 0, left: kind === 'rush' ? RUSH.seconds : null, combo: 0, done: false, quit: false }, mine: false, gone: false, outlast: false, decided: false };
+  document.body.classList.add('racing');
+  screen('play');
+  showScore();
+  banner(RACES[kind].name, 'intro', kind === 'rush' ? `Against ${theirName}. Your clock starts when you run` : `Against ${theirName}. Don’t fall first`);
+  sound.go();
+  buzz('heavy');
+}
+/** Only what changed, and only when it changed. */
+function raceTell() {
+  if (!room || run.race.mine) return;
+  const msg = [run.score, run.i, run.left == null ? -1 : Math.ceil(Math.max(0, run.left)), run.combo], key = msg.join();
+  if (key === raceSent) return;
+  raceSent = key;
+  room.send('rp', ...msg);
+}
+function raceHeard(kind, x) {
+  const r = run.race, t = r.them;
+  if (kind === 'rp') {
+    const [score, i, left, combo] = x;
+    if (![score, i, left, combo].every(Number.isInteger)) return;
+    const passed = score > run.score && t.score <= run.score && run.score > 0;
+    Object.assign(t, { score, i, left: left < 0 ? null : left, combo });
+    if (passed && !r.mine) toast(`${theirName} is ahead!`);
+  } else {
+    if (Number.isInteger(x[0])) t.score = x[0];
+    t.done = true;
+    t.quit = kind === 'rq';
+    if (r.kind === 'last' && !r.mine) { r.outlast = true; banner(t.quit ? 'They left!' : 'They’re out!', 'go', 'You’re the last bird'); sound.goal(); }
+  }
+  showRival();
+  if (r.mine) raceResult();
+}
+function showRival() {
+  const el = $('rival'), r = run?.race;
+  if (!r) { el.className = ''; return; }
+  const t = r.them, gone = t.quit || r.gone;
+  el.className = `on ${gone ? '' : run.score > t.score ? 'behind' : run.score < t.score ? 'ahead' : ''}`;
+  el.children[0].textContent = theirName;
+  el.children[1].textContent = gone ? 'Left' : r.kind === 'last' && t.done ? 'Out!' : t.score;
+  el.children[2].textContent = gone ? '' : r.kind === 'rush' ? (t.done ? 'Finished' : t.left != null ? `${t.left} s` : '') : `Ledge ${t.i + 1}`;
+}
+function raceOver() {
+  const r = run.race;
+  if (r.mine) return;
+  r.mine = true;
+  go('over');
+  document.body.classList.remove('fever', 'slowmo', 'frozen');
+  setPace(1);
+  setDanger(0);
+  coach();
+  duck(0.45);
+  store.runs++;
+  if (run.score > (store.bests[run.style] ?? 0)) store.bests[run.style] = run.score;
+  store.best = store.bests.easy;
+  save();
+  room?.send('rf', run.score);
+  raceResult();
+}
+/** Rush: both must finish. Last bird: the first to fall loses. */
+function raceResult() {
+  const r = run.race, t = r.them, me = run.score;
+  if (!r.mine || r.decided) return;
+  const nums = `<div class="num">${me} : ${t.score}</div><p>You : ${theirName}</p>`;
+  if (r.kind === 'rush' && !t.done && !r.gone) {
+    run.rematch = () => {};
+    overCard({ title: 'Waiting…', why: `${theirName} is still running. ${t.left != null ? `${t.left} s on their clock.` : ''}`, nums, share: 'Share result', again: 'Waiting for them…', corn: run.purse });
+    return;
+  }
+  r.decided = true;
+  const left = t.quit || r.gone, won = r.kind === 'last' ? r.outlast || left : left || me > t.score, draw = !won && r.kind === 'rush' && me === t.score;
+  const pay = won ? 10 : draw ? 5 : 3;
+  store.corn += pay;
+  const why = left ? `${theirName} left the race.` : r.kind === 'last' ? (won ? `${theirName} fell first. You were the last bird.` : `You fell first. ${theirName} was still standing.`) : won ? `More points in 60 seconds.` : draw ? 'Level on points!' : `${theirName} got more in 60 seconds.`;
+  tally[won ? 0 : 1] += draw ? 0 : 1;
+  finishParty(won ? 'You win!' : draw ? 'Draw!' : `${theirName} wins!`, tally[0] + tally[1] > 1 ? `${why} Races: you ${tally[0]}, them ${tally[1]}.` : why, nums, [], () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked[0] = true; room.send('a'); rematch(); }, pay);
+  if (won) fx.confetti(bird.root.position.x, bird.root.position.y + 1, 0, 40);
+}
+for (const b of document.querySelectorAll('#n-modes button')) b.addEventListener('click', () => { sound.tap(); setOnlineKind(b.dataset.kind); });
+function setOnlineKind(kind) {
+  onlineKind = kind;
+  for (const b of $('n-modes').children) { const on = b.dataset.kind === kind; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
+  if (!$('n-start').hidden) $('n-line').textContent = RACES[kind].line;
 }
 click('n-invite', () => { onlineCard('Invite a friend', 'Making a room…', ['n-wait']); connect(null); });
 click('n-send', async () => {
   const link = gameUrl(joinHash(room.code));
-  const r = await shareText(`🐔 Duel me on Cluck Stop, right now: ${link}`);
+  const r = await shareText(`🐔 ${RACES[onlineKind].ask} on Cluck Stop, right now: ${link}`);
   if (r === 'copied') toast('Link copied. Send it to a friend');
   if (r === 'failed') toast(`Tell them the code: ${room?.code}`);
 });
@@ -2748,6 +3013,7 @@ function step(dt, now, gap) {
   }
   if (L.wind && !['over', 'hop', 'voyage'].includes(state) && Math.random() < dt * 9) fx.gust(bird.root.position.x + 2, cur.y, Math.sign(L.wind));
 
+  if (run.race?.outlast && !run.race.mine && ['ready', 'settle', 'rewind'].includes(state)) { endRun(); return; } // they fell: you win as soon as you're standing
   if (state === 'ready') {
     const onHome = document.body.dataset.screen === 'home';
     poseBird(dt, 'idle');
@@ -3435,6 +3701,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.Ca
 
 // A read-only window into the game for automated play-testing.
 window.__cluck = {
+  cloud, friendsUI,
   get replay() { return replay && { ...replay, photo: null }; },
   get duo() { return duo; },
   get clip() { return filmBlob && { size: filmBlob.size, type: filmBlob.type }; },

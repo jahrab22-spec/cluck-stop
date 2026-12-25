@@ -245,3 +245,30 @@ body[data-screen=play] #feathers{top:48px}
 body.paused #pause{display:flex}body.paused #hud,body.paused #left,body.paused #coach,body.paused #pads,body.paused #tools,body.paused #bank{visibility:hidden}
 #pz-line{text-align:center;margin:6px 0 16px;text-wrap:balance}
 #pause .row .btn{flex:1}#pause .row.sound .btn{min-height:48px;box-shadow:0 4px 0 var(--ink);font-size:17px}
+
+/* Online races: the other player's score under yours, and the choice of game */
+#rival{display:none;align-items:center;gap:8px;width:max-content;margin:8px auto 0;padding:4px 14px 5px;border:3px solid var(--ink);border-radius:16px;background:#fff;color:var(--ink);font-size:15px;box-shadow:0 3px 0 var(--ink)}
+#rival.on{display:flex}#rival span{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#rival b{font:400 24px/1 "Titan One",sans-serif;font-variant-numeric:tabular-nums}#rival small{opacity:.7}
+#rival.ahead{background:#ffd9d6}#rival.ahead b{color:var(--red)}#rival.behind{background:#dff7d6}
+#n-modes{display:flex;gap:6px;margin-top:12px}#n-modes button{flex:1;min-height:48px;border:3px solid var(--ink);border-radius:14px;background:#fff;font:400 16px/1.05 "Titan One",sans-serif;box-shadow:0 4px 0 var(--ink)}#n-modes button.on{background:var(--corn)}
+
+/* Friends */
+#more .btn{position:relative;flex-direction:column;gap:3px;padding:8px 4px 9px;font-size:16px;text-align:center}#more .btn span{text-align:center}#more .btn small{font-size:12px}
+.fr-badge{position:absolute;top:-8px;right:-6px;min-width:24px;height:24px;padding:0 6px;border:3px solid var(--ink);border-radius:12px;background:var(--red);color:#fff;font:400 14px/18px "Titan One",sans-serif;font-style:normal;text-align:center}.fr-badge[hidden]{display:none}
+body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
+#fr-why{margin-top:12px;text-align:center;text-wrap:balance}#fr-name p{margin-top:10px}#fr-name .row{margin-top:10px}#fr-name .btn.big{margin-top:14px}
+#fr-name-in,#fr-add-in{flex:1;min-width:0;font:400 22px/1 "Titan One",sans-serif;color:var(--ink);border:3px solid var(--ink);border-radius:14px;background:#f4f6fa;height:52px;padding:0 12px;user-select:text;-webkit-user-select:text}#fr-add-in{text-transform:uppercase;letter-spacing:2px;text-align:center}#fr-add-in::placeholder{letter-spacing:0;text-transform:none;font-size:17px;color:rgb(42 26 58/.35)}
+#fr-me{display:flex;align-items:center;gap:8px;margin-top:10px}#fr-me span{flex:1;font-size:14px;line-height:1.1}#fr-me b{display:block;font:400 28px/1 "Titan One",sans-serif;letter-spacing:3px;user-select:text;-webkit-user-select:text}#fr-me .btn{min-height:46px;box-shadow:0 4px 0 var(--ink)}#fr-me .btn.icon{width:46px}
+#fr-tabs{display:flex;gap:6px;margin-top:12px}#fr-tabs button{position:relative;flex:1;min-height:42px;border:3px solid var(--ink);border-radius:13px;background:#fff;font:400 16px/1 "Titan One",sans-serif}#fr-tabs button.on{background:var(--corn)}
+#fr-list,#sd-list{display:grid;gap:8px;margin-top:10px;max-height:46vh;overflow-y:auto;touch-action:pan-y;padding:2px}
+.fr-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;column-gap:9px;border:3px solid var(--ink);border-radius:15px;padding:9px 12px;background:#fff;text-align:left;width:100%}
+.fr-row b{font:400 18px/1.15 "Titan One",sans-serif;grid-column:2;min-width:0;overflow-wrap:anywhere}.fr-row small{grid-column:2;font-size:13px;opacity:.65}.fr-row .rec{grid-column:3;grid-row:1;font:400 18px/1 "Titan One",sans-serif}
+.fr-row .dot{grid-row:1/3;width:13px;height:13px;border-radius:50%;background:#cfd6e2;border:2px solid var(--ink)}.fr-row .dot.on{background:#58d63f}
+.fr-row .acts{grid-column:1/-1;display:flex;gap:7px;margin-top:9px}.fr-row .acts .btn{flex:1;min-height:42px;font-size:16px;box-shadow:0 3px 0 var(--ink)}.fr-row .acts .btn.quiet{flex:0 0 auto;background:#eef1f6}.fr-row .acts .btn.icon{width:42px;padding:0}
+.fr-row.dare{grid-template-columns:1fr}.fr-row.dare b,.fr-row.dare small{grid-column:1}.fr-row.dare .acts{margin-top:7px}.fr-row.new{background:#fff6cf}.fr-row.sent{opacity:.75}
+.fr-row.top{grid-template-columns:28px 1fr auto}.fr-row.top .place{font:400 18px/1 "Titan One",sans-serif;opacity:.6}.fr-row.top.me{background:#fff6cf}
+.fr-empty{text-align:center;font-size:15px;opacity:.75;padding:10px 6px;text-wrap:balance}
+.fr-chips{display:flex;gap:5px}.fr-chips button{flex:1;min-height:36px;border:2px solid var(--ink);border-radius:11px;background:#fff;font:400 14px/1 "Titan One",sans-serif}.fr-chips button.on{background:var(--ink);color:#fff}
+#fr-add{margin-top:10px}
+#send{position:fixed;inset:0;z-index:7;display:none;align-items:flex-end;justify-content:center;padding:12px 12px calc(var(--bot) + 14px);background:rgb(42 26 58/.45)}#send.show{display:flex}#send header{display:flex;align-items:center;justify-content:space-between}#send h2{font-size:30px}#sd-line{margin-top:6px}#sd-link{width:100%;margin-top:12px}
+#invite{position:fixed;left:50%;top:calc(var(--top) + 64px);z-index:8;width:min(92vw,400px);transform:translate(-50%,-160%);transition:transform .35s cubic-bezier(.25,1.4,.5,1);background:#fff;border:3px solid var(--ink);border-radius:20px;box-shadow:0 6px 0 var(--ink);padding:12px 14px 14px;text-align:center;pointer-events:auto}#invite.show{transform:translate(-50%,0)}#invite b{font:400 20px/1.15 "Titan One",sans-serif}#invite .row{margin-top:10px}#invite .btn{flex:1;min-height:46px;box-shadow:0 4px 0 var(--ink)}
