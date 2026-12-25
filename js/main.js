@@ -9,14 +9,15 @@ import { makeVoyage, rideFor, cloudStuff, CORN, RIDES } from './voyage.js';
 import { makeBird, makeFox, FLOCK, birdById } from './birds.js';
 import { makePrize, makeTrap, makePack } from './prizes.js';
 import { makeFx } from './fx.js';
-import { MODES, RUSH, NEST, nestExtra, leapFor, nextGoal, goalsDone, grace, biteReach, dodgeTime, trickFor, PAY, POWERS, NAP, AWAY, lateBy, MAX_FEATHERS, BAIT, hasBait, PRIZES, prizeFor, SLOW_PACE, SHOWER, START_JET } from './rules.js';
+import { MODES, RUSH, NEST, nestExtra, leapFor, nextGoal, goalsDone, grace, biteReach, dodgeTime, trickFor, PAY, POWERS, NAP, AWAY, lateBy, MAX_FEATHERS, BAIT, hasBait, PRIZES, prizeFor, SLOW_PACE, SHOWER, START_JET, rushGold, RUSH_PRIZES, rushPrizeFor, hasFuse, FUSE } from './rules.js';
 import { sound, screech, initAudio, wakeAudio, sleepAudio, setAudio, setHeat, setPace, setTune, tickMusic, duck } from './audio.js';
 import { store, save } from './store.js';
 import { parseDare, dareHash, gameUrl, shareText, saveFile, buzz } from './share.js';
 import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STARS } from './courses.js';
 import { fillCourses, openMaker, keepCourse, markCourse } from './menus.js';
-import { makeDuo, makeFlag, SIDES, DUO_FLOORS, DUO_WINS } from './duo.js';
-import { makeReel } from './reel.js';
+import { makeDuo, makeFlag, SIDES, DUO_FLOORS, DUO_WINS, floorName, floorColors, isDecider } from './duo.js';
+import { makeRoom, warmUp, readCode, parseJoin, joinHash } from './net.js';
+import { makeReel, wakeCamera } from './reel.js';
 
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -225,12 +226,14 @@ function beginRun(mode, opts = {}) {
   if (bird.id !== store.bird) wear(store.bird);
   clearLedges();
   $('bank').className = 'btn hot';
+  $('fuse').className = $('gain').className = '';
   $('banner').style.color = '';
   document.body.dataset.style = '';
   document.body.dataset.play = mode;
   const style = mode === 'daily' ? 'daily' : opts.style ?? store.mode;
   run = { mode, style, seed: opts.seed ?? newSeed(), key: opts.key, target: opts.target ?? null, left: style === 'rush' ? RUSH.seconds : null, started: false,
-    cleared: 0, bestCombo: 0, dodges: 0, chicks: 0, strikes: 0, corn: 0, rides: 0, slams: 0, fevers: 0, purse: 0, winged: 0, overboards: 0, baits: 0, prizes: 0, jets: 0, paint: 0, popcorn: 0, jet: 0, slow: null, bone: null, plain: false, away: 0, lead: false, met: [], bald: false, lessons: 0, record: false, i: 0, score: 0, combo: 0, golds: 0, fever: 0, feathers: 0, closest: null, photo: null, results: [], perfects: 0, cause: '' };
+    cleared: 0, bestCombo: 0, dodges: 0, chicks: 0, strikes: 0, corn: 0, rides: 0, slams: 0, fevers: 0, purse: 0, winged: 0, overboards: 0, baits: 0, prizes: 0, jets: 0, paint: 0, popcorn: 0, jet: 0, slow: null, bone: null, plain: false, away: 0, lead: false, met: [], bald: false, lessons: 0, record: false, i: 0, score: 0, combo: 0, golds: 0, fever: 0, feathers: 0, closest: null, photo: null, results: [], perfects: 0, cause: '',
+    frozen: 0, double: 0, fuse: null, freezes: 0, fuses: 0, played: 0, gained: 0 }; // Rush: seconds of freeze left, golds of double time left, the lit fuse
   if (['close', 'duo'].includes(mode)) Object.assign(run, { alone: true, course: opts.course ?? null, away: 1, style: 'close', plain: true, mark: opts.mark ?? null, tries: 0, pass: opts.pass ?? null });
   if (mode === 'daily') run.seed = `daily/${run.key}`;
   run.kit = mode === 'endless' ? { ...store.kit } : {}; // the daily and dares are the same for everyone
@@ -372,7 +375,7 @@ function showKit() {
   $('purse').style.display = run.mode === 'daily' || run.style === 'nest' ? 'none' : '';
   const on = [run.kit.egg && 'egg', run.kit.magnet && 'magnet', run.kit.lucky && 'lucky', run.i < run.nap && 'nap'].filter(Boolean);
   // What a prize is doing for you, and how much of it is left.
-  const live = [['slow', lasting('slow')], ['bone', lasting('bone')], ['paint', run.paint + !!cur?.painted + !!next?.painted], ['popcorn', run.popcorn], ['jet', run.jet]].filter(([, n]) => n > 0);
+  const live = [['slow', lasting('slow')], ['bone', lasting('bone')], ['paint', run.paint + !!cur?.painted + !!next?.painted], ['popcorn', run.popcorn], ['jet', run.jet], ['freeze', Math.ceil(run.frozen)], ['double', run.double]].filter(([, n]) => n > 0);
   const html = on.map((id) => `<svg viewBox="0 0 24 24"><use href="#i-${id}"/></svg>`).join('') + live.map(([id, n]) => `<span class="live"><svg viewBox="0 0 24 24"><use href="#i-${id}"/></svg><b>${n}</b></span>`).join('');
   if (html !== kitNow) $('kit').innerHTML = kitNow = html;
   document.body.classList.toggle('slowmo', lasting('slow') > 0);
@@ -423,10 +426,28 @@ function grabBait() {
 
 /* ---------- prizes ---------- */
 
+const prizeInfo = (kind) => PRIZES[kind] ?? RUSH_PRIZES[kind];
+const secs = (s) => `${+s.toFixed(2)} s`;
+let chip = 0, chipAt = -1e9;
+/** Rush: seconds onto the clock, shown flying in beside it. */
+function addTime(s, cls = '') {
+  if (run.left == null || s <= 0) return;
+  run.left += s;
+  run.gained += s;
+  const g = $('gain');
+  chip = performance.now() - chipAt < 600 ? chip + s : s; // two at once show as one
+  chipAt = performance.now();
+  g.textContent = `+${secs(chip)}`;
+  g.className = '';
+  void g.offsetWidth;
+  g.className = `show ${cls}`;
+  showScore();
+}
 /** A prize over the gold tip. It is always there to see, and only a perfect stop takes it. */
 function setPrize(l, kind = null) {
   if (!l || run.mode === 'daily') return;
   if (!run.plain) kind ??= prizeFor(run.seed, l.ledge, { left: WORLD - 1 - (l.ledge.i % WORLD), lucky: !!run.kit.lucky });
+  if (!run.plain && run.style === 'rush') { kind ??= rushPrizeFor(run.seed, l.ledge); l.fuse = !kind && hasFuse(run.seed, l.ledge); }
   if (!kind) return;
   l.prize = makePrize(kind, VIEW_PLAY);
   l.group.add(l.prize.root);
@@ -465,7 +486,7 @@ function movePulls(dt) {
 function sweep() {
   const baited = grabBait();
   if (!cur.prize) return baited ? 0.25 : 0;
-  const { kind, item } = cur.prize, rare = kind === 'jet';
+  const { kind, item } = cur.prize, rare = kind === 'jet' || kind === 'freeze';
   cur.prize.free();
   cur.prize = null;
   run.prizes++;
@@ -476,7 +497,7 @@ function sweep() {
 }
 /** What each prize does. The first time you win one it is explained. */
 function win(kind) {
-  const p = PRIZES[kind], b = bird.root.position, now = run.i + 1;
+  const p = prizeInfo(kind), b = bird.root.position, now = run.i + 1;
   let word = `${p.name}!`, sub = '';
   fx.confetti(b.x, b.y + 0.5, 0, 16);
   if (kind === 'feathers') {
@@ -504,6 +525,23 @@ function win(kind) {
     word = 'Fetch!';
     sub = `Fox gone for ${p.lasts} ledges`;
     throwBone();
+  } else if (kind === 'freeze') {
+    run.frozen += p.secs;
+    run.freezes++;
+    word = 'Frozen!';
+    sub = `Clock stopped for ${p.secs} s`;
+    sound.freeze();
+    fx.puff(b.x, b.y + 0.6, 0, 14, '#dff6ff', 1);
+    fx.feathers(b.x, b.y + 0.8, 0, 8, '#9fe0ff');
+  } else if (kind === 'hourglass') {
+    addTime(p.gives);
+    sub = `+${p.gives} seconds`;
+    sound.tape(true);
+    fx.puff(b.x, b.y + 0.6, 0, 9, '#ffe9a8', 0.8);
+  } else if (kind === 'double') {
+    run.double += p.lasts;
+    sub = `Next ${run.double} golds: ×2 time`;
+    sound.trick(4);
   } else {
     run.jet++;
     sub = 'Hold on tight!';
@@ -675,11 +713,18 @@ function showScore(bump) {
     $('under').textContent = run.results.length ? `${Math.round(run.results.reduce((a, r) => a + r.cm, 0))} cm from the edge so far` : 'Lowest total wins';
   } else {
     s.textContent = run.score;
-    $('under').textContent = cur?.fever ? 'Gold fever! Double points' : voyage && state !== 'voyage' ? voyage.label : cur?.prize ? `Gold wins: ${PRIZES[cur.prize.kind].name}` : run.combo > 1 ? `Gold streak ×${run.combo}` : winged() ? 'Full wings: +1 every stop' : cur?.ledge.wind ? (cur.ledge.wind > 0 ? 'Tailwind' : 'Headwind') : run.target != null ? `Beat ${run.target}` : toRide() <= 3 && state !== 'voyage' ? `${toRide()} to the ${nextRide()}` : '';
+    const rush = run.left != null && state !== 'voyage';
+    $('under').textContent = cur?.fever ? 'Gold fever! Double points' : voyage && state !== 'voyage' ? voyage.label : cur?.prize ? `Gold wins: ${prizeInfo(cur.prize.kind).name}`
+      : rush && run.fuse && !run.fuse.out && !run.fuse.beat ? `Lit fuse! Let go in time: +${FUSE.gives} s`
+      : rush && run.frozen > 0 ? 'Clock frozen! Go go go'
+      : rush && (run.combo > 0 || run.left <= RUSH.clutch) ? `${run.combo > 1 ? `Streak ×${run.combo}  ·  ` : ''}next gold +${secs(rushGold(run.combo + 1, run.left, run.double > 0))}`
+      : run.combo > 1 ? `Gold streak ×${run.combo}` : winged() ? 'Full wings: +1 every stop' : cur?.ledge.wind ? (cur.ledge.wind > 0 ? 'Tailwind' : 'Headwind') : run.target != null ? `Beat ${run.target}` : toRide() <= 3 && state !== 'voyage' ? `${toRide()} to the ${nextRide()}` : '';
   }
   showTrip();
   $('clock').textContent = run.left == null ? '' : Math.max(0, Math.ceil(run.left));
-  $('clock').classList.toggle('low', run.left != null && run.left <= 10);
+  $('clock').classList.toggle('low', run.left != null && run.left <= RUSH.clutch && !run.frozen);
+  $('clock').classList.toggle('frozen', run.frozen > 0);
+  document.body.classList.toggle('frozen', run.frozen > 0);
   [...$('feathers').children].forEach((el, k) => el.classList.toggle('on', k < run.feathers));
   $('feathers').classList.toggle('full', winged());
   showKit();
@@ -810,6 +855,7 @@ function letGo(ts) {
     return;
   }
   if (gateTick >= 0 && n >= gateTick) { bonk(); return; }
+  if (run.fuse && !run.fuse.out) run.fuse.beat = true; // in time, if you land
   if (run.course && !replay) take = { n, phase: holdStart - plankFrom };
   setPlank(cur.ledge, (ts - plankFrom) / 1000); // a moving or crumbling plank locks here
   cur.fogged = false;
@@ -862,7 +908,7 @@ const thumbs = new Map(); // in a duel, which finger is whose
 canvas.addEventListener('pointerdown', (e) => {
   if (duo && document.body.dataset.screen === 'play') {
     if (e.button > 0) return;
-    const k = duo.robot || e.clientX < innerWidth / 2 ? 0 : 1;
+    const k = duo.far ? duo.me : duo.robot || e.clientX < innerWidth / 2 ? 0 : 1;
     if ([...thumbs.values()].includes(k)) return;
     thumbs.set(e.pointerId, k);
     try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
@@ -883,14 +929,18 @@ canvas.addEventListener('pointercancel', lift);
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
+  if ((e.key === 'Escape' || e.key === 'p' || e.key === 'P') && paused) { e.preventDefault(); resume(); return; }
+  if (paused) return;
+  if ((e.key === 'Escape' || e.key === 'p' || e.key === 'P') && playing()) { e.preventDefault(); pauseGame(); return; }
   if (e.key === 'Escape' && document.body.dataset.screen !== 'play') { goHome(); return; }
-  if (duo && document.body.dataset.screen === 'play') { const k = { KeyA: 0, KeyL: 1, Space: duo.robot ? 0 : -1 }[e.code] ?? -1; if (k >= 0) { e.preventDefault(); if (!e.repeat) duo.press(k, stamp(e)); } return; }
+  if (duo && document.body.dataset.screen === 'play') { if (document.activeElement instanceof HTMLButtonElement && document.body.classList.contains('picking')) return; const k = duoKey(e.code); if (k >= 0) { e.preventDefault(); if (!e.repeat) duo.press(k, stamp(e)); } return; }
   if (e.code !== 'Space' && e.code !== 'ArrowUp') return;
   if (document.activeElement instanceof HTMLButtonElement && document.body.dataset.screen !== 'play') return;
   e.preventDefault();
   if (!e.repeat) press(stamp(e));
 });
-addEventListener('keyup', (e) => { if (duo) { const k = { KeyA: 0, KeyL: 1, Space: duo.robot ? 0 : -1 }[e.code] ?? -1; if (k >= 0) duo.release(k, stamp(e)); return; } if (e.code === 'Space' || e.code === 'ArrowUp') release(stamp(e)); });
+const duoKey = (code) => { const k = { KeyA: 0, KeyL: 1, Space: duo.robot || duo.far ? 0 : -1 }[code] ?? -1; return k >= 0 && duo.far ? duo.me : k; };
+addEventListener('keyup', (e) => { if (duo) { const k = duoKey(e.code); if (k >= 0) duo.release(k, stamp(e)); return; } if (e.code === 'Space' || e.code === 'ArrowUp') release(stamp(e)); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     sleepAudio();
@@ -899,9 +949,87 @@ document.addEventListener('visibilitychange', () => {
     if (replay) skipReplay();
     held = false;
     pointer = null;
-    if (state === 'run') { go('ready'); birdS = startS; } // never punish a phone call
+    if (playing() && (run.started || duo || run.alone)) pauseGame(); // never punish a phone call: it waits for you
+    else if (state === 'run') { go('ready'); birdS = startS; }
   } else wakeAudio();
 });
+
+/* ---------- pause ---------- */
+
+let paused = 0; // when the game was paused, or 0
+let duoRobot = false, leaveAt = 0;
+const playing = () => document.body.dataset.screen === 'play' && !replay && state !== 'over' && !!run;
+function pauseGame() {
+  if (paused || !playing()) return;
+  if (duo?.far) { // the other phone can't be paused
+    duo.letAllGo();
+    if (!document.hidden) { if (performance.now() - leaveAt < 2500) goHome(); else { leaveAt = performance.now(); toast('Tap again to leave the duel'); } }
+    return;
+  }
+  paused = performance.now();
+  pointer = null;
+  thumbs.clear();
+  duo?.letAllGo();
+  held = stale = false;
+  if (state === 'run') { const late = waited + clock; go('ready'); clock = late; birdS = startS; } // you'll get that run back, but not a fresh fox
+  screech(0);
+  duck(0.3);
+  const daily = run.mode === 'daily' && run.started, party = !!run.pass || !!duo;
+  $('pz-line').textContent = daily ? `Daily ${dailyNumber(run.key)}, ledge ${Math.min(run.i + 1, DAILY_LEDGES)} of ${DAILY_LEDGES}. Quitting counts the rest as misses.`
+    : run.mode === 'close' && !run.pass ? run.course.name
+    : party ? 'Everyone take a breather.'
+    : `Score ${run.score}${run.left != null ? `, ${Math.ceil(Math.max(0, run.left))} s on the clock` : ''}.${run.style === 'nest' && run.score ? ' Quitting loses what you haven’t banked.' : ''}`;
+  $('pz-again').hidden = daily;
+  $('pz-quit').lastChild.textContent = daily ? 'Give up' : run.test ? 'Edit' : run.mode === 'close' || party ? 'Leave' : 'Quit';
+  $('pz-sfx').classList.toggle('off', !store.sfx);
+  $('pz-music').classList.toggle('off', !store.music);
+  document.body.classList.add('paused');
+  sound.tap();
+  $('pz-go').focus({ preventScroll: true });
+}
+function resume() {
+  if (!paused) return;
+  const gap = performance.now() - paused;
+  paused = 0;
+  holdStart += gap; // moving planks and the like carry on from where they were
+  plankFrom += gap;
+  document.body.classList.remove('paused');
+  duck(1);
+  $('pz-go').blur();
+}
+function unpause() { if (!paused) return; paused = 0; document.body.classList.remove('paused'); duck(1); }
+/** A run you walk away from still counts towards your best. */
+function abandon() {
+  if (!run.started || run.alone || run.mode === 'daily' || run.style === 'nest') return;
+  store.runs++;
+  if (run.score > (store.bests[run.style] ?? 0)) store.bests[run.style] = run.score;
+  store.best = store.bests.easy;
+  if (run.closest !== null && (store.bestCm === null || run.closest < store.bestCm)) store.bestCm = run.closest;
+  save();
+}
+function restart() {
+  unpause();
+  if (run.pass) { startPass(run.pass.n); return; }
+  if (duo) { startDuo(duoRobot); return; }
+  if (run.mode === 'close') { playCourse(run.course, { mark: run.mark ?? undefined, test: run.test ?? undefined }); return; }
+  abandon();
+  sound.go();
+  if (run.mode === 'duel') beginRun('duel', { seed: run.seed, target: run.target, style: run.style }); else beginRun('endless', { style: run.style });
+  screen('play');
+  showScore();
+}
+function quit() {
+  unpause();
+  if (run.mode === 'daily' && run.started) { // the rest count as misses, so a bad start can't be wiped and tried again
+    while (run.results.length < DAILY_LEDGES) run.results.push({ v: 'short', cm: PENALTY });
+    finishDaily();
+    return;
+  }
+  if (duo) { showParty(); return; }
+  if (run.mode === 'close') { leaveCourse(); return; }
+  abandon();
+  goHome();
+}
 
 /* ---------- outcomes ---------- */
 
@@ -1374,6 +1502,7 @@ function landSafe(word = '', sub = '') {
   if (hot) verdict = 'perfect';
   const gold = verdict === 'perfect';
   const times = (big ? 2 : 1) * (hot ? 2 : 1), extra = winged() ? 1 : 0; // full wings pay on top
+  let gained = 0; // Rush seconds
   if (run.closest === null || cm < run.closest) {
     run.closest = cm;
     run.photo = takePhoto(cm);
@@ -1385,8 +1514,15 @@ function landSafe(word = '', sub = '') {
   if (cur.ledge.loop) store.loops = (store.loops ?? 0) + 1;
   if (gold) {
     if (run.bald) { run.bald = false; bird.tail(true); fx.feathers(wx(stop) - 0.5, bird.root.position.y + 0.5, 0, 6, bird.info.tailColor); toast('Your tail is back'); }
-    if (run.left != null) run.left += RUSH.gold;
     if (!hot || !run.combo) run.combo++; // the streak waits while fever lasts
+    if (run.left != null) { // the longer the streak, the more time it buys
+      const doubled = run.double > 0, clutch = run.left <= RUSH.clutch;
+      gained = rushGold(run.combo, run.left, doubled);
+      if (doubled) run.double--;
+      addTime(gained, doubled ? 'double' : clutch ? 'clutch' : run.combo > 1 ? 'combo' : '');
+      if (clutch && !store.seen.clutch) { store.seen.clutch = true; setTimeout(() => toast('Clutch! Golds add a second more near the end'), 450); }
+      if (run.combo === 2 && !store.seen.rushStreak) { store.seen.rushStreak = true; setTimeout(() => toast('Golds in a row add more time each'), 450); }
+    }
     if (!hot) run.golds++;
     run.perfects++;
     run.bestCombo = Math.max(run.bestCombo, run.combo);
@@ -1395,7 +1531,7 @@ function landSafe(word = '', sub = '') {
     if (bird.info.track && run.combo > 1) sound.skank(0.42);
     buzz('win');
     fx.confetti(wx(stop), bird.root.position.y, 0, 12 + Math.min(24, run.combo * 5));
-    pop(cm < 2 ? 'Unreal!' : GOLD_WORDS[(run.combo - 1) % GOLD_WORDS.length], `${fmt(cm)} cm${run.mode === 'daily' ? '' : `  +${points}`}${run.left == null ? '' : `  +${RUSH.gold} s`}`, 'gold');
+    pop(cm < 2 ? 'Unreal!' : GOLD_WORDS[(run.combo - 1) % GOLD_WORDS.length], `${fmt(cm)} cm${run.mode === 'daily' ? '' : `  +${points}`}${run.left == null ? '' : `  +${secs(gained)}`}`, 'gold');
     if (run.feathers < MAX_FEATHERS && !hot) {
       run.feathers++;
       if (winged()) fullWings();
@@ -1408,11 +1544,18 @@ function landSafe(word = '', sub = '') {
     buzz('light');
     const plus = run.mode === 'daily' || points === 1 ? '' : `+${points}`;
     if (word) pop(word, sub || plus, dodged ? 'gold' : 'bad');
-    else if (cur.prize) pop(`${fmt(Math.max(0.1, (cur.ledge.gold - stop) * CM_PER_UNIT))} cm off`, `the ${PRIZES[cur.prize.kind].name.toLowerCase()}`); // so close
+    else if (cur.prize) pop(`${fmt(Math.max(0.1, (cur.ledge.gold - stop) * CM_PER_UNIT))} cm off`, `the ${prizeInfo(cur.prize.kind).name.toLowerCase()}`); // so close
     else if (cur.ledge.tiny) pop('Tiny plank!', `${fmt(cm)} cm  ${plus}`); else pop(`${fmt(cm)} cm`, plus);
   }
   points += bonuses();
   run.score += points;
+  if (run.fuse?.beat) { // let go before it burnt down
+    run.fuses++;
+    addTime(FUSE.gives, 'fuse');
+    sound.tape(true);
+    setTimeout(() => toast(`Beat the fuse!  +${FUSE.gives} s`), 300);
+  }
+  run.fuse = null;
   setHeat(hot ? 4 : run.combo);
   if (hot && !next?.fever) document.body.classList.remove('fever');
   if (run.golds >= FEVER_AT && run.mode !== 'daily') startFever();
@@ -1518,6 +1661,7 @@ function advance(far = 0, lead = false) {
   cur = next;
   run.i++;
   bonks = 0;
+  run.fuse = cur.fuse && run.style === 'rush' ? { left: FUSE.secs, lit: false, beat: false, out: false } : null;
   addNext();
   prepareLedge();
   if (run.i % WORLD === 0 && run.mode !== 'daily') setHeat(cur.fever ? 4 : run.combo);
@@ -1576,6 +1720,7 @@ function fail() {
   }
   if (run.style === 'rush') { // costs time, not the run
     run.left -= RUSH.miss;
+    if (run.fuse) { run.fuse = null; $('fuse').className = ''; } // a fall puts it out
     run.combo = run.golds = 0;
     run.bald = false;
     bird.tail(true);
@@ -1702,7 +1847,7 @@ function overCard({ title, why, nums, days = [], share, again: label, corn }) {
 
 function endRun() {
   go('over');
-  document.body.classList.remove('fever', 'slowmo');
+  document.body.classList.remove('fever', 'slowmo', 'frozen');
   setPace(1);
   duck(0.45);
   store.runs++;
@@ -1717,7 +1862,7 @@ function endRun() {
   if (run.closest !== null && (store.bestCm === null || run.closest < store.bestCm)) store.bestCm = run.closest;
   const L = cur.ledge;
   const over = fall?.over ?? 0;
-  const why = run.banked ? `${run.score} corn, safe in your pocket.` : lost ? `${lost} corn gone. It was right there.` : run.cause === 'time' ? `${run.cleared} ${run.cleared === 1 ? 'ledge' : 'ledges'} in ${RUSH.seconds} seconds, ${run.perfects} gold.`
+  const why = run.banked ? `${run.score} corn, safe in your pocket.` : lost ? `${lost} corn gone. It was right there.` : run.cause === 'time' ? `${run.cleared} ${run.cleared === 1 ? 'ledge' : 'ledges'} in ${Math.round(Math.max(RUSH.seconds, run.played))} seconds, ${run.perfects} gold${run.bestCombo > 1 ? `, best streak ×${run.bestCombo}` : ''}.`
     : run.cause === 'bite' ? 'It had your tail already. Tap to dodge.'
     : run.cause === 'crates' ? 'Too slow to smash through the crates.'
     : run.cause === 'belt' ? 'The belt dragged you back.'
@@ -1807,6 +1952,7 @@ function again() {
 
 function goHome() {
   duck(1);
+  leaveRoom();
   if (dare) beginRun('duel', dare); else beginRun('endless');
   $('close-tag').textContent = `${COURSES.reduce((a, c) => a + starsFor(store.courses.best[courseKey(c)]), 0)} of ${COURSES.length * 3} stars`;
   $('dare').textContent = dare ? `You’ve been dared to beat ${dare.target}${dare.style === 'easy' ? '' : ` on ${MODES[dare.style].name}`}` : '';
@@ -1845,6 +1991,13 @@ function wear(id) {
 }
 
 const click = (id, fn) => $(id).addEventListener('click', () => { wakeAudio(); sound.tap(); $(id).blur(); fn(); });
+$('b-pause').addEventListener('click', () => { wakeAudio(); pauseGame(); }); // its own sound
+click('pz-go', resume);
+click('pz-again', restart);
+click('pz-quit', quit);
+for (const [id, key] of [['pz-sfx', 'sfx'], ['pz-music', 'music']]) {
+  click(id, () => { store[key] = !store[key]; save(); setAudio({ [key]: store[key] }); $(id).classList.toggle('off', !store[key]); $(`b-${key}`).classList.toggle('off', !store[key]); });
+}
 click('b-again', () => { if (run?.mode === 'daily' && dare) dare = null; again(); });
 click('b-home', goHome);
 click('b-close', goHome);
@@ -1910,6 +2063,7 @@ function markBest() {
 }
 
 function playCourse(course, opts = {}) {
+  wakeCamera();
   sound.tap();
   duck(1);
   beginRun('close', { course, ...opts });
@@ -1921,8 +2075,10 @@ function playCourse(course, opts = {}) {
   run.test = opts.test ?? null;
   banner(course.name, 'intro', run.mark != null ? `A friend stopped ${fmt(run.mark)} cm from the edge` : 'How close dare you go?');
 }
-/** A link that carries a course. */
+/** A link that carries a course, or an invitation to a duel. */
 function openLink() {
+  const code = parseJoin(location.hash);
+  if (code) { openOnline(code); return true; }
   const c = parseCourse(location.hash);
   if (c) playCourse(c.course, { mark: c.cm });
   return !!c;
@@ -2056,7 +2212,7 @@ function film(dt) {
     flash: r.flash, photo: r.out > 0 ? r.photo : null, out: r.out,
   });
 }
-function skipReplay() { if (replay && replay.time > 0.35) endReplay(true); }
+function skipReplay() { if (replay && replay.time > 0.35) endReplay(!(replay.out > 0.45)); } // once the photo is in, there is nothing left to miss
 async function endReplay(skipped = false) {
   const r = replay;
   if (!r) return;
@@ -2073,9 +2229,12 @@ async function endReplay(skipped = false) {
   prepareLedge();
   bird.root.position.set(wx(0) - 0.2, cur.y, 0);
   showReel(r, null);
+  filmComing = video;
   const blob = await video;
+  if (filmComing === video) filmComing = null;
   if (run === over && document.body.dataset.screen === 'reel') showReel(r, blob);
 }
+let filmComing = null; // the video, while it is being finished
 let filmUrl = '', filmBlob = null, shown = null;
 function showReel(r, blob) {
   shown = r;
@@ -2094,7 +2253,7 @@ function showReel(r, blob) {
   $('r-list').textContent = run.test ? 'Edit course' : 'Courses';
   screen('reel');
 }
-const picture = async () => filmBlob ?? await new Promise((ok) => shown.photo.toBlob(ok, 'image/png'));
+const picture = async () => filmBlob ?? await filmComing ?? await new Promise((ok) => shown.photo.toBlob(ok, 'image/png'));
 click('r-share', async () => {
   const link = gameUrl(courseHash(run.course, shown.cm));
   const r = await shareText(`🐔 ${fmt(shown.cm)} cm from the edge on ${run.course.name}. ${link ? `Your turn: ${link}` : 'Beat that.'}`, await picture());
@@ -2120,6 +2279,7 @@ function leaveCourse() {
   showCourses();
 }
 function showCourses() {
+  wakeCamera();
   goHome();
   fillCourses({ play: (c) => playCourse(c), build });
   screen('courses');
@@ -2148,7 +2308,7 @@ for (const b of document.querySelectorAll('#p-list [data-play]')) {
   b.addEventListener('click', () => {
     wakeAudio();
     const how = b.dataset.play;
-    if (how === 'duel' || how === 'robot') startDuo(how === 'robot');
+    if (how === 'online') openOnline(); else if (how === 'duel' || how === 'robot') startDuo(how === 'robot');
     else if (how === 'far') { showCourses(); toast('Land one, then tap Challenge'); } else startPass(+how);
   });
 }
@@ -2156,41 +2316,214 @@ for (const b of document.querySelectorAll('#p-list [data-play]')) {
 const crew = (n) => { const all = [store.bird]; for (const id of ['hen', 'penguin', 'duck', 'flamingo', 'hen', 'penguin']) if (all.length < 4 && !(all.length === 1 && id === 'hen') && !all.includes(id)) all.push(id); return all.slice(0, n); };
 
 function duoLedge() {
-  const { round, order, seed } = duoPlan;
-  return { ...makeLedge(`${seed}/duo${round}`, 5 + round * 2, { features: order[round % order.length] }), i: round * WORLD };
+  const { round, floor, seed, decider } = duoPlan;
+  return { ...makeLedge(`${seed}/duo${round}`, Math.min(24, 5 + round * 2 + (decider ? 9 : 0)), { features: floor }), i: round * WORLD };
 }
-let duoPlan = null; // which floors come up, in what order
-function startDuo(robot) {
+let duoPlan = null; // { seed, round, floor, decider }: the same on both phones
+/** far: { me, bird, wins } for the player on another phone. */
+function startDuo(robot, far = null) {
+  duoRobot = robot;
   duck(1);
-  const [plain, ...rest] = DUO_FLOORS, seed = newSeed();
-  duoPlan = { round: 0, order: [plain, ...rest.sort(() => Math.random() - 0.5)], seed };
+  if (!far) duoPlan = { round: 0, floor: DUO_FLOORS[0], seed: newSeed(), decider: false };
+  const { seed } = duoPlan;
+  document.body.classList.remove('picking');
+  $('banner').className = '';
   beginRun('duo', { seed });
   screen('play');
   fox.root.visible = false;
   duo = makeDuo({
-    scene, cur: () => cur, sound, screech, buzz, fx, banner, toast, pads: $('pads'), bird, other: crew(2)[1], robot, contraptions,
-    next() {
+    scene, cur: () => cur, sound, screech, buzz, fx, banner, toast, pads: $('pads'), bird, other: far?.bird ?? crew(2)[1], robot, contraptions,
+    plan: () => duoPlan, wins: far?.wins, cards: showCards, chosen: pickCard, react,
+    far: far && { me: far.me, host: room.host, send: room.send, here: room.here, get rtt() { return room?.rtt ?? 0; } },
+    next(floor, by) {
+      document.body.classList.remove('picking');
       const d = duo;
       duo = null; // keep it through the change of ledge
-      duoPlan.round++;
+      duoPlan = { seed, round: duoPlan.round + 1, floor, decider: isDecider(d.wins) };
       beginRun('duo', { seed });
       duo = d;
       d.begin();
+      if (duoPlan.decider) banner('Decider!', 'intro', `${floorName(floor)}, and a shorter plank`); else banner(floorName(floor), 'intro', by < 0 ? 'Go again' : `${robot ? ['You', 'The computer'][by] : far ? (by === far.me ? 'You' : 'They') : SIDES[by].name} picked it`);
     },
     over(champion, wins) {
+      if (far) { farOver(champion, wins); return; }
       const name = robot ? (champion ? 'The computer wins' : 'You win!') : `${SIDES[champion].name} wins!`;
       finishParty(name, champion || !robot ? `First to ${DUO_WINS}.` : 'It wants a rematch.', `<div class="num">${wins[0]} : ${wins[1]}</div>`, [], () => startDuo(robot));
     },
   });
   duo.begin();
-  banner(robot ? 'You against it' : 'One side each', 'intro', robot ? 'Hold, wait for GO, let go last' : 'Both hold, wait for GO, let go last');
+  banner(far ? `You are ${SIDES[far.me].name}` : robot ? 'You against it' : 'One side each', 'intro', robot || far ? 'Hold, wait for GO, let go last' : 'Both hold, wait for GO, let go last');
+  if (far) $('banner').style.color = SIDES[far.me].color;
 }
-function finishParty(title, why, nums, rows, rematch) {
+
+/* Whoever lost the last one picks the next floor. */
+function showCards(list, chooser, yours) {
+  const name = duoRobot ? ['You pick', 'The computer picks'][chooser] : duo.far ? (yours ? 'You pick' : 'They pick') : `${SIDES[chooser].name} picks`;
+  $('k-title').textContent = `${name} the next floor`;
+  $('k-title').style.color = SIDES[chooser].color;
+  $('k-list').replaceChildren(...list.map((f, i) => {
+    const b = document.createElement('button'), s = document.createElement('i'), c = floorColors(f);
+    s.style.background = c.length > 1 ? `linear-gradient(90deg,${c[0]} 50%,${c[1]} 0)` : c[0];
+    b.append(s, floorName(f));
+    b.disabled = !yours;
+    b.onclick = () => duo?.choose(i);
+    return b;
+  }));
+  document.body.classList.add('picking');
+}
+function pickCard(i) { [...$('k-list').children].forEach((b, k) => { b.disabled = true; b.classList.add(k === i ? 'on' : 'off'); }); }
+
+/* Quick reactions, over the bird of whoever sent them. Only these five can ever be sent. */
+const REACTIONS = ['😂', '🔥', '😱', '😎', '🐔'];
+const bubbles = [0, 1].map(() => { const b = document.createElement('div'); b.className = 'bubble'; $('reacts').before(b); return b; });
+function react(k, i) {
+  if (!REACTIONS[i] || !duo) return;
+  bubbles[k].textContent = REACTIONS[i];
+  bubbles[k].t = 1.7;
+  bubbles[k].classList.remove('show');
+  void bubbles[k].offsetWidth;
+  bubbles[k].classList.add('show');
+  sound.cluck([1.5, 1.2, 1.8, 0.8, 1][i]);
+}
+function moveBubbles(dt) {
+  bubbles.forEach((b, k) => {
+    if (!b.t) return;
+    b.t = Math.max(0, b.t - dt);
+    const root = duo?.birds[k].root;
+    if (!b.t || !root?.visible) { b.t = 0; b.classList.remove('show'); return; }
+    _v.copy(root.position); _v.y += 1.35; _v.project(camera);
+    b.style.left = `${Math.max(34, Math.min(innerWidth - 34, (_v.x * 0.5 + 0.5) * innerWidth))}px`;
+    b.style.top = `${Math.max(90, (-_v.y * 0.5 + 0.5) * innerHeight)}px`;
+  });
+}
+let reactAt = 0;
+REACTIONS.forEach((r, i) => {
+  const b = document.createElement('button');
+  b.textContent = r;
+  b.setAttribute('aria-label', ['Laugh', 'Fire', 'Shock', 'Cool', 'Chicken'][i]);
+  b.onclick = () => { if (!duo?.far || performance.now() - reactAt < 450) return; reactAt = performance.now(); react(duo.me, i); room?.send('e', i); };
+  $('reacts').append(b);
+});
+
+/* ---------- a duel between two phones ---------- */
+
+let room = null, tally = [0, 0], theirBird = 'hen', asked = [false, false], heardAt = 0; // asked: a rematch, me then them
+const ENDED = {
+  offline: ['Can’t get online', 'Online duels need the internet, and the game’s own website or the Android app.'],
+  nobody: ['Nobody there', 'Check the code, and ask them to keep the game open on the invite screen.'],
+  strict: ['Couldn’t connect', 'One of your networks blocks direct games. Try with both of you on wifi, or swap who invites.'],
+  full: ['Already full', 'Somebody else is in that duel.'],
+  left: ['They left', 'Fancy another? Send a new invite.'],
+  gone: ['Lost them', 'Their phone stopped answering.'],
+  versions: ['Different versions', 'One of you has an older game. Both close it, open it again and retry.'],
+};
+function leaveRoom() {
+  document.body.classList.remove('lost', 'far', 'picking');
+  if (duo) { $('banner').className = ''; $('toast').classList.remove('show'); }
+  if (!room) return;
+  const r = room;
+  room = null;
+  r.close();
+  if (parseJoin(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+}
+function onlineCard(title, line, show) {
+  $('n-title').textContent = title;
+  $('n-line').textContent = line;
+  for (const id of ['n-start', 'n-code', 'n-wait']) $(id).hidden = !show.includes(id);
+  $('n-again').hidden = !show.includes('n-again');
+}
+/** Without a code you choose: invite, or type a code. With one you go straight in. */
+function openOnline(code = null) {
+  goHome();
+  warmUp();
+  tally = [0, 0];
+  asked = [false, false];
+  screen('online');
+  if (window.claude?.use || navigator.onLine === false) { onlineCard(...ENDED.offline, []); return; } // a Claude page can't reach another phone
+  if (!code) { onlineCard('Duel online', 'Two phones, anywhere. You see both birds, and whoever stops closest wins.', ['n-start']); $('n-input').value = ''; return; }
+  onlineCard('Finding your friend', `Room ${code}`, ['n-wait']);
+  connect(code);
+}
+function connect(code) {
+  duoPlan = null;
+  const r = room = makeRoom({ code, on: {
+    code(c) { if (r !== room) return; $('n-code').querySelector('b').textContent = c; onlineCard('Invite a friend', 'Send them the link, then come back here and wait.', ['n-code', 'n-wait']); },
+    open() { if (r !== room) return; document.body.classList.remove('lost'); r.send('b', store.bird); },
+    lost() { if (r !== room) return; if (duo) document.body.classList.add('lost'); duo?.letAllGo(); },
+    message(m) { if (r === room) fromFriend(m); },
+    end(why) {
+      if (r !== room) return;
+      const played = tally[0] + tally[1];
+      goHome();
+      screen('online');
+      onlineCard(ENDED[why][0], played ? `${ENDED[why][1]} You won ${tally[0]}, they won ${tally[1]}.` : ENDED[why][1], ['n-again']);
+    },
+  } });
+}
+/** Everything here comes from another phone, so nothing is used before it is checked. */
+function fromFriend(m) {
+  const [kind, ...x] = m;
+  if (kind === 'b') {
+    theirBird = FLOCK.some((b) => b.id === x[0]) ? x[0] : 'hen';
+    if (room.host) hostMatch(!duoPlan); // the first time, or back after losing the line
+  } else if (kind === 's' && !room.host) {
+    const [seed, round, floor, w0, w1, decider, edge] = x;
+    const known = Array.isArray(floor) && DUO_FLOORS.some((f) => f.join() === floor.join());
+    if (typeof seed !== 'string' || !/^[a-z0-9]{1,12}$/.test(seed) || !Number.isInteger(round) || round < 0 || round > 500 || ![w0, w1].every((w) => Number.isInteger(w) && w >= 0 && w <= DUO_WINS)) return;
+    duoPlan = { seed, round, floor: known ? floor : [], decider: !!decider };
+    if (!known || Math.abs(duoLedge().edge - edge) > 0.01) { room.send('v'); endVersions(); return; }
+    farMatch([w0, w1]);
+  } else if (kind === 'v') endVersions();
+  else if (kind === 'e') { if (performance.now() - heardAt > 300 && Number.isInteger(x[0])) { heardAt = performance.now(); react(1 - (duo?.me ?? 0), x[0]); } } else if (kind === 'a') { asked[1] = true; rematch(); } else duo?.hear(m);
+}
+function endVersions() { goHome(); screen('online'); onlineCard(...ENDED.versions, ['n-again']); }
+/** The phone that invited says what is played. */
+function hostMatch(fresh) {
+  const wins = fresh ? [0, 0] : [...(duo?.wins ?? [0, 0])];
+  if (fresh) duoPlan = { round: 0, floor: DUO_FLOORS[0], seed: newSeed(), decider: false };
+  const p = duoPlan;
+  room.send('s', p.seed, p.round, p.floor, ...wins, p.decider, duoLedge().edge);
+  if (wins.some((w) => w >= DUO_WINS)) return; // it was already won
+  farMatch(wins);
+}
+function farMatch(wins) {
+  const me = room.host ? 0 : 1, champion = wins.findIndex((w) => w >= DUO_WINS);
+  if (champion >= 0) { if (document.body.dataset.screen !== 'over') farOver(champion, wins); return; }
+  asked = [false, false];
+  startDuo(false, { me, bird: theirBird, wins });
+  document.body.classList.add('far');
+  if (!duoPlan.round) sound.go();
+}
+function farOver(champion, wins) {
+  const won = champion === (room.host ? 0 : 1), [a, b] = room.host ? wins : [...wins].reverse();
+  tally[won ? 0 : 1]++;
+  asked = [false, false];
+  const pay = won ? 10 : 3;
+  store.corn += pay;
+  finishParty(won ? 'You win!' : 'They win!', tally[0] + tally[1] > 1 ? `Matches: you ${tally[0]}, them ${tally[1]}.` : won ? 'Closest to the edge, most often.' : 'They want to see you try again.', `<div class="num">${a} : ${b}</div>`, [], () => { asked[0] = true; room?.send('a'); rematch(); }, pay);
+}
+function rematch() {
+  if (asked[0] && asked[1]) { if (room.host) hostMatch(true); return; }
+  if (document.body.dataset.screen === 'over') $('b-again').textContent = asked[0] ? 'Waiting for them…' : asked[1] ? 'They want a rematch!' : 'Rematch';
+}
+click('n-invite', () => { onlineCard('Invite a friend', 'Making a room…', ['n-wait']); connect(null); });
+click('n-send', async () => {
+  const link = gameUrl(joinHash(room.code));
+  const r = await shareText(`🐔 Duel me on Cluck Stop, right now: ${link}`);
+  if (r === 'copied') toast('Link copied. Send it to a friend');
+  if (r === 'failed') toast(`Tell them the code: ${room?.code}`);
+});
+const joinTyped = () => { const c = readCode($('n-input').value); if (c) { $('n-input').blur(); openOnline(c); } else toast('A code has 6 letters and numbers'); };
+click('n-join', joinTyped);
+$('n-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinTyped(); });
+click('n-again', () => openOnline());
+click('l-leave', goHome);
+function finishParty(title, why, nums, rows, rematch, corn = 0) {
   duck(0.45);
   screech(0);
   run.rematch = rematch;
   run.photo = null;
-  overCard({ title, why, nums, days: rows, share: 'Share result', again: 'Rematch', corn: 0 });
+  overCard({ title, why, nums, days: rows, share: 'Share result', again: 'Rematch', corn });
   sound.goal();
   go('over');
 }
@@ -2373,10 +2706,19 @@ function step(dt, now, gap) {
   }
   if (state === 'run' && gap > 100) { holdStart += gap - 40; plankFrom += gap - 40; } // a stutter must not teleport the bird
   if (run.left != null && run.started && !['voyage', 'over'].includes(state) && !(rest && state === 'ready') && !(state === 'hop' && hop.glide)) {
-    run.left -= dt;
-    const s = Math.ceil(run.left);
-    if (s !== lastSecond) { lastSecond = s; showScore(); if (s <= 10 && s > 0) sound.ding(); if (s === 0 && ['run', 'skid', 'lunge'].includes(state)) banner('Last one!', 'go'); }
-    if (run.left <= 0 && state === 'ready') { timeUp(); return; }
+    run.played += dt;
+    if (run.frozen > 0) { // the clock is stopped
+      const was = Math.ceil(run.frozen);
+      run.frozen = Math.max(0, run.frozen - dt);
+      if (Math.ceil(run.frozen) !== was) { showScore(); if (run.frozen > 0 && run.frozen <= 2) sound.tick(); }
+      if (!run.frozen) { sound.tape(false); toast('The clock’s running again'); }
+    } else {
+      run.left -= dt;
+      const s = Math.ceil(run.left);
+      if (s !== lastSecond) { lastSecond = s; showScore(); if (s <= 10 && s > 0) sound.ding(); if (s === 0 && ['run', 'skid', 'lunge'].includes(state)) banner('Last one!', 'go'); }
+      if (run.left <= 0 && state === 'ready') { timeUp(); return; }
+    }
+    burnFuse(dt);
   }
   const waiting = state === 'ready' || state === 'run' || state === 'rewind';
   const since = (now - plankFrom) / 1000;
@@ -2553,7 +2895,7 @@ function step(dt, now, gap) {
     if (surface === 'water' && speed > 0.6 && Math.random() < dt * 50 * slow) fx.splash(wx(birdS), cur.y, speed);
     else if (rub > 0.6 && Math.random() < dt * 60 * slow) {
       const c = birdS > L.cliff ? '#d9a368' : surface === 'ice' ? '#e8fbff' : surface === 'mud' ? '#7a4727' : cur.biome.top[0];
-      fx.skid(wx(birdS), cur.y + cur.height(birdS), c, speed);
+      if (!(replay?.close > 0.3)) fx.skid(wx(birdS), cur.y + cur.height(birdS), c, speed); // nothing in front of the toes
     }
     poseBird(dt, hanging || speed < 0 ? 'panic' : rub < 0.4 && beltAt(L, birdS) ? 'teeter' : 'skid');
     if (speed < 0 && L.seesaw && !flapHint) { flapHint = true; sound.tip(); pop('Whoa!', '', 'bad'); }
@@ -2782,6 +3124,27 @@ function step(dt, now, gap) {
   cur.bounce = damp(cur.bounce, loaded ? 0.16 : 0, loaded ? 10 : 6, dt);
 }
 
+/** Rush: the fuse on this ledge burns while you stand and while you run, and stops the moment you let go. */
+function burnFuse(dt) {
+  const f = run.fuse, box = $('fuse');
+  const on = !!f && !f.out && !f.beat && ['ready', 'run'].includes(state) && !(rest && !rest.seen);
+  box.classList.toggle('on', !!f && !f.out);
+  if (!f || f.out) return;
+  box.classList.toggle('held', f.beat);
+  box.firstChild.style.width = `${(100 * f.left) / FUSE.secs}%`;
+  if (!on) return;
+  if (!f.lit) { f.lit = true; sound.spark(); showScore(); if (!store.seen.fuse) { store.seen.fuse = true; banner('Lit fuse!', 'intro', `Let go before it burns down: +${FUSE.gives} s`); } }
+  f.left -= dt;
+  const L = cur.ledge;
+  if (!calm.matches && Math.random() < dt * 40) fx.trail(wx(lerp(L.cliff, L.edge, f.left / FUSE.secs)), cur.y + 0.12, 0.85, Math.random() < 0.5 ? '#ffd23a' : '#ff7a1a', 0.06, 0.4, 0.5);
+  if (f.left > 0) return;
+  f.out = true;
+  box.classList.remove('on');
+  sound.fizzle();
+  toast('Fizzled');
+  showScore();
+}
+
 /** The fox keeps `d` behind you. It has to go through a portal too, so it is never seen over the hole. */
 function chase(s, d, rate, dt) {
   const p = cur.ledge.portal, to = along(cur.ledge, s, -d), x = damp(foxS, to, rate, dt);
@@ -3007,6 +3370,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const gap = now - last;
   last = now;
+  if (paused) { renderer.render(scene, camera); return; } // everything holds still
   const dt = Math.min(0.05, Math.max(0, gap / 1000)) * pace;
   if (pace !== 1) { // the clocks that time you slow down with everything else, so your release is still measured exactly
     const lag = Math.min(gap, 50) * (1 - pace);
@@ -3046,6 +3410,7 @@ function frame(now) {
   fx.update(dt * slow);
   tickMusic();
   moveMarks();
+  moveBubbles(dt);
   showBank();
   renderer.render(scene, camera);
   if (replay) film(dt);
@@ -3075,6 +3440,9 @@ window.__cluck = {
   get clip() { return filmBlob && { size: filmBlob.size, type: filmBlob.type }; },
   get marks() { return marks.map((m) => m.cm); },
   get bird() { return bird.id; },
+  get room() { return room; },
+  get plan() { return duoPlan; },
+  openOnline,
   playCourse, startDuo, startPass, build, courses: COURSES, courseHash,
   get state() { return state; },
   get run() { return run; },

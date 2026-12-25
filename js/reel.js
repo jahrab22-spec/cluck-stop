@@ -1,15 +1,38 @@
 // The replay film: draws what the camera sees with titles, a ruler and a photo finish, and records it as a video to share.
 import { audioFeed } from './audio.js';
+import { mend } from './mp4.js';
 
 const W = 720, H = 1280;
 const KINDS = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+/** How long the finished photo stays up at the end of the video, ms. */
+const TAIL = 1600;
 const clamp01 = (k) => Math.max(0, Math.min(1, k));
 const back = (k) => 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2; // overshoots a little, then settles
+
+let woken = false;
+/**
+ * The first recording after opening the game can take seconds to get going, and drops every picture until it does.
+ * So make a tiny one nobody sees, well before the first replay.
+ */
+export function wakeCamera() {
+  if (woken || !window.MediaRecorder) return;
+  woken = true;
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 160;
+    const g = c.getContext('2d', { alpha: false }), stream = c.captureStream(30), r = new MediaRecorder(stream, { mimeType: KINDS.find((k) => MediaRecorder.isTypeSupported(k)), videoBitsPerSecond: 6e6 });
+    let n = 0;
+    const timer = setInterval(() => { g.fillStyle = n % 2 ? '#fff' : '#000'; g.fillRect(0, 0, 160, 160); if (++n > 240) end(); }, 33);
+    const end = () => { clearInterval(timer); if (r.state !== 'inactive') r.stop(); stream.getTracks().forEach((t) => t.stop()); };
+    r.ondataavailable = (e) => { if (e.data.size && r.state !== 'inactive') end(); };
+    r.start(200);
+  } catch { /* the photo still works */ }
+}
 
 export function makeReel(canvas) {
   canvas.width = W; canvas.height = H;
   const g = canvas.getContext('2d', { alpha: false });
-  let rec = null, bits = [], tracks = [], crop = [0, 0, 1, 1];
+  let rec = null, tail = null, crop = [0, 0, 1, 1];
 
   const text = (s, x, y, size, { color = '#fff', align = 'center', font = '"Titan One"', line = size * 0.2 } = {}) => {
     g.font = `${size}px ${font}, sans-serif`;
@@ -24,29 +47,42 @@ export function makeReel(canvas) {
     canvas,
     /** Starts recording, if this phone can. Without it you still get the replay and the photo. */
     start() {
-      bits = [];
+      tail?.(); // the last one is still finishing
       rec = null;
       if (!canvas.captureStream || !window.MediaRecorder) return;
       try {
         const stream = canvas.captureStream(30), sound = audioFeed();
         for (const t of sound?.getAudioTracks() ?? []) stream.addTrack(t);
-        tracks = stream.getVideoTracks();
         const mimeType = KINDS.find((k) => MediaRecorder.isTypeSupported(k));
-        rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6e6 });
-        rec.ondataavailable = (e) => { if (e.data.size) bits.push(e.data); };
-        rec.start(500);
+        const r = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6e6 });
+        r.bits = [];
+        r.ondataavailable = (e) => { if (e.data.size) r.bits.push(e.data); };
+        r.start(500);
+        rec = r;
       } catch { rec = null; }
     },
-    /** Resolves to the finished video, or null. */
+    /**
+     * Resolves to the finished video, or null. It films the last picture for a while longer behind the scenes:
+     * phones are still busy with the last second when you tell them to stop, and would throw it away.
+     */
     stop(keep = true) {
       const r = rec;
       rec = null;
       if (!r || r.state === 'inactive') return Promise.resolve(null);
       return new Promise((done) => {
-        const end = () => { tracks.forEach((t) => t.stop()); done(keep && bits.length ? new Blob(bits, { type: (r.mimeType || 'video/webm').split(';')[0] }) : null); };
+        let over = false;
+        const end = () => {
+          if (over) return;
+          over = true;
+          r.stream.getVideoTracks().forEach((t) => t.stop());
+          if (!keep || !r.bits.length) done(null); else mend(new Blob(r.bits, { type: (r.mimeType || 'video/webm').split(';')[0] })).then(done);
+        };
         r.onstop = end;
         r.onerror = end;
-        try { r.stop(); } catch { end(); }
+        const still = keep ? setInterval(() => g.drawImage(canvas, 0, 0), 33) : 0;
+        const finish = () => { if (tail !== finish) return; tail = null; clearInterval(still); clearTimeout(timer); try { r.stop(); } catch { end(); } };
+        const timer = setTimeout(finish, keep ? TAIL : 0);
+        tail = finish;
       });
     },
     /**

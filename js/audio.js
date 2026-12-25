@@ -197,6 +197,12 @@ export const sound = {
   tip: run(() => { [0, 0.13].forEach((t, i) => tone({ type: 'sawtooth', f: 150 - i * 25, f2: 95 - i * 20, t, a: 0.02, d: 0.16, v: 0.3, filter: ['bandpass', 520, 4] })); tone({ type: 'triangle', f: 420, f2: 150, t: 0.12, a: 0.04, d: 0.5, v: 0.2 }); }),
   tap: run(() => { chime(7, 0, 0.3); }),
   unlock: run(() => { [2, 4, 5, 7, 9, 10].forEach((s, i) => chime(s, i * 0.09, 0.44)); [2, 4, 5].forEach((s) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.56, 0.36, sfx)); }),
+  /** Rush: the clock freezing over, a soft falling shimmer. */
+  freeze: run(() => { [9, 7, 5, 4, 2].forEach((s, i) => chime(s, i * 0.07, 0.36)); hiss({ f: 900, f2: 420, q: 0.7, a: 0.05, d: 0.7, v: 0.12, type: 'lowpass' }); }),
+  /** A fuse catching: a low, soft crackle, never a hiss. */
+  spark: run(() => { for (let i = 0; i < 5; i++) hiss({ f: 600 + Math.random() * 300, q: 1.2, t: i * 0.05, a: 0.004, d: 0.03, v: 0.16, type: 'lowpass' }); }),
+  /** It went out. */
+  fizzle: run(() => { hiss({ f: 700, f2: 180, q: 0.7, a: 0.02, d: 0.4, v: 0.26, type: 'lowpass' }); tone({ type: 'triangle', f: 260, f2: 140, a: 0.02, d: 0.3, v: 0.22 }); }),
   tick: run(() => { tone({ f: 760, f2: 600, a: 0.003, d: 0.03, v: 0.1 }); }),
   shutter: run(() => { hiss({ f: 2200, q: 0.8, d: 0.03, v: 0.32 }); hiss({ f: 1500, q: 0.8, d: 0.05, t: 0.07, v: 0.3 }); }),
 };

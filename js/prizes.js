@@ -43,6 +43,36 @@ const MODELS = {
     for (const s of [-1, 1]) b.add('ball', '#ff5b96', [s * 0.09, 0.15, 0], [0.09, 0.055, 0.05], [0, 0, s * 0.5]);
   },
   jet(b) { pack(b, 1.2); flames(b, 1.2, 0); },
+  /* Rush only: icy blue, so you can tell at a glance they are about the clock. */
+  freeze(b) {
+    b.add('tube', '#5cc4ff', [0, -0.03, 0], [0.31, 0.13, 0.31], [Math.PI / 2, 0, 0]);
+    b.add('tube', '#eefaff', [0, -0.03, 0], [0.245, 0.15, 0.245], [Math.PI / 2, 0, 0]);
+    b.add('tube', '#5cc4ff', [0, 0.32, 0], [0.05, 0.12, 0.05]);
+    b.add('box', '#39405e', [0, 0.4, 0], [0.19, 0.07, 0.1]);
+    for (const z of [-0.085, 0.085]) { // hands stuck at twelve
+      b.add('box', '#2a1a3a', [0, 0.06, z], [0.045, 0.2, 0.02]);
+      b.add('tube', '#2a1a3a', [0, -0.03, z], [0.04, 0.02, 0.04], [Math.PI / 2, 0, 0]);
+    }
+    for (const [x, h] of [[-0.2, 0.16], [-0.08, 0.24], [0.05, 0.13], [0.17, 0.2]]) b.add('spike', '#bfeaff', [x, -0.3 - h / 2, 0], [0.04, h, 0.04], [Math.PI, 0, 0]); // icicles
+    for (const [x, y] of [[-0.27, 0.2], [0.27, 0.16], [0.2, -0.24]]) b.add('oct', '#dff6ff', [x, y, 0.05], [0.07, 0.07, 0.07], [0.6, 0.4, 0.8]);
+  },
+  hourglass(b) {
+    for (const y of [-0.33, 0.33]) b.add('tube', '#a8673a', [0, y, 0], [0.26, 0.06, 0.26]);
+    for (const a of [0.5, 2.6, 4.7]) b.add('tube', '#7a4524', [Math.cos(a) * 0.22, 0, Math.sin(a) * 0.22], [0.025, 0.62, 0.025]);
+    b.add('cone', '#dff2ff', [0, 0.15, 0], [0.2, 0.32, 0.2], [Math.PI, 0, 0]);
+    b.add('cone', '#dff2ff', [0, -0.15, 0], [0.2, 0.32, 0.2]);
+    b.add('cone', '#ffcf1f', [0, -0.2, 0], [0.15, 0.2, 0.15]); // sand
+    b.add('cone', '#ffcf1f', [0, 0.1, 0], [0.09, 0.12, 0.09], [Math.PI, 0, 0]);
+  },
+  double(b) {
+    for (const [x, y, s] of [[-0.12, 0.08, 0.8], [0.12, -0.06, 1]]) {
+      b.add('tube', '#ffcf1f', [x, y, 0], [0.24 * s, 0.1, 0.24 * s], [Math.PI / 2, 0, 0]);
+      b.add('tube', '#ffffff', [x, y, 0.01], [0.19 * s, 0.11, 0.19 * s], [Math.PI / 2, 0, 0]);
+      b.add('tube', '#ffcf1f', [x, y + 0.27 * s, 0], [0.04, 0.1, 0.04]);
+      b.add('box', '#2a1a3a', [x, y + 0.05 * s, 0.07], [0.035, 0.13 * s, 0.02]);
+      b.add('box', '#2a1a3a', [x + 0.05 * s, y, 0.07], [0.11 * s, 0.035, 0.02]);
+    }
+  },
 };
 function pack(b, k) {
   b.add('box', '#ffcf1f', [0, 0.02 * k, 0], [0.09 * k, 0.16 * k, 0.3 * k]);
@@ -64,6 +94,8 @@ const hoop = new THREE.TorusGeometry(0.5, 0.05, 8, 30);
 const pane = new THREE.CircleGeometry(0.48, 30);
 const gold = new THREE.MeshBasicMaterial({ color: '#ffcf1f' });
 const rare = new THREE.MeshBasicMaterial({ color: '#ff4fa0' });
+const ice = new THREE.MeshBasicMaterial({ color: '#5cc4ff' });
+const CLOCKS = ['freeze', 'hourglass', 'double'];
 const glass = new THREE.MeshBasicMaterial({ color: '#2a1a3a', transparent: true, opacity: 0.34, depthWrite: false });
 
 /** A prize spinning inside a hoop that faces the play camera, so it looks the same size and shape from the start of every ledge. */
@@ -72,7 +104,7 @@ export function makePrize(kind, facing) {
   const b = new Builder();
   MODELS[kind](b);
   const item = b.mesh();
-  const ring = new THREE.Mesh(hoop, kind === 'jet' ? rare : gold), back = new THREE.Mesh(pane, glass);
+  const ring = new THREE.Mesh(hoop, kind === 'jet' ? rare : CLOCKS.includes(kind) ? ice : gold), back = new THREE.Mesh(pane, glass);
   ring.castShadow = true;
   back.position.z = -0.06;
   face.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), facing);

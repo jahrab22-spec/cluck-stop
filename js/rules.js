@@ -6,7 +6,7 @@ import { hashString, makeRng } from './rng.js';
 export const MODES = {
   easy: { name: 'Easy', line: 'Take your time. The fox waits.', tag: '' },
   hard: { name: 'Hard', line: 'The fox charges the moment you land.', tag: 'h' },
-  rush: { name: 'Rush', line: '60 seconds. Gold adds time, falls cost it.', tag: 'r' },
+  rush: { name: 'Rush', line: '60 seconds. Golds in a row add more and more time.', tag: 'r' },
   nest: { name: 'Nest', line: 'Ledges are worth more and more. Bank it or lose it.', tag: 'n' },
 };
 export const modeByTag = (tag) => Object.keys(MODES).find((m) => MODES[m].tag === (tag ?? '')) ?? 'easy';
@@ -15,7 +15,38 @@ export const modeByTag = (tag) => Object.keys(MODES).find((m) => MODES[m].tag ==
 export const NEST = 2;
 /** And every ledge puts more in than the last one did. */
 export const nestExtra = (i) => Math.min(5, Math.floor((i + 1) / 2));
-export const RUSH = { seconds: 60, gold: 1.25, miss: 3 };
+export const RUSH = { seconds: 60, gold: 1.25, miss: 3, most: 4, clutch: 10 };
+/**
+ * Seconds a gold stop adds in Rush. Every gold in a row adds half a second more, up to `most`, so a streak is worth
+ * protecting. In the last `clutch` seconds each gold adds one more on top, and double time doubles the lot.
+ */
+export function rushGold(combo, left = Infinity, double = false) {
+  const base = Math.min(RUSH.most, RUSH.gold + 0.5 * (Math.max(1, combo) - 1)) + (left <= RUSH.clutch ? 1 : 0);
+  return Math.round(base * (double ? 2 : 1) * 100) / 100;
+}
+
+/** Prizes that only turn up in Rush, on ledges the usual prizes leave free. Only a gold stop wins one. */
+export const RUSH_PRIZES = {
+  freeze: { name: 'Freeze', hint: 'The clock stops for 6 seconds', odds: 3, secs: 6 },
+  hourglass: { name: 'Hourglass', hint: '+5 seconds, right now', odds: 3, gives: 5 },
+  double: { name: 'Double time', hint: 'Your next 3 golds add twice the time', odds: 2, lasts: 3 },
+};
+export function rushPrizeFor(seed, ledge) {
+  if (ledge.i < 2 || ledge.fog || prizeFor(seed, ledge)) return null;
+  const h = hashString(`rush/${seed}/${ledge.i}`);
+  if (h % 3) return null;
+  let pick = makeRng(h).next() * Object.values(RUSH_PRIZES).reduce((a, p) => a + p.odds, 0);
+  return Object.keys(RUSH_PRIZES).find((id) => (pick -= RUSH_PRIZES[id].odds) < 0) ?? 'freeze';
+}
+/**
+ * A lit fuse on some Rush ledges: let go before it burns down, land, and you win `gives` seconds.
+ * It makes you hurry exactly when hurrying is dangerous. Never on a plank with a prize, a moving plank, a barrier or fog.
+ */
+export const FUSE = { secs: 4.5, gives: 4 };
+export function hasFuse(seed, ledge) {
+  if (ledge.i < 3 || ledge.fog || ledge.slide || ledge.gate || prizeFor(seed, ledge) || rushPrizeFor(seed, ledge)) return false;
+  return hashString(`fuse/${seed}/${ledge.i}`) % 5 === 0;
+}
 
 /** A perfect stop flings you up to this much further onto the next ledge, away from the fox. */
 export const LEAP = 1.2;
@@ -149,7 +180,10 @@ export const GOALS = [
   { text: 'Grab all 10 corn on one ride', of: 10, n: (r) => r.corn, pay: 30 },
   { text: 'Win 3 prizes in one run', of: 3, n: (r) => r.prizes, pay: 30 },
   { text: 'Clear 10 ledges on Hard', of: 10, n: on('hard', (r) => r.cleared), pay: 40 },
+  { text: 'Freeze the clock in Rush', of: 1, n: on('rush', (r) => r.freezes), pay: 25 },
+  { text: 'Beat a lit fuse in Rush', of: 1, n: on('rush', (r) => r.fuses), pay: 25 },
   { text: 'Score 40 in Rush', of: 40, n: on('rush', (r) => r.score), pay: 40 },
+  { text: 'Get 5 golds in a row in Rush', of: 5, n: on('rush', (r) => r.bestCombo), pay: 45 },
   { text: 'Get 8 golds in one run', of: 8, n: (r) => r.perfects, pay: 40 },
   { text: 'Stop within 3 cm of the edge', of: 1, n: within(3), pay: 40 },
   { text: 'Clear 15 ledges in one run', of: 15, n: (r) => r.cleared, pay: 40 },
