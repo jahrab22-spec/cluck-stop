@@ -1,9 +1,14 @@
 // Two phones, one duel. They find each other with a short code through PeerJS's free meeting point, then talk straight
 // to each other. Only what the duel needs is sent: which bird, when you hold and let go, which floor, and reactions.
+// When their networks won't let them talk straight (mobile data, many routers), the same messages go through the game's
+// Firebase relay instead (relay.js): a little slower, but it gets through.
+import { relayLine, relayHost } from './relay.js';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // nothing you could mix up
 export const CODE_LENGTH = 6;
 const PREFIX = 'cluck-stop-duel-';
-const QUIET = 5000, GIVE_UP = 90000, RETRY = 2500;
+const QUIET = 5000, GIVE_UP = 90000, JOIN_WAIT = 45000, RETRY = 2500;
+const RELAY_AFTER = 2; // direct knocks that never open before the guest tries the relay
+const relayMode = () => { try { return new URLSearchParams(location.search).get('relay'); } catch { return null; } }; // tests: 'only' or 'off'
 /** What phones ask to learn their own public address, so they can reach each other. */
 const CONFIG = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] };
 
@@ -46,6 +51,8 @@ export function makeRoom({ code: joining = null, on }) {
   const host = !joining, me = random(12);
   let code = joining, peer = null, line = null, up = false, over = false, met = false, heard = 0, lostAt = 0, began = performance.now(), retry = 0, tries = 0, reached = false;
   let offset = 0, rtt = Infinity, samples = [], fresh = 0;
+  let relayed = false, hostRelay = null; // the guest went the relay way; the host listening for guests who do
+  const mode = relayMode();
 
   const story = [], note = (s) => { story.push(`${Math.round(performance.now() - began)} ${s}`); if (story.length > 60) story.shift(); }; // what happened, for finding faults
   const end = (why) => { if (over) return; note(`end ${why}`); close(false); on.end(why); };
@@ -86,13 +93,15 @@ export function makeRoom({ code: joining = null, on }) {
     if (over) return;
     line = null;
     if (up) { up = false; lostAt = performance.now(); on.lost(); }
-    if (!host) again();
+    if (!host) again(); else hostRelay?.refresh();
   }
   function again() { clearTimeout(retry); if (!over) retry = setTimeout(reach, RETRY); }
   /** The guest knocks until somebody answers. */
   function reach() {
     clearTimeout(retry);
-    if (over || up || host || !peer) return;
+    if (over || up || host) return;
+    if (mode !== 'off' && (relayed || mode === 'only' || tries >= RELAY_AFTER)) { viaRelay(); return; }
+    if (!peer) return;
     if (peer.disconnected && !peer.destroyed) { try { peer.reconnect(); } catch { /* next time */ } again(); return; }
     if (!peer.open) { again(); return; }
     const old = line;
@@ -105,6 +114,29 @@ export function makeRoom({ code: joining = null, on }) {
     retry = setTimeout(() => { if (up) return; if (tries % 2) reach(); else afresh(); }, Math.min(7000, 3500 + tries * 500)); // a line that never opens. Every other time, start from scratch
   }
 
+  /** Straight to the other phone didn't work: knock through the relay instead, and keep knocking there. */
+  function viaRelay() {
+    clearTimeout(retry);
+    if (over || up || host) return;
+    const old = line;
+    line = null;
+    try { old?.close(); } catch { /* gone already */ }
+    if (!relayed) note('trying the relay');
+    relayed = true;
+    tries++;
+    use(relayLine(code, me));
+    retry = setTimeout(() => { if (!up) viaRelay(); }, 6000);
+  }
+  /** Somebody wants in, straight or through the relay. who: their id, so a phone coming back is let back in. */
+  function take(c, who) {
+    if (up && who !== friend && performance.now() - heard < QUIET) { c.on('open', () => { c.send(['full']); setTimeout(() => c.close(), 500); }); return; }
+    const old = line;
+    line = null;
+    try { old?.close(); } catch { /* gone already */ }
+    if (up) { up = false; lostAt = performance.now(); on.lost(); }
+    use(c);
+  }
+
   /** The internet stumbled before we got anywhere: start over, for a while. */
   function afresh() { const p = peer; peer = null; p?.destroy(); setTimeout(() => { if (!over && !peer) begin(); }, 1200); }
   async function begin() {
@@ -113,17 +145,11 @@ export function makeRoom({ code: joining = null, on }) {
     if (over) return;
     if (host) code = random(CODE_LENGTH);
     const p = peer = host ? new Peer(PREFIX + code, { config: CONFIG, debug: 0 }) : new Peer({ config: CONFIG, debug: 0 });
-    p.on('open', () => { note('meeting point open'); if (p !== peer || over) return; const first = !reached; reached = true; fresh = performance.now(); if (host) { if (first) on.code(code); } else reach(); });
+    p.on('open', () => { note('meeting point open'); if (p !== peer || over) return; const first = !reached; reached = true; fresh = performance.now(); if (host) { if (first) { on.code(code); if (mode !== 'off') hostRelay = relayHost(code, (c, who) => { note('somebody comes by relay'); if (!over) take(c, String(who).slice(0, 20)); }, note); } } else reach(); });
     p.on('connection', (c) => {
       note('somebody knocks');
       if (!host) { c.close(); return; }
-      const who = String(c.metadata?.me ?? '').slice(0, 20);
-      if (up && who !== friend && performance.now() - heard < QUIET) { c.on('open', () => { c.send(['full']); setTimeout(() => c.close(), 500); }); return; }
-      const old = line;
-      line = null;
-      try { old?.close(); } catch { /* gone already */ }
-      if (up) { up = false; lostAt = performance.now(); on.lost(); }
-      use(c);
+      take(c, String(c.metadata?.me ?? '').slice(0, 20));
     });
     p.on('disconnected', () => { note('meeting point lost'); if (!over && !p.destroyed) setTimeout(() => { if (!over && p.disconnected && !p.destroyed) try { p.reconnect(); } catch { /* the next wake tries again */ } }, 300); });
     p.on('error', (e) => {
@@ -139,14 +165,16 @@ export function makeRoom({ code: joining = null, on }) {
   const beat = setInterval(() => {
     const now = performance.now();
     // While you wait, your place at the meeting point can vanish without a word (a new wifi, a tunnel). So take it again now and then.
-    if (host && !up && !line && reached && peer?.open && now - fresh > 10000) { fresh = now; peer.disconnect(); }
+    if (host && !up && !line && reached && peer?.open && now - fresh > 10000) { fresh = now; peer.disconnect(); hostRelay?.refresh(); }
+    if (host && !up && met && now - lostAt > 3000) hostRelay?.refresh(); // lost them: they may come back by relay over a new network
     if (up) { ping(); if (now - heard > QUIET) { note('went quiet'); const c = line; line = null; try { c?.close(); } catch { /* gone */ } drop(); } }
-    if (!reached && now - began > 20000) end('offline');
+    if (!host && !up && !relayed && mode !== 'off' && now - began > 9000) viaRelay(); // the meeting point is slow or blocked: don't wait on it
+    if (!reached && !relayed && now - began > 20000) end('offline');
     if (!up && met && now - lostAt > GIVE_UP) end('gone');
-    if (!host && !met && now - began > GIVE_UP) end(line && tries > 2 ? 'strict' : 'nobody');
+    if (!host && !met && now - began > (mode === 'off' ? GIVE_UP : JOIN_WAIT)) end(!relayed && line && tries > 2 ? 'strict' : 'nobody');
   }, 1000);
   /** Phones cut you off while you are in another app, like the one you send the link with. */
-  const wake = () => { if (document.hidden || over || !peer) return; heard = performance.now(); if (peer.disconnected && !peer.destroyed) try { peer.reconnect(); } catch { /* retried */ } if (!host && !up) reach(); };
+  const wake = () => { if (document.hidden || over || !peer) return; heard = performance.now(); if (host && !up) hostRelay?.refresh(); if (peer.disconnected && !peer.destroyed) try { peer.reconnect(); } catch { /* retried */ } if (!host && !up) reach(); };
   document.addEventListener('visibilitychange', wake);
   const leaving = () => close(true);
   addEventListener('pagehide', leaving);
@@ -158,9 +186,11 @@ export function makeRoom({ code: joining = null, on }) {
     clearInterval(beat); clearTimeout(retry);
     document.removeEventListener('visibilitychange', wake);
     removeEventListener('pagehide', leaving);
-    const p = peer;
+    const p = peer, l = line;
     peer = null;
-    setTimeout(() => p?.destroy(), say ? 300 : 0); // let the goodbye out first
+    const hr = hostRelay;
+    hostRelay = null;
+    setTimeout(() => { p?.destroy(); try { l?.close(); } catch { /* gone */ } hr?.stop(); }, say ? 300 : 0); // let the goodbye out first
   }
   begin();
   return {

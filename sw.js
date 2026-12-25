@@ -1,8 +1,8 @@
 // Offline play. Serves the saved copy at once and refreshes it in the background.
-const CACHE = 'cluck-stop-v13';
+const CACHE = 'cluck-stop-v14';
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'fonts/titan-one.woff2', 'fonts/baloo-2-700.woff2', 'icons/icon-192.png',
   'vendor/three.module.min.js', 'vendor/three.core.min.js', 'vendor/peerjs.min.js',
-  ...['main', 'gfx', 'physics', 'levels', 'rng', 'world', 'gear', 'voyage', 'motion', 'mounts', 'rules', 'prizes', 'glam', 'rasta', 'abdula', 'birds', 'courses', 'menus', 'duo', 'reel', 'mp4', 'net', 'cloud', 'friends', 'fx', 'audio', 'store', 'share', 'config'].map((n) => `js/${n}.js`)];
+  ...['main', 'gfx', 'physics', 'levels', 'rng', 'world', 'gear', 'voyage', 'motion', 'mounts', 'rules', 'prizes', 'glam', 'rasta', 'abdula', 'birds', 'courses', 'menus', 'duo', 'reel', 'mp4', 'net', 'relay', 'cloud', 'friends', 'fx', 'audio', 'store', 'share', 'config'].map((n) => `js/${n}.js`)];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

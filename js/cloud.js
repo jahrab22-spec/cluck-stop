@@ -176,13 +176,26 @@ function pick() {
 
 /* ---------- Firebase ---------- */
 
-async function firebaseApi() {
-  const [{ initializeApp }, auth, fs] = await Promise.all([
-    import('../vendor/firebase/firebase-app.js'), import('../vendor/firebase/firebase-auth.js'), import('../vendor/firebase/firebase-firestore.js'),
-  ]);
+/** One Firebase app and sign-in for the page, shared by friends and the race relay. */
+let base = null;
+const firebaseBase = () => base ??= (async () => {
+  const [{ initializeApp }, auth] = await Promise.all([import('../vendor/firebase/firebase-app.js'), import('../vendor/firebase/firebase-auth.js')]);
   const app = initializeApp(FIREBASE);
+  return { app, auth, a: auth.getAuth(app) };
+})().catch((e) => { base = null; throw e; });
+
+/** For the race relay (relay.js): where the Realtime Database is, and a pass to use it. Signs in quietly if needed. */
+export async function relayAccess() {
+  if (!FIREBASE?.apiKey || !FIREBASE.databaseURL || window.claude?.use) throw new Error('no relay');
+  const { auth, a } = await firebaseBase();
+  await a.authStateReady();
+  if (!a.currentUser) await auth.signInAnonymously(a);
+  return { url: FIREBASE.databaseURL, token: await a.currentUser.getIdToken() };
+}
+
+async function firebaseApi() {
+  const [{ app, auth, a }, fs] = await Promise.all([firebaseBase(), import('../vendor/firebase/firebase-firestore.js')]);
   const db = fs.initializeFirestore(app, { localCache: fs.memoryLocalCache() });
-  const a = auth.getAuth(app);
   const ref = (path) => fs.doc(db, path);
   const row = (d) => ({ id: d.id, ...d.data() });
   return {

@@ -16,7 +16,7 @@ export const FLOCK = [
   { id: 'rasta', name: 'Irie', at: 620, line: 'No rush. Every ledge is fine.', body: '#262a36', wing: '#262a36', head: '#96603a', beak: '#ffb52e', leg: '#ffb52e', tail: 'flick', tailColor: '#96603a', track: true,
     locs: ['#5a3724', '#33200f'], flag: ['#e8322f', '#ffc928', '#1f9d49'], trim: '#ffc928' },
   { id: 'robot', name: 'CL-UK 3000', at: 700, line: 'Calculated it. Still fell.', body: '#b8c6d6', wing: '#8093a8', beak: '#ffcf1f', leg: '#5d6d80', comb: '#22d3c5', tail: 'antenna', tailColor: '#22d3c5', eye: '#22d3c5', boxy: true },
-  { id: 'chef', name: 'Abdula', at: 850, line: 'Every stop, plated perfectly.', body: '#f7f5ef', wing: '#f7f5ef', head: '#8a5a3c', muzzle: '#b98a66', beak: '#eea0a6', leg: '#eea0a6', tail: 'rat', tailColor: '#eea0a6', chef: true,
+  { id: 'chef', name: 'Adoula', at: 850, line: 'Every stop, plated perfectly.', body: '#f7f5ef', wing: '#f7f5ef', head: '#8a5a3c', muzzle: '#b98a66', beak: '#eea0a6', leg: '#eea0a6', tail: 'rat', tailColor: '#eea0a6', chef: true,
     beard: ['#1c120d', '#3a271c'], hat: '#ffffff', shemagh: ['#d8282f', '#fbf7f0'], button: '#2b2420', trousers: ['#2d2f3a', '#f0eee8'] },
   { id: 'golden', name: 'The Goose', at: 1000, line: 'Worth more than you.', body: '#ffcb1f', wing: '#f2ab00', beak: '#ff7d1a', leg: '#ff7d1a', neck: 0.3, bill: true, tail: 'flick', tailColor: '#ffe37a', crown: true, chest: '#ffe37a' },
 ];

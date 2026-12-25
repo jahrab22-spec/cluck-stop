@@ -1,4 +1,4 @@
-// Everything only Abdula has: a rat chef with a full, neatly shaped beard, a tall toque,
+// Everything only Adoula has: a rat chef with a full, neatly shaped beard, a tall toque,
 // a red-and-white checked shemagh for a neckerchief, a wooden spoon and a long pink tail.
 import { THREE, Builder } from './gfx.js';
 
@@ -124,7 +124,7 @@ export function ratTail(t) {
 }
 
 /**
- * Abdula's own moves. Cheering, he waves the spoon over his head and does a proud little stir-step;
+ * Adoula's own moves. Cheering, he waves the spoon over his head and does a proud little stir-step;
  * standing about, he sniffs the air now and then and his whiskers twitch.
  * Returns the numbers birds.js uses, or null to leave the pose as it was.
  */
