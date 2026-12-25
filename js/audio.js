@@ -180,6 +180,8 @@ export const sound = {
   pins: run((n) => { for (let i = 0; i < n; i++) { const t = i * 0.035; tone({ type: 'triangle', f: 460 + (i % 3) * 90, f2: 240, t, d: 0.08, v: 0.42 }); hiss({ f: 1300, q: 1.6, t, d: 0.03, v: 0.22 }); } tone({ f: 120, f2: 52, d: 0.18, v: 0.4 }); }),
   cheep: run((n) => { for (let i = 0; i < n; i++) for (const q of [0, 0.09]) tone({ f: 760 + i * 90, f2: 1050 + i * 90, t: i * 0.16 + q, a: 0.012, d: 0.06, v: 0.2 }); }),
   /** Two soft offbeat chords and a bass note under them. */
+  // Abdula's: a soft pan sizzle under a warm, satisfied two-note hum. Kept low; no bright tones.
+  sizzle: run((t0 = 0) => { hiss({ f: 1500, f2: 900, type: 'lowpass', q: 0.5, t: t0, a: 0.04, d: 0.6, v: 0.13 }); [[0.05, 2], [0.28, 0]].forEach(([t, s]) => tone({ type: 'triangle', f: midi(STEPS[s] + tune.key - 12), f2: midi(STEPS[s] + tune.key - 13), t: t0 + t, a: 0.03, d: 0.26, v: 0.3, filter: ['lowpass', 900] })); }),
   skank: run((t0 = 0) => { for (const [t, v] of [[0.14, 0.34], [0.44, 0.3]]) for (const s of [2, 4, 5]) note('keys', STEPS[s] + tune.key, ac.currentTime + t0 + t, v, sfx); [[0, 0], [0.3, 2], [0.6, 0]].forEach(([t, s]) => tone({ type: 'triangle', f: midi(STEPS[s] + tune.key - 24), t: t0 + t, a: 0.012, d: 0.2, v: 0.42 })); }),
   splat: run(() => { hiss({ f: 700, f2: 180, q: 1, d: 0.16, v: 0.5, type: 'lowpass' }); tone({ f: 240, f2: 80, d: 0.12, v: 0.35 }); hiss({ f: 500, f2: 200, t: 0.12, d: 0.12, v: 0.3, type: 'lowpass' }); }),
   pop: run((k = 0) => { tone({ f: 250 + (k % 5) * 45, f2: 540 + (k % 5) * 40, a: 0.004, d: 0.045, v: 0.3 }); chime(3 + (k % 7), 0.01, 0.26); }),

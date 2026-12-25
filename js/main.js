@@ -1535,6 +1535,7 @@ function landSafe(word = '', sub = '') {
     points = (points + Math.min(5, run.combo)) * times + extra;
     sound.perfect(run.combo);
     if (bird.info.track && run.combo > 1) sound.skank(0.42);
+    if (bird.info.chef && run.combo > 1) sound.sizzle(0.42);
     buzz('win');
     fx.confetti(wx(stop), bird.root.position.y, 0, 12 + Math.min(24, run.combo * 5));
     pop(cm < 2 ? 'Unreal!' : GOLD_WORDS[(run.combo - 1) % GOLD_WORDS.length], `${fmt(cm)} cm${run.mode === 'daily' ? '' : `  +${points}`}${run.left == null ? '' : `  +${secs(gained)}`}`, 'gold');
@@ -2898,7 +2899,7 @@ function openShop() {
   cam.position.set(3.75, 1.9, 3.95);
   cam.lookAt(0, 0.88, 0);
   cam.updateProjectionMatrix();
-  const bg = ['#8fdcff', '#ffd98a', '#ffb3cd', '#c3f0a8', '#ffe07a', '#d9c4ff', '#ffc9d9', '#a8efe6', '#ffc09a', '#bfe89a'];
+  const bg = ['#8fdcff', '#ffd98a', '#ffb3cd', '#c3f0a8', '#ffe07a', '#d9c4ff', '#ffc9d9', '#a8efe6', '#ffc09a', '#ffe3c2', '#bfe89a'];
   FLOCK.forEach((info, i) => {
     const b = makeBird(info.id);
     b.update(1, 0.4, 'idle');
@@ -2915,7 +2916,7 @@ function openShop() {
     btn.dataset.bird = info.id;
     btn.append(c);
     btn.onclick = () => {
-      if (store.owned.includes(info.id)) { setBird(info.id); if (info.track) sound.skank(); else sound.cluck(1.2); goHome(); return; }
+      if (store.owned.includes(info.id)) { setBird(info.id); if (info.track) sound.skank(); else if (info.chef) sound.sizzle(); else sound.cluck(1.2); goHome(); return; }
       if (store.corn < info.at) { cantAfford(info.at); return; }
       if (!btn.dataset.sure) { for (const o of list.children) delete o.dataset.sure; btn.dataset.sure = 1; sound.tap(); fillShop(); return; }
       delete btn.dataset.sure;
@@ -2924,6 +2925,7 @@ function openShop() {
       setBird(info.id);
       sound.unlock();
       if (info.track) sound.skank(0.5);
+      if (info.chef) sound.sizzle(0.5);
       buzz('win');
       fillShop();
       toast(`${info.name} is yours`);
