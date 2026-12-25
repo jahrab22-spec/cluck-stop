@@ -9,10 +9,14 @@ import { makeVoyage, rideFor, cloudStuff, CORN, RIDES } from './voyage.js';
 import { makeBird, makeFox, FLOCK, birdById } from './birds.js';
 import { makePrize, makeTrap, makePack } from './prizes.js';
 import { makeFx } from './fx.js';
-import { MODES, RUSH, leapFor, nextGoal, goalsDone, grace, biteReach, dodgeTime, trickFor, PAY, POWERS, NAP, AWAY, lateBy, MAX_FEATHERS, BAIT, hasBait, PRIZES, prizeFor, SLOW_PACE, SHOWER, START_JET } from './rules.js';
+import { MODES, RUSH, NEST, nestExtra, leapFor, nextGoal, goalsDone, grace, biteReach, dodgeTime, trickFor, PAY, POWERS, NAP, AWAY, lateBy, MAX_FEATHERS, BAIT, hasBait, PRIZES, prizeFor, SLOW_PACE, SHOWER, START_JET } from './rules.js';
 import { sound, screech, initAudio, wakeAudio, sleepAudio, setAudio, setHeat, setPace, setTune, tickMusic, duck } from './audio.js';
 import { store, save } from './store.js';
-import { parseDare, dareHash, gameUrl, shareText, buzz } from './share.js';
+import { parseDare, dareHash, gameUrl, shareText, saveFile, buzz } from './share.js';
+import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STARS } from './courses.js';
+import { fillCourses, openMaker, keepCourse, markCourse } from './menus.js';
+import { makeDuo, makeFlag, SIDES, DUO_FLOORS, DUO_WINS } from './duo.js';
+import { makeReel } from './reel.js';
 
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -154,6 +158,8 @@ let smashed = false, ported = false, boosted = 0; // what this run has already b
 let loopA = 0; // angle round a loop
 let band = ''; // where letting go on the loop would put you: '', 'safe' or 'gold'
 let beltHum = 0;
+let stretched = false, recoiled = false; // the rubber band
+let dark = 0; // how far the lights have gone down
 
 /** A fresh set of ledges, picked so the first ride is one you've been on least, and the early ledges show you something new. */
 function newSeed() {
@@ -167,13 +173,14 @@ function newSeed() {
   }
   return best;
 }
-const ledgeFor = (i) => (run.mode === 'daily' ? dailyLedge(run.key, i) : makeLedge(run.seed, i));
+const ledgeFor = (i) => (run.course ? courseLedge(run.course) : run.mode === 'duo' ? duoLedge() : run.style === 'nest' ? makeLedge(run.seed, i, { level: Math.floor(i * NEST) }) : run.mode === 'daily' ? dailyLedge(run.key, i) : makeLedge(run.seed, i));
 const go = (s) => { state = s; clock = 0; };
 const screen = (name) => { document.body.dataset.screen = name; };
 const wx = (s) => cur.x + s;
 const foxLeash = () => cur.ledge.cliff - 0.85;
 
 function clearLedges() {
+  clearMarks();
   for (const l of [cur, next, ...old.map((o) => o.l)]) l?.dispose();
   cur = next = null;
   old = [];
@@ -184,6 +191,7 @@ function clearLedges() {
 
 function addNext() {
   const i = run.i + 1;
+  if (run.alone) { next = null; return; } // a course is one ledge
   if (run.mode === 'daily' && i >= DAILY_LEDGES) { next = null; return; }
   next = buildLedge(ledgeFor(i), run.seed);
   const rise = [0.5, -0.45, 0.25, -0.6, 0.7, 0, -0.3][i % 7];
@@ -211,10 +219,19 @@ function setBiome(biome, instant, from = null) {
 }
 
 function beginRun(mode, opts = {}) {
+  duo?.dispose();
+  duo = null;
+  take = replay = null;
+  if (bird.id !== store.bird) wear(store.bird);
   clearLedges();
+  $('bank').className = 'btn hot';
+  $('banner').style.color = '';
+  document.body.dataset.style = '';
+  document.body.dataset.play = mode;
   const style = mode === 'daily' ? 'daily' : opts.style ?? store.mode;
   run = { mode, style, seed: opts.seed ?? newSeed(), key: opts.key, target: opts.target ?? null, left: style === 'rush' ? RUSH.seconds : null, started: false,
-    cleared: 0, bestCombo: 0, dodges: 0, corn: 0, rides: 0, slams: 0, fevers: 0, purse: 0, winged: 0, overboards: 0, baits: 0, prizes: 0, jets: 0, paint: 0, popcorn: 0, jet: 0, slow: null, bone: null, plain: false, away: 0, lead: false, met: [], bald: false, lessons: 0, record: false, i: 0, score: 0, combo: 0, golds: 0, fever: 0, feathers: 0, closest: null, photo: null, results: [], perfects: 0, cause: '' };
+    cleared: 0, bestCombo: 0, dodges: 0, chicks: 0, strikes: 0, corn: 0, rides: 0, slams: 0, fevers: 0, purse: 0, winged: 0, overboards: 0, baits: 0, prizes: 0, jets: 0, paint: 0, popcorn: 0, jet: 0, slow: null, bone: null, plain: false, away: 0, lead: false, met: [], bald: false, lessons: 0, record: false, i: 0, score: 0, combo: 0, golds: 0, fever: 0, feathers: 0, closest: null, photo: null, results: [], perfects: 0, cause: '' };
+  if (['close', 'duo'].includes(mode)) Object.assign(run, { alone: true, course: opts.course ?? null, away: 1, style: 'close', plain: true, mark: opts.mark ?? null, tries: 0, pass: opts.pass ?? null });
   if (mode === 'daily') run.seed = `daily/${run.key}`;
   run.kit = mode === 'endless' ? { ...store.kit } : {}; // the daily and dares are the same for everyone
   run.feathers = run.kit.feather ? 1 : 0;
@@ -271,6 +288,8 @@ function prepareLedge() {
   cur.gear.loop?.paint(path);
   smashed = ported = false;
   boosted = loopA = beltHum = 0;
+  stretched = recoiled = false;
+  cur.gear.chicks?.follow(startS, 'wait');
   band = '';
   if (run.style === 'hard' && L.gate) L.gate.off = !run.lead; // you only get a barrier when you have the time for one
   gatePaid = false;
@@ -341,7 +360,8 @@ function bank(n) {
   p.classList.remove('bump'); void p.offsetWidth; p.classList.add('bump');
 }
 function earn(n) {
-  if (run.mode === 'daily') return 0;
+  if (run.mode === 'daily' || run.alone) return 0;
+  if (run.style === 'nest') { run.score += n; return n; } // into the nest with the rest
   const got = n * (run.style === 'hard' ? 2 : 1);
   bank(got);
   return got;
@@ -349,7 +369,7 @@ function earn(n) {
 let kitNow = '';
 function showKit() {
   $('purse').lastChild.textContent = run.purse;
-  $('purse').style.display = run.mode === 'daily' ? 'none' : '';
+  $('purse').style.display = run.mode === 'daily' || run.style === 'nest' ? 'none' : '';
   const on = [run.kit.egg && 'egg', run.kit.magnet && 'magnet', run.kit.lucky && 'lucky', run.i < run.nap && 'nap'].filter(Boolean);
   // What a prize is doing for you, and how much of it is left.
   const live = [['slow', lasting('slow')], ['bone', lasting('bone')], ['paint', run.paint + !!cur?.painted + !!next?.painted], ['popcorn', run.popcorn], ['jet', run.jet]].filter(([, n]) => n > 0);
@@ -619,6 +639,7 @@ function checkGoal() {
 
 /** Tell them the moment they pass their best, not after they've lost. */
 function checkRecord() {
+  if (run.style === 'nest' || run.alone) return;
   const line = run.target ?? store.bests[run.style];
   if (run.record || run.mode === 'daily' || !line || run.score <= line) return;
   run.record = true;
@@ -642,7 +663,14 @@ function showTrip() {
 
 function showScore(bump) {
   const s = $('score');
-  if (run.mode === 'daily') {
+  s.style.color = '';
+  if (run.mode === 'close') {
+    const best = run.pass ? null : store.courses.best[courseKey(run.course)] ?? null;
+    s.textContent = run.pass ? SIDES[run.pass.turn].name : best == null ? '- cm' : `${fmt(best)} cm`;
+    s.style.color = run.pass ? SIDES[run.pass.turn].color : '';
+    const n = starsFor(best);
+    $('under').textContent = run.pass ? `Round ${run.pass.round + 1} of ${PASS_ROUNDS}` : run.mark != null ? `Beat ${fmt(run.mark)} cm` : n < 3 ? `${'★'.repeat(n)}${n ? '  ' : ''}Next star at ${STARS[n]} cm` : '★★★  Now make it zero';
+  } else if (run.mode === 'daily') {
     s.textContent = `${Math.min(run.i + 1, DAILY_LEDGES)}/${DAILY_LEDGES}`;
     $('under').textContent = run.results.length ? `${Math.round(run.results.reduce((a, r) => a + r.cm, 0))} cm from the edge so far` : 'Lowest total wins';
   } else {
@@ -674,6 +702,7 @@ function pop(text, sub, cls = '') {
 }
 function banner(text, cls = '', sub = '') {
   const b = $('banner');
+  b.style.fontSize = text.length > 11 ? `${Math.max(28, 560 / text.length)}px` : '';
   b.textContent = text;
   if (sub) { const s = document.createElement('small'); s.textContent = sub; b.append(s); }
   b.className = cls;
@@ -707,6 +736,10 @@ const INTRO = {
   back: ['Backwards belt!', 'Stop on it and it drags you back'],
   boost: ['Boost strips!', 'Each one kicks you on'],
   crates: ['Crates!', 'Hit them fast to smash through'],
+  elastic: ['Rubber band!', 'It pulls you back, so go too far'],
+  chicks: ['Baby chicks!', 'Stop far enough on for all three'],
+  pins: ['Bowling pins!', 'Slide to the gold for a strike'],
+  dark: ['Lights out!', 'Look now, then trust your timing'],
   portal: ['Portals!', 'Slide in here, out over there'],
   loop: ['Loop the loop!', 'Hold on, let go on the gold'],
   seesaw: ['See-saw!', 'Balance in the middle'],
@@ -730,7 +763,8 @@ function press(ts) {
   wakeAudio();
   const s = document.body.dataset.screen;
   if (s === 'over') { if (state === 'over' && clock > 0.55) again(); return; }
-  if (s === 'flock') return;
+  if (s === 'play' && replay) { skipReplay(); return; }
+  if (s !== 'play' && s !== 'home') return;
   if (s === 'home') { screen('play'); showScore(); }
   if (state === 'lunge') { held = true; dodge(); return; }
   if (state === 'voyage') { held = true; voyage.press(); return; }
@@ -761,10 +795,13 @@ function startHold(ts) {
 
 function release(ts) {
   held = stale = false;
-  if (state !== 'run') return;
-  ts = bent(ts);
+  if (state !== 'run' || replay) return;
+  letGo(bent(ts));
+}
+/** ts: a moment on the ledge's own clock. */
+function letGo(ts) {
   const n = Math.max(0, Math.min(path.s.length - 1, Math.round((ts - holdStart) * TICKS_PER_MS)));
-  if (n < (rest ? 120 : 50)) { // a tap, not a hold: forgive it, and be kinder still to a thumb that was busy steering
+  if (n < (rest ? 120 : 50) && !replay) { // a tap, not a hold: forgive it, and be kinder still to a thumb that was busy steering
     const late = waited + clock;
     go('ready');
     clock = late;
@@ -773,6 +810,7 @@ function release(ts) {
     return;
   }
   if (gateTick >= 0 && n >= gateTick) { bonk(); return; }
+  if (run.course && !replay) take = { n, phase: holdStart - plankFrom };
   setPlank(cur.ledge, (ts - plankFrom) / 1000); // a moving or crumbling plank locks here
   cur.fogged = false;
   if (cur.ledge.slide) sound.clunk();
@@ -820,27 +858,45 @@ function useFeather() {
 }
 
 let pointer = null;
+const thumbs = new Map(); // in a duel, which finger is whose
 canvas.addEventListener('pointerdown', (e) => {
+  if (duo && document.body.dataset.screen === 'play') {
+    if (e.button > 0) return;
+    const k = duo.robot || e.clientX < innerWidth / 2 ? 0 : 1;
+    if ([...thumbs.values()].includes(k)) return;
+    thumbs.set(e.pointerId, k);
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
+    wakeAudio();
+    duo.press(k, stamp(e));
+    return;
+  }
   if (pointer !== null || e.button > 0) return;
   pointer = e.pointerId;
   try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
   press(stamp(e));
 });
-const lift = (e) => { if (e.pointerId !== pointer) return; pointer = null; release(stamp(e)); };
+const lift = (e) => {
+  if (thumbs.has(e.pointerId)) { const k = thumbs.get(e.pointerId); thumbs.delete(e.pointerId); duo?.release(k, stamp(e)); return; }
+  if (e.pointerId !== pointer) return; pointer = null; release(stamp(e)); };
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && document.body.dataset.screen === 'flock') { goHome(); return; }
+  if (e.target instanceof HTMLInputElement) return;
+  if (e.key === 'Escape' && document.body.dataset.screen !== 'play') { goHome(); return; }
+  if (duo && document.body.dataset.screen === 'play') { const k = { KeyA: 0, KeyL: 1, Space: duo.robot ? 0 : -1 }[e.code] ?? -1; if (k >= 0) { e.preventDefault(); if (!e.repeat) duo.press(k, stamp(e)); } return; }
   if (e.code !== 'Space' && e.code !== 'ArrowUp') return;
   if (document.activeElement instanceof HTMLButtonElement && document.body.dataset.screen !== 'play') return;
   e.preventDefault();
   if (!e.repeat) press(stamp(e));
 });
-addEventListener('keyup', (e) => { if (e.code === 'Space' || e.code === 'ArrowUp') release(stamp(e)); });
+addEventListener('keyup', (e) => { if (duo) { const k = { KeyA: 0, KeyL: 1, Space: duo.robot ? 0 : -1 }[e.code] ?? -1; if (k >= 0) duo.release(k, stamp(e)); return; } if (e.code === 'Space' || e.code === 'ArrowUp') release(stamp(e)); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     sleepAudio();
+    thumbs.clear();
+    duo?.letAllGo();
+    if (replay) skipReplay();
     held = false;
     pointer = null;
     if (state === 'run') { go('ready'); birdS = startS; } // never punish a phone call
@@ -930,6 +986,27 @@ function contraptions(s, v, dt) {
     fx.puff(wx(L.portal.b), y + 0.6, 0, 8, '#ffc067', 1);
     if (!calm.matches) { grow *= 0.45; growV = 0; } // squeezed out of the other side
     pop('Pop!');
+  }
+  if (L.elastic) {
+    const d = s - L.elastic.at;
+    g.elastic.stretch(d);
+    if (d > 0 && !stretched) { stretched = true; sound.stretch(); buzz('light'); }
+    if (state === 'skid' && skid.top && skidAt >= skid.top && !recoiled) {
+      recoiled = true;
+      if (s > L.edge + 0.12) pop('Phew!', '', 'gold');
+      sound.twang();
+      buzz('heavy');
+      shake = Math.max(shake, calm.matches ? 0 : 0.14);
+    }
+  }
+  if (L.pins) {
+    const was = g.pins.down, n = g.pins.hit(s, v);
+    if (n) {
+      sound.pins(n);
+      buzz('light');
+      shake = Math.max(shake, calm.matches ? 0 : 0.07);
+      if (was + n === g.pins.size) pop('Strike!', '', 'gold');
+    }
   }
   const c = beltAt(L, s);
   if (c) {
@@ -1265,7 +1342,31 @@ function bitten() {
   toast('It got your tail! Gold grows it back');
 }
 
+/** Chicks brought home and pins knocked down. Extra points, and corn for the full set. */
+function bonuses() {
+  if (run.mode === 'daily') return 0;
+  const L = cur.ledge, g = cur.gear;
+  let n = 0, all = false;
+  if (L.chicks) {
+    n = g.chicks.home(stop);
+    all = n === L.chicks.length;
+    if (n) { sound.cheep(n); later(`${n} ${n > 1 ? 'chicks' : 'chick'} home${all ? ', all of them' : ''}`); }
+    run.chicks += n;
+  }
+  if (L.pins) {
+    const down = g.pins.down;
+    all = down === g.pins.size;
+    n = all ? 3 : Math.floor(down / 2);
+    if (all) run.strikes++;
+    if (down) later(all ? 'Strike!' : `${down} of ${g.pins.size} pins`);
+  }
+  if (all) earn(PAY.set);
+  return n;
+  function later(text) { setTimeout(() => { if (document.body.dataset.screen === 'play') toast(`${text}  +${n}${all ? ` and ${PAY.set * (run.style === 'hard' ? 2 : 1)} corn` : ''}`); }, 320); }
+}
+
 function landSafe(word = '', sub = '') {
+  if (run.alone) { landClose(); return; }
   const dodged = !!word && word !== 'Ouch!';
   setDanger(0);
   const cm = edgeCm(cur.ledge, stop);
@@ -1278,7 +1379,7 @@ function landSafe(word = '', sub = '') {
     run.photo = takePhoto(cm);
   }
   if (run.mode === 'daily') run.results.push({ v: verdict, cm });
-  let points = cur.ledge.tiny ? 3 : 1;
+  let points = (cur.ledge.tiny ? 3 : 1) + (run.style === 'nest' ? nestExtra(run.i) : 0);
   run.cleared++;
   if (skid?.slam) { store.slams++; run.slams++; }
   if (cur.ledge.loop) store.loops = (store.loops ?? 0) + 1;
@@ -1291,6 +1392,7 @@ function landSafe(word = '', sub = '') {
     run.bestCombo = Math.max(run.bestCombo, run.combo);
     points = (points + Math.min(5, run.combo)) * times + extra;
     sound.perfect(run.combo);
+    if (bird.info.track && run.combo > 1) sound.skank(0.42);
     buzz('win');
     fx.confetti(wx(stop), bird.root.position.y, 0, 12 + Math.min(24, run.combo * 5));
     pop(cm < 2 ? 'Unreal!' : GOLD_WORDS[(run.combo - 1) % GOLD_WORDS.length], `${fmt(cm)} cm${run.mode === 'daily' ? '' : `  +${points}`}${run.left == null ? '' : `  +${RUSH.gold} s`}`, 'gold');
@@ -1309,6 +1411,7 @@ function landSafe(word = '', sub = '') {
     else if (cur.prize) pop(`${fmt(Math.max(0.1, (cur.ledge.gold - stop) * CM_PER_UNIT))} cm off`, `the ${PRIZES[cur.prize.kind].name.toLowerCase()}`); // so close
     else if (cur.ledge.tiny) pop('Tiny plank!', `${fmt(cm)} cm  ${plus}`); else pop(`${fmt(cm)} cm`, plus);
   }
+  points += bonuses();
   run.score += points;
   setHeat(hot ? 4 : run.combo);
   if (hot && !next?.fever) document.body.classList.remove('fever');
@@ -1329,7 +1432,7 @@ function fullWings() {
 /** The first nets and loops are practice: get one wrong and you just drop back in for another go. */
 function lesson(tip) {
   const L = cur.ledge, learning = L.net != null ? !store.slams : L.loop && !store.loops;
-  if (!learning || run.mode === 'daily' || run.lessons >= 3) return false;
+  if (!learning || run.alone || run.mode === 'daily' || run.lessons >= 3) return false;
   if (L.loop) tip = 'Let go on the gold part of the loop';
   run.lessons++;
   held = false;
@@ -1440,6 +1543,8 @@ function land(now) {
 
 /** Endless ends here. The daily takes a penalty and carries on. */
 function fail() {
+  if (replay) { endReplay(); return; }
+  if (run.alone) { missed('fall'); return; }
   if (run.mode === 'daily') {
     run.results.push({ v: verdict, cm: PENALTY });
     run.combo = 0;
@@ -1601,6 +1706,8 @@ function endRun() {
   setPace(1);
   duck(0.45);
   store.runs++;
+  const lost = run.style === 'nest' && !run.banked ? run.score : 0;
+  if (run.style === 'nest') { if (run.banked) bank(run.score); else run.score = 0; }
   setDanger(0);
   coach();
   const { style } = run, prev = store.bests[style];
@@ -1610,10 +1717,11 @@ function endRun() {
   if (run.closest !== null && (store.bestCm === null || run.closest < store.bestCm)) store.bestCm = run.closest;
   const L = cur.ledge;
   const over = fall?.over ?? 0;
-  const why = run.cause === 'time' ? `${run.cleared} ${run.cleared === 1 ? 'ledge' : 'ledges'} in ${RUSH.seconds} seconds, ${run.perfects} gold.`
+  const why = run.banked ? `${run.score} corn, safe in your pocket.` : lost ? `${lost} corn gone. It was right there.` : run.cause === 'time' ? `${run.cleared} ${run.cleared === 1 ? 'ledge' : 'ledges'} in ${RUSH.seconds} seconds, ${run.perfects} gold.`
     : run.cause === 'bite' ? 'It had your tail already. Tap to dodge.'
     : run.cause === 'crates' ? 'Too slow to smash through the crates.'
     : run.cause === 'belt' ? 'The belt dragged you back.'
+    : run.cause === 'snap' ? 'The rubber band snapped.'
     : run.cause === 'loop' ? 'Not enough speed for the loop.'
     : run.cause === 'seesaw' ? 'You slid back down the see-saw.'
     : verdict === 'fall' && L.seesaw ? 'You went past the middle.'
@@ -1625,6 +1733,7 @@ function endRun() {
     : run.cause === 'flop' ? 'Hold on until the net throws you.'
       : `You stopped ${fmt(Math.max(0.1, (L.cliff - stop) * CM_PER_UNIT))} cm short of the plank.`;
   let title = run.cause === 'time' ? 'Time!' : run.cause === 'bite' ? 'Chomp!' : verdict === 'fall' ? 'Too cocky!' : run.cause === 'slow' ? 'Too slow!' : 'Too chicken!';
+  if (run.banked) title = 'Banked!';
   const short = prev - run.score;
   const name = style === 'easy' ? '' : `${MODES[style].name} `;
   let extra = best && run.score > 0 ? '<p class="new">New best</p>'
@@ -1690,6 +1799,7 @@ function shareMessage() {
 function again() {
   sound.tap();
   duck(1);
+  if (run?.rematch) { run.rematch(); return; }
   if (run?.mode === 'duel') beginRun('duel', { seed: run.seed, target: run.target, style: run.style });
   else beginRun('endless');
   screen('play');
@@ -1698,6 +1808,7 @@ function again() {
 function goHome() {
   duck(1);
   if (dare) beginRun('duel', dare); else beginRun('endless');
+  $('close-tag').textContent = `${COURSES.reduce((a, c) => a + starsFor(store.courses.best[courseKey(c)]), 0)} of ${COURSES.length * 3} stars`;
   $('dare').textContent = dare ? `You’ve been dared to beat ${dare.target}${dare.style === 'easy' ? '' : ` on ${MODES[dare.style].name}`}` : '';
   const g = dare ? null : nextGoal(store.did);
   $('goal').replaceChildren();
@@ -1722,6 +1833,9 @@ function goHome() {
 function setBird(id) {
   store.bird = id;
   save();
+  wear(id);
+}
+function wear(id) {
   const p = bird.root.position.clone();
   bird.dispose();
   bird = makeBird(id);
@@ -1762,12 +1876,379 @@ for (const [id, key] of [['b-sfx', 'sfx'], ['b-music', 'music']]) {
   click(id, () => { store[key] = !store[key]; save(); setAudio({ [key]: store[key] }); $(id).classList.toggle('off', !store[key]); });
 }
 click('b-share', async () => {
+  if (run.rematch) { const t = await shareText(`🐔 ${$('o-title').textContent} ${$('o-why').textContent} Cluck Stop ${gameUrl()}`.trim()); if (t === 'copied') toast('Copied. Paste it to a friend'); return; }
   const photo = run.photo ? await new Promise((ok) => run.photo.toBlob(ok, 'image/png')) : null;
   const r = await shareText(shareMessage(), photo);
   if (r === 'copied') toast('Copied. Paste it to a friend');
   if (r === 'failed') toast('Couldn’t share from here');
 });
-addEventListener('hashchange', () => { dare = parseDare(location.hash); goHome(); });
+addEventListener('hashchange', () => { dare = parseDare(location.hash); if (!openLink()) goHome(); });
+
+/* ---------- Close Call: one course, as close to the edge as you dare ---------- */
+
+let take = null; // how your last go went: when you let go, and where a moving plank was when you started
+let replay = null;
+let duo = null;
+const PASS_ROUNDS = 3, MISS_CM = 100;
+const reel = makeReel($('film'));
+const marks = []; // flags where toes have stopped
+
+function clearMarks() { for (const m of marks.splice(0)) { scene.remove(m.g); m.g.userData.free(); } }
+function mark(color, cm) {
+  const g = makeFlag(color);
+  scene.add(g);
+  const m = { g, cm };
+  marks.push(m);
+  return m;
+}
+function moveMarks() { for (const m of marks) { m.g.position.set(wx(cur.ledge.edge) - m.cm / CM_PER_UNIT, cur.y, 0); m.g.visible = !(replay && replay.shut); } }
+function markBest() {
+  clearMarks();
+  const best = store.courses.best[courseKey(run.course)];
+  if (best != null) mark('#ffcf1f', best);
+  if (run.mark != null) mark('#ff3b3b', run.mark);
+}
+
+function playCourse(course, opts = {}) {
+  sound.tap();
+  duck(1);
+  beginRun('close', { course, ...opts });
+  bird.root.position.set(-0.2, cur.y, 0);
+  markBest();
+  screen('play');
+  $('t-replay').hidden = true;
+  $('t-back').lastChild.textContent = opts.test ? 'Edit' : '';
+  run.test = opts.test ?? null;
+  banner(course.name, 'intro', run.mark != null ? `A friend stopped ${fmt(run.mark)} cm from the edge` : 'How close dare you go?');
+}
+/** A link that carries a course. */
+function openLink() {
+  const c = parseCourse(location.hash);
+  if (c) playCourse(c.course, { mark: c.cm });
+  return !!c;
+}
+
+function landClose() {
+  const cm = edgeCm(cur.ledge, stop);
+  setDanger(0);
+  if (replay) { replay.landed = true; replay.cm = cm; sound.perfect(3); fx.confetti(wx(stop), bird.root.position.y, 0, 18); go('settle'); return; }
+  run.tries++;
+  take = { ...take, cm, kind: 'safe' };
+  run.photo = takePhoto(cm);
+  take.photo = run.photo;
+  if (run.pass) { passed(cm); go('settle'); return; }
+  const mine = run.course.mine || run.test, r = markCourse(run.course, cm);
+  if (mine) run.course = keepCourse(run.course, cm);
+  take.r = r;
+  take.beat = run.mark != null && cm < run.mark;
+  if (r.pay) bank(r.pay);
+  if (store.bestCm === null || cm < store.bestCm) store.bestCm = cm;
+  save();
+  const up = r.stars > r.had;
+  if (r.best) { sound.perfect(1 + r.stars * 2); buzz('win'); fx.confetti(wx(stop), bird.root.position.y, 0, 14 + r.stars * 8); } else { sound.safe(); buzz('light'); }
+  pop(cm < 1 ? 'Unreal!' : cm <= STARS[2] ? 'By a toenail!' : r.best ? 'New best!' : cm <= STARS[1] ? 'So close!' : `${fmt(cm)} cm`, `${r.best || cm <= STARS[1] ? `${fmt(cm)} cm` : `Best ${fmt(r.was)} cm`}${r.pay ? `  +${r.pay} corn` : ''}`, r.best || cm <= STARS[1] ? 'gold' : '');
+  run.show = r.best && (up || cm <= STARS[1]) || take.beat; // worth stopping to watch
+  if (r.best) markBest();
+  showScore(true);
+  $('t-replay').hidden = false;
+  settled = run.show ? 0.75 : 0.95;
+  go('settle');
+}
+function afterClose() {
+  if (run.pass) { nextTurn(); return; }
+  if (run.show) { run.show = false; startReplay(); } else retry();
+}
+/** Not on the plank. Say by how much, and straight back up. */
+function missed(kind) {
+  run.tries++;
+  const cm = kind === 'fall' ? fall?.over ?? 0 : (cur.ledge.cliff - stop) * CM_PER_UNIT;
+  if (take) take = { ...take, cm, kind };
+  if (run.pass) { passed(null); verdict = 'short'; nextTurn(); return; }
+  if (kind === 'short') sound.cluck(0.7);
+  const by = `${fmt(Math.max(0.1, cm))} cm`;
+  $('t-replay').hidden = !take || kind === 'short';
+  retry();
+  pop(run.cause === 'held' && kind === 'fall' ? 'Let go!' : kind === 'fall' ? (cm < 12 ? 'So close!' : 'Too far!') : 'Too soon!', run.cause === 'held' && kind === 'fall' ? '' : kind === 'fall' ? `Over by ${by}` : `${by} short of the plank`, 'bad');
+  run.cause = '';
+}
+
+/* ---------- the replay: the same go again, filmed properly ---------- */
+
+function startReplay() {
+  if (!take || replay) return;
+  held = false;
+  const t = take;
+  screech(0);
+  fall = null;
+  startS = 0;
+  prepareLedge();
+  bird.root.visible = true;
+  bird.root.rotation.set(0, 0, 0);
+  bird.root.position.set(wx(0) - 0.2, cur.y, 0);
+  fx.wipe(true);
+  run.cause = '';
+  replay = { ...t, pace: 1, time: 0, close: 0, big: 0, flash: 0.9, out: 0, shut: false, cam: null };
+  holdStart = last;
+  plankFrom = last - t.phase;
+  gateTick = -1;
+  document.body.classList.add('film');
+  $('pops').replaceChildren();
+  reel.start();
+  sound.tape(true);
+  go('run');
+}
+/** How fast the film runs: brisk, then slower and slower as the toes reach the edge. */
+function rollReplay(dt) {
+  const r = replay, real = dt / Math.max(0.05, r.pace);
+  r.time += real;
+  if (state === 'run') r.pace = lerp(0.62, 1.35, clamp01((r.n - ticks) / 480));
+  else if (state === 'skid') {
+    const left = Math.max(0, skid.s.length - 1 - skidAt) / 480, near = Math.min(stop, cur.ledge.edge) - birdS;
+    r.pace = Math.max(0.085, Math.min(0.62, 0.085 + 0.42 * left, 0.16 + Math.max(0, near) * 0.4));
+    if (near < 1.1 && !r.taped) { r.taped = true; sound.tape(false); }
+    beatAt -= real;
+    if (near < 0.9 && beatAt <= 0) { sound.tension(1); beatAt = 0.42; }
+  } else r.pace = state === 'midair' || state === 'totter' ? 0.55 : 1;
+}
+const filmAt = new THREE.Vector3(), filmTo = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
+function filmCamera(dt) {
+  const r = replay, real = dt / Math.max(0.05, r.pace), L = cur.ledge, b = bird.root.position, y = cur.y, edge = wx(lip());
+  const end = state === 'run' ? wx(L.edge) : Math.min(wx(stop), edge);
+  const near = state === 'run' ? 0 : clamp01((3.2 - (end - wx(birdS))) / 2.4);
+  r.close = damp(r.close, state === 'falling' ? 0.55 : near, 5, real);
+  const k = smooth(r.close), view = Math.min(camera.aspect, 9 / 16), gap = Math.max(0, edge - end);
+  // Far: low and behind the shoulder, so the plank is always ahead. Near: down by the toes, side on.
+  _a.set(b.x - 5.2, b.y + 2.7, 4.1);
+  _b.set(b.x + 2.4, b.y + 0.55, 0);
+  const span = Math.max(1.65, gap + 1.2) - 0.22 * clamp01(r.big / 2), far = span / view / 0.4617, mid = Math.min(edge - gap * 0.5, wx(birdS) + 0.35);
+  filmAt.set(mid + 0.1, y + 0.3 + far * 0.15, 0).add(_v.set(0.2 * far, 0, 0.96 * far));
+  filmTo.set(mid - 0.06, y + 0.3, 0);
+  filmAt.lerpVectors(_a, filmAt, k);
+  filmTo.lerpVectors(_b, filmTo, k);
+  filmTo.x = lerp(_b.x, mid, clamp01(r.close * 2.2)); // she never runs out of the frame
+  if (state === 'falling') { filmTo.y = damp(focus.y, Math.max(y - 2.5, b.y), 6, real); }
+  if (!r.cam) { r.cam = true; eye.copy(filmAt); focus.copy(filmTo); }
+  eye.lerp(filmAt, 1 - Math.exp(-9 * real));
+  focus.lerp(filmTo, 1 - Math.exp(-10 * real));
+  camera.position.copy(eye);
+  const lens = lerp(40, 26, k);
+  if (Math.abs(lens - fov) > 0.01) { fov = lens; camera.fov = fov; camera.updateProjectionMatrix(); }
+  camera.lookAt(focus);
+  sun.position.set(focus.x - 6, y + 15, -5);
+  sun.target.position.set(focus.x, y, 0);
+}
+/** Draws one frame of the film over the screen, and into the video. */
+function film(dt) {
+  const r = replay, real = dt / Math.max(0.05, r.pace), L = cur.ledge;
+  const done = state === 'settle';
+  if (done) r.big += real;
+  if (done && r.big > 0.5 && !r.snapped) { r.snapped = true; r.flash = 1; sound.snap(); }
+  if (done && r.big > 1) { r.out += real; r.shut = true; }
+  r.flash = Math.max(0, r.flash - real * 3);
+  camera.updateMatrixWorld();
+  const live = (state === 'skid' || done) && r.kind === 'safe' && birdS > L.cliff && r.close > 0.8 && !r.out;
+  const put = (s, to) => to.set(wx(s), cur.y + 0.02, 0.98).project(camera);
+  const stars = starsFor(r.cm);
+  reel.draw(canvas, {
+    time: r.time, title: run.course.name, slow: r.pace < 0.4 && !done, cm: live ? fmt(Math.max(0, (L.edge - birdS) * CM_PER_UNIT)) : null,
+    toes: live ? put(birdS, _a) : null, tip: live ? put(L.edge, _b) : null,
+    big: r.kind === 'safe' && !r.out ? r.big : 0, line: r.kind !== 'safe' ? '' : r.beat ? 'Beat that!' : stars ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : 'from the edge',
+    flash: r.flash, photo: r.out > 0 ? r.photo : null, out: r.out,
+  });
+}
+function skipReplay() { if (replay && replay.time > 0.35) endReplay(true); }
+async function endReplay(skipped = false) {
+  const r = replay;
+  if (!r) return;
+  replay = null;
+  const over = run, video = reel.stop(!skipped);
+  screech(0);
+  document.body.classList.remove('film');
+  if (fov !== 30) { fov = 30; camera.fov = 30; camera.updateProjectionMatrix(); }
+  VIEW.copy(VIEW_PLAY);
+  focus.set(wx(4), cur.y + 0.55, 0);
+  if (r.kind !== 'safe') { retry(); return; }
+  startS = 0;
+  go('ready'); // she waits behind the card
+  prepareLedge();
+  bird.root.position.set(wx(0) - 0.2, cur.y, 0);
+  showReel(r, null);
+  const blob = await video;
+  if (run === over && document.body.dataset.screen === 'reel') showReel(r, blob);
+}
+let filmUrl = '', filmBlob = null, shown = null;
+function showReel(r, blob) {
+  shown = r;
+  filmBlob = blob;
+  if (filmUrl) URL.revokeObjectURL(filmUrl);
+  filmUrl = blob ? URL.createObjectURL(blob) : '';
+  const v = $('r-video'), p = $('r-photo'), n = starsFor(r.cm);
+  p.src = r.photo.toDataURL('image/jpeg', 0.9);
+  v.hidden = !blob;
+  p.hidden = !!blob;
+  v.onerror = () => { v.hidden = true; p.hidden = false; }; // the photo always works
+  if (blob) { v.src = filmUrl; v.play().catch(() => {}); } else v.removeAttribute('src');
+  $('r-title').textContent = r.beat ? 'You beat them!' : `${fmt(r.cm)} cm`;
+  $('r-line').textContent = `${run.course.name}  ${'★'.repeat(n)}${'☆'.repeat(3 - n)}${r.r?.pay ? `  +${r.r.pay} corn` : ''}`;
+  $('r-share').textContent = blob ? 'Share video' : 'Share photo';
+  $('r-list').textContent = run.test ? 'Edit course' : 'Courses';
+  screen('reel');
+}
+const picture = async () => filmBlob ?? await new Promise((ok) => shown.photo.toBlob(ok, 'image/png'));
+click('r-share', async () => {
+  const link = gameUrl(courseHash(run.course, shown.cm));
+  const r = await shareText(`🐔 ${fmt(shown.cm)} cm from the edge on ${run.course.name}. ${link ? `Your turn: ${link}` : 'Beat that.'}`, await picture());
+  if (r === 'copied') toast('Link copied. Use Save for the video');
+  if (r === 'failed') toast('Couldn’t share from here');
+});
+click('r-dare', async () => {
+  const link = gameUrl(courseHash(run.course, shown.cm));
+  if (!link) { toast('Links only work from the website or the app'); return; }
+  const r = await shareText(`🐔 I stopped ${fmt(shown.cm)} cm from the edge on ${run.course.name}. Same course, your turn: ${link}`);
+  if (r === 'copied') toast('Link copied. Send it to a friend');
+  if (r === 'failed') toast('Couldn’t share from here');
+});
+click('r-save', async () => { const r = await saveFile(await picture()); if (r === 'failed') toast('Couldn’t save it here'); if (r === 'saved') toast('Saved'); });
+click('r-again', () => { screen('play'); go('ready'); });
+click('r-list', leaveCourse);
+click('t-back', leaveCourse);
+click('t-replay', () => { if (['ready', 'drop', 'settle'].includes(state)) startReplay(); });
+
+function leaveCourse() {
+  if (run.test) { build(run.course); return; }
+  if (run.pass) { showParty(); return; }
+  showCourses();
+}
+function showCourses() {
+  goHome();
+  fillCourses({ play: (c) => playCourse(c), build });
+  screen('courses');
+  $('c-list').scrollTop = 0;
+}
+function build(from = null) {
+  sound.tap();
+  screen('maker');
+  openMaker(from, {
+    tap: () => sound.tap(),
+    change(c, bad) { beginRun('close', { course: { ...c, tiles: c.tiles || 'g' } }); screen('maker'); if (!bad && c.cm != null) mark('#ffcf1f', c.cm); },
+    test: (c) => playCourse({ ...c }, { test: true }),
+    leave: showCourses,
+  });
+}
+click('b-close-call', showCourses);
+click('c-new', () => build());
+click('m-back', showCourses);
+click('b-party', showParty);
+for (const b of document.querySelectorAll('.sheet .close')) b.addEventListener('click', () => { sound.tap(); goHome(); });
+
+/* ---------- playing together ---------- */
+
+function showParty() { goHome(); screen('party'); }
+for (const b of document.querySelectorAll('#p-list [data-play]')) {
+  b.addEventListener('click', () => {
+    wakeAudio();
+    const how = b.dataset.play;
+    if (how === 'duel' || how === 'robot') startDuo(how === 'robot');
+    else if (how === 'far') { showCourses(); toast('Land one, then tap Challenge'); } else startPass(+how);
+  });
+}
+/** Other birds for the other players: yours if you have them. */
+const crew = (n) => { const all = [store.bird]; for (const id of ['hen', 'penguin', 'duck', 'flamingo', 'hen', 'penguin']) if (all.length < 4 && !(all.length === 1 && id === 'hen') && !all.includes(id)) all.push(id); return all.slice(0, n); };
+
+function duoLedge() {
+  const { round, order, seed } = duoPlan;
+  return { ...makeLedge(`${seed}/duo${round}`, 5 + round * 2, { features: order[round % order.length] }), i: round * WORLD };
+}
+let duoPlan = null; // which floors come up, in what order
+function startDuo(robot) {
+  duck(1);
+  const [plain, ...rest] = DUO_FLOORS, seed = newSeed();
+  duoPlan = { round: 0, order: [plain, ...rest.sort(() => Math.random() - 0.5)], seed };
+  beginRun('duo', { seed });
+  screen('play');
+  fox.root.visible = false;
+  duo = makeDuo({
+    scene, cur: () => cur, sound, screech, buzz, fx, banner, toast, pads: $('pads'), bird, other: crew(2)[1], robot, contraptions,
+    next() {
+      const d = duo;
+      duo = null; // keep it through the change of ledge
+      duoPlan.round++;
+      beginRun('duo', { seed });
+      duo = d;
+      d.begin();
+    },
+    over(champion, wins) {
+      const name = robot ? (champion ? 'The computer wins' : 'You win!') : `${SIDES[champion].name} wins!`;
+      finishParty(name, champion || !robot ? `First to ${DUO_WINS}.` : 'It wants a rematch.', `<div class="num">${wins[0]} : ${wins[1]}</div>`, [], () => startDuo(robot));
+    },
+  });
+  duo.begin();
+  banner(robot ? 'You against it' : 'One side each', 'intro', robot ? 'Hold, wait for GO, let go last' : 'Both hold, wait for GO, let go last');
+}
+function finishParty(title, why, nums, rows, rematch) {
+  duck(0.45);
+  screech(0);
+  run.rematch = rematch;
+  run.photo = null;
+  overCard({ title, why, nums, days: rows, share: 'Share result', again: 'Rematch', corn: 0 });
+  sound.goal();
+  go('over');
+}
+
+function startPass(n) {
+  const picks = [...COURSES].sort(() => Math.random() - 0.5).slice(0, PASS_ROUNDS);
+  passOn({ n, turn: 0, round: 0, picks, birds: crew(n), totals: Array(n).fill(0), marks: [] });
+}
+function passOn(pass) {
+  beginRun('close', { course: pass.picks[pass.round], pass });
+  wear(pass.birds[pass.turn]);
+  duck(1);
+  screen('play');
+  $('t-replay').hidden = true;
+  $('t-back').lastChild.textContent = '';
+  for (const m of pass.marks) mark(SIDES[m.k].color, m.cm);
+  banner(`${SIDES[pass.turn].name}’s go`, 'intro', pass.turn || pass.round ? 'Pass the phone' : 'One go each. Closest to the edge');
+  $('banner').style.color = SIDES[pass.turn].color;
+  showScore();
+}
+/** cm, or null for a miss. */
+function passed(cm) {
+  const p = run.pass, k = p.turn;
+  p.totals[k] += cm ?? MISS_CM;
+  if (cm != null) {
+    p.marks.push({ k, cm });
+    mark(SIDES[k].color, cm);
+    const lead = Math.min(...p.marks.map((m) => m.cm)) === cm;
+    sound.perfect(lead ? 3 : 1); buzz('win');
+    fx.confetti(wx(stop), bird.root.position.y, 0, lead ? 30 : 12);
+    pop(`${fmt(cm)} cm`, lead && p.marks.length > 1 ? 'In the lead!' : '', 'gold');
+  } else { sound.clunk(); pop('Missed!', `+${MISS_CM} cm`, 'bad'); }
+  settled = 1.5;
+}
+function nextTurn() {
+  const p = run.pass;
+  if (p.turn + 1 < p.n) p.turn++; else { p.turn = 0; p.round++; p.marks = []; }
+  if (p.round < PASS_ROUNDS) { const wait = verdict === 'short' || verdict === 'fall' ? 900 : 0, from = run; go('over'); setTimeout(() => { if (run === from) passOn(p); }, wait); return; }
+  const order = p.totals.map((cm, k) => ({ cm, k })).sort((a, b) => a.cm - b.cm), worst = order.at(-1).cm;
+  finishParty(`${SIDES[order[0].k].name} wins!`, 'Total from the edge. Lower is better.', `<div class="num" style="font-size:58px">${Math.round(order[0].cm)}</div><p>cm</p>`,
+    order.map((o) => `<div><span>${SIDES[o.k].name[0]}</span><i style="--w:${Math.max(5, (o.cm / worst) * 100).toFixed(0)}%;--c:${SIDES[o.k].color}"></i><span>${Math.round(o.cm)} cm</span></div>`), () => startPass(p.n));
+}
+
+/* ---------- Nest: bank it or risk it ---------- */
+
+function showBank() {
+  const on = run.style === 'nest' && run.score > 0 && state === 'ready' && document.body.dataset.screen === 'play';
+  if (on !== $('bank').classList.contains('on')) { $('bank').classList.toggle('on', on); if (on) $('bank').textContent = `Bank ${run.score} corn`; }
+}
+$('bank').addEventListener('click', () => {
+  if (state !== 'ready' || run.style !== 'nest' || !run.score) return;
+  run.banked = true;
+  verdict = 'safe';
+  sound.grab(true);
+  buzz('win');
+  fx.confetti(bird.root.position.x, bird.root.position.y, 0, 34);
+  endRun();
+});
 
 const thumbScene = new THREE.Scene();
 thumbScene.add(new THREE.HemisphereLight('#ffffff', '#b9a6d8', 2.3));
@@ -1819,7 +2300,7 @@ function openShop() {
   cam.position.set(3.75, 1.9, 3.95);
   cam.lookAt(0, 0.88, 0);
   cam.updateProjectionMatrix();
-  const bg = ['#8fdcff', '#ffd98a', '#ffb3cd', '#c3f0a8', '#ffe07a', '#d9c4ff', '#ffc9d9', '#a8efe6', '#ffc09a'];
+  const bg = ['#8fdcff', '#ffd98a', '#ffb3cd', '#c3f0a8', '#ffe07a', '#d9c4ff', '#ffc9d9', '#a8efe6', '#ffc09a', '#bfe89a'];
   FLOCK.forEach((info, i) => {
     const b = makeBird(info.id);
     b.update(1, 0.4, 'idle');
@@ -1836,7 +2317,7 @@ function openShop() {
     btn.dataset.bird = info.id;
     btn.append(c);
     btn.onclick = () => {
-      if (store.owned.includes(info.id)) { setBird(info.id); sound.cluck(1.2); goHome(); return; }
+      if (store.owned.includes(info.id)) { setBird(info.id); if (info.track) sound.skank(); else sound.cluck(1.2); goHome(); return; }
       if (store.corn < info.at) { cantAfford(info.at); return; }
       if (!btn.dataset.sure) { for (const o of list.children) delete o.dataset.sure; btn.dataset.sure = 1; sound.tap(); fillShop(); return; }
       delete btn.dataset.sure;
@@ -1844,6 +2325,7 @@ function openShop() {
       store.owned.push(info.id);
       setBird(info.id);
       sound.unlock();
+      if (info.track) sound.skank(0.5);
       buzz('win');
       fillShop();
       toast(`${info.name} is yours`);
@@ -1881,7 +2363,9 @@ function step(dt, now, gap) {
   const L = cur.ledge;
   clock += dt;
   slow = 1;
-  const teach = state === 'run' && !calm.matches && (L.loop ? loopA > 0 && (store.loops ?? 0) < SLAM_LESSONS : flying && L.net != null && store.slams < SLAM_LESSONS);
+  if (duo) { birdS = duo.step(dt, now, time); cur.bounce = damp(cur.bounce, birdS > L.cliff ? 0.14 : 0, 8, dt); return; }
+  if (replay) rollReplay(dt);
+  const teach = !run.alone && state === 'run' && !calm.matches && (L.loop ? loopA > 0 && (store.loops ?? 0) < SLAM_LESSONS : flying && L.net != null && store.slams < SLAM_LESSONS);
   if (teach) { // learning the net or the loop: hang in the air, longer still while it is time to let go
     slow = onTarget || band ? 0.38 : 0.62;
     holdStart += dt * 1000 * (1 - slow);
@@ -1943,6 +2427,7 @@ function step(dt, now, gap) {
     ticks = Math.max(0, Math.floor((now - holdStart) * TICKS_PER_MS));
     if (rest && ticks > 120) rest = null;
     if (gateTick >= 0 && ticks >= gateTick) { birdS = path.s[gateTick]; bonk(); return; }
+    if (replay && ticks >= replay.n) { letGo(holdStart + replay.n / TICKS_PER_MS); return; }
     const n = Math.min(ticks, path.s.length - 1);
     const s = path.s[n];
     speed = path.v[n];
@@ -1987,7 +2472,7 @@ function step(dt, now, gap) {
     // With a feather in hand, a stop anywhere near the start of the plank is a decision, so give it time.
     const choice = run.feathers > 0 && !flapping && !flying && Math.abs(stop - L.cliff) < FLAP_REACH && stop - birdS < 0.9;
     if (choice && store.flaps < 3 && verdict === 'short' && !flapHint) { flapHint = true; banner('Tap!', 'tap', 'to flap further'); }
-    if (!flapping && !flying && !loopA && ((near < 0.4 && left < 0.6 && v < 3.6) || choice)) {
+    if (!replay && !flapping && !flying && !loopA && ((near < 0.4 && left < 0.6 && v < 3.6) || choice)) {
       slow = near < 0.13 && !choice ? 0.3 : 0.45;
       beatAt -= dt;
       if (beatAt <= 0) { sound.tension(1); beatAt = 0.3; buzz('light'); }
@@ -2055,8 +2540,9 @@ function step(dt, now, gap) {
     }
     lastFloor = surface;
     if (surface === 'ice' && speed > 1) spin += dt * slow * 9; else spin = damp(spin, Math.round(spin / 6.2832) * 6.2832, 9, dt);
-    const rub = Math.abs(speed - beltAt(L, birdS)); // how fast your feet slide over the ground, which may be moving too
-    const unmarked = beltAt(L, birdS) || L.seesaw && birdS > L.cliff || L.gap && birdS > L.gap.a && birdS < L.gap.b; // moving ground, or none
+    const hanging = L.elastic && birdS > L.edge; // out over nothing, on the end of the band
+    const rub = hanging ? 0 : Math.abs(speed - beltAt(L, birdS)); // how fast your feet slide over the ground, which may be moving too
+    const unmarked = hanging || beltAt(L, birdS) || L.seesaw && birdS > L.cliff || L.gap && birdS > L.gap.a && birdS < L.gap.b; // moving ground, or none
     stepDist = unmarked ? 0 : stepDist + speed * dt * slow;
     if (stepDist > 0.12 && speed > 0.25) {
       const ink = birdS > L.cliff ? '#7d4c24' : { water: '#d7f0ff', ice: '#ffffff', mud: '#4a2813', grass: cur.biome.lip }[surface];
@@ -2069,14 +2555,22 @@ function step(dt, now, gap) {
       const c = birdS > L.cliff ? '#d9a368' : surface === 'ice' ? '#e8fbff' : surface === 'mud' ? '#7a4727' : cur.biome.top[0];
       fx.skid(wx(birdS), cur.y + cur.height(birdS), c, speed);
     }
-    poseBird(dt, speed < 0 ? 'panic' : rub < 0.4 && beltAt(L, birdS) ? 'teeter' : 'skid');
+    poseBird(dt, hanging || speed < 0 ? 'panic' : rub < 0.4 && beltAt(L, birdS) ? 'teeter' : 'skid');
     if (speed < 0 && L.seesaw && !flapHint) { flapHint = true; sound.tip(); pop('Whoa!', '', 'bad'); }
     bird.root.rotation.y = spin;
     foxPose = 'run';
     foxS = Math.min(foxLeash(), chase(birdS, 1.7, 4, dt * slow));
     const over = lip();
+    if (hanging && verdict === 'fall') { // too far for it to hold you
+      if (n < skid.top - 6) return;
+      cur.gear.elastic.snap();
+      sound.snap();
+      fall = { over: (stop - over) * CM_PER_UNIT };
+      beginFall(0.4, 'snap');
+      return;
+    }
     if (birdS > over && stop - over > 0.16 && verdict === 'fall') { screech(0); fall = { over: (stop - over) * CM_PER_UNIT }; beginFall(speed); return; }
-    if (n >= skid.s.length - 1 || (birdS > over && verdict === 'fall')) {
+    if (n >= skid.s.length - 1 || (birdS > over && verdict === 'fall' && !L.elastic)) {
       screech(0);
       if (verdict === 'fall') { // so close: teeter first, then go
         birdS = over;
@@ -2090,6 +2584,8 @@ function step(dt, now, gap) {
         const onPad = stop >= L.net - 1e-6;
         if (onPad) { cur.spring(); sound.flop(); pop('Flop!', '', 'bad'); }
         if (!store.slams && run.mode !== 'daily' && run.lessons < 3) { run.lessons++; toast('Keep holding until the net throws you'); go('rewind'); } else if (napping()) stirs(); else { caught('short'); run.cause = 'flop'; }
+      } else if (verdict === 'short' && run.alone) {
+        if (replay) endReplay(); else missed('short');
       } else if (verdict === 'short') {
         // What stopped you, if it wasn't your own feet.
         const by = L.crates && stop === L.crates.at ? 'crates' : L.belt?.v < 0 && stop === L.belt.a ? 'belt' : L.loop && stop <= L.loop.at ? 'loop' : L.seesaw && stop > L.cliff - 1e-5 ? 'seesaw' : '';
@@ -2137,10 +2633,10 @@ function step(dt, now, gap) {
   } else if (state === 'settle') {
     speed = 0;
     bird.root.rotation.y = damp(bird.root.rotation.y, Math.round(bird.root.rotation.y / 6.2832) * 6.2832, 12, dt);
-    poseBird(dt, verdict === 'perfect' ? 'teeter' : lunge?.shut ? 'panic' : 'cheer');
+    poseBird(dt, replay || verdict === 'perfect' ? 'teeter' : lunge?.shut ? 'panic' : 'cheer');
     if (lunge?.shut) foxPose = 'brake'; // a mouthful of plank, or of tail
     else { foxPose = clock < 0.18 ? 'brake' : 'sulk'; foxS = damp(foxS, foxLeash(), 7, dt); }
-    if (clock > settled) startHop();
+    if (replay) { if (clock > 2.1) endReplay(); } else if (clock > settled) { if (run.alone) afterClose(); else startHop(); }
   } else if (state === 'hop' && hop.glide) glide(dt, now);
   else if (state === 'hop' || state === 'drop') {
     // A trick hangs for a moment at the top.
@@ -2231,7 +2727,7 @@ function step(dt, now, gap) {
       }
       shake = calm.matches ? 0 : 0.3;
     }
-    if (clock > 1.35) fail();
+    if (clock > (run.alone && !replay ? 0.75 : 1.35)) fail();
   } else if (state === 'rescue') {
     const k = clamp01(clock / 0.7);
     bird.root.position.set(lerp(hop.x0, hop.x1, k), lerp(hop.y0, hop.y1, k) + Math.sin(k * Math.PI) * 1.3, 0);
@@ -2280,7 +2776,9 @@ function step(dt, now, gap) {
   }
 
   // Plank bends under the bird.
-  const loaded = ['run', 'skid', 'settle', 'totter'].includes(state) && birdS > L.cliff;
+  cur.gear.chicks?.follow(birdS, { run: 'run', skid: 'run', settle: 'home', lunge: 'home' }[state] ?? (['hop', 'jet', 'voyage'].includes(state) ? 'away' : 'wait'));
+  for (const o of old) o.l.gear.chicks?.follow(null, 'away');
+  const loaded = ['run', 'skid', 'settle', 'totter'].includes(state) && birdS > L.cliff && birdS <= L.edge + 0.05;
   cur.bounce = damp(cur.bounce, loaded ? 0.16 : 0, loaded ? 10 : 6, dt);
 }
 
@@ -2374,6 +2872,7 @@ const want = new THREE.Vector3();
 const VIEW_PLAY = new THREE.Vector3(-10, 11.2, 3.9).normalize();
 const VIEW_HOME = new THREE.Vector3(-9, 5.6, 6).normalize();
 const VIEW_LOOP = new THREE.Vector3(-7.5, 7.5, 8).normalize(); // more from the side, so you can see right into it
+const VIEW_MAKER = new THREE.Vector3(-5.5, 9, 8.5).normalize();
 const viewOf = new THREE.Vector3();
 const VIEW = VIEW_HOME.clone();
 const eye = new THREE.Vector3(); // where the camera is before any shake
@@ -2384,18 +2883,21 @@ let loose = 0; // 1 on a ride, fading out after it
 const swing = { round: 0, up: 0 }; // where the camera means to be: this eases over too, so a big swing gathers speed instead of snatching
 const shot = (key, goal, dt) => (loose ? rig[key].to(goal, dt, 5.6 / Math.max(0.12, loose)) : rig[key].set(goal));
 function updateCamera(dt) {
+  if (replay) { filmCamera(dt); return; }
   const landing = state === 'hop' && hop.glide, filming = state === 'voyage' || landing || !!rest;
   // Framed for the new ledge already on the way down to it.
   const L = (landing || (state === 'voyage' && voyage.u > 0.5)) && next ? next.ledge : cur.ledge;
   if (filming && !loose) { swing.round = rig.round.set(Math.atan2(VIEW.z, VIEW.x)); swing.up = rig.up.set(Math.asin(VIEW.y)); }
   loose = filming ? 1 : loose > 0.03 ? damp(loose, 0, 5, dt) : 0;
   const edgeX = wx(L.edge);
-  const wide = Math.max(1, Math.min(1.22, L.edge / 13)); // pull back so long ledges fit
+  const wide = Math.max(1, Math.min(run.alone ? 1.5 : 1.22, L.edge / 13)); // pull back so long ledges fit
   let ahead = 4.3 * wide, z = wide, rate = 6;
-  const s = document.body.dataset.screen;
+  const on = document.body.dataset.screen, s = on === 'courses' || on === 'party' ? 'home' : on;
   const riding = state === 'voyage' ? voyage.view : null; // every ride is filmed its own way
   const looping = s === 'play' && loopA > 0 && ['run', 'skid'].includes(state);
-  const from = s === 'home' || s === 'flock' ? VIEW_HOME : riding ? viewOf.set(...riding.from).normalize() : looping ? VIEW_LOOP : VIEW_PLAY;
+  const from = s === 'maker' ? VIEW_MAKER : s === 'home' || s === 'flock' ? VIEW_HOME : riding ? viewOf.set(...riding.from).normalize() : looping ? VIEW_LOOP : VIEW_PLAY;
+  const panel = s === 'maker' ? $('m-panel').offsetHeight / innerHeight : 0; // the course shows in what the panel leaves free
+  if (panel) camera.setViewOffset(innerWidth, innerHeight, 0, (panel * innerHeight) / 2, innerWidth, innerHeight); else if (camera.view?.enabled) camera.clearViewOffset();
   if (loose) { // swings round the bird, not through it
     swing.round = damp(swing.round, Math.atan2(from.z, from.x), 8, dt); swing.up = damp(swing.up, Math.asin(from.y), 8, dt);
     const a = shot('round', swing.round, dt), up = shot('up', swing.up, dt);
@@ -2406,7 +2908,9 @@ function updateCamera(dt) {
   const lens = loose ? shot('lens', wideOpen, dt) : damp(fov, wideOpen, 4, dt);
   if (!loose) rig.lens.set(fov);
   if (Math.abs(lens - 30) > 0.01 || fov !== 30) { fov = Math.abs(lens - 30) < 0.02 ? 30 : lens; camera.fov = fov; camera.updateProjectionMatrix(); }
-  if (s === 'home' || s === 'flock') { ahead = 0.55; z = 0.5; rate = 7; }
+  if (s === 'maker') { ahead = L.edge * 0.56; z = Math.max(1, L.edge / 11) * (0.52 / Math.max(0.2, 1 - panel)); rate = 7; }
+  else if (duo) { const v = duo.view; ahead = v.ahead * wide; z = v.z * (v.z === 1 ? wide : 1); }
+  else if (s === 'home' || s === 'flock') { ahead = 0.55; z = 0.5; rate = 7; }
   else if (state === 'voyage') {
     rate = 11;
     if (riding) { ahead = riding.ahead; z = riding.z + voyage.reveal * 0.07; } else if (voyage.phase === 'board') { ahead = 2.6; z = 0.9; }
@@ -2427,7 +2931,7 @@ function updateCamera(dt) {
   const aimZ = z;
   ahead = shot('ahead', ahead, dt); z = shot('z', z, dt); rate = shot('rate', rate, dt);
   const lift = shot('lift', state === 'voyage' && (riding || voyage.phase === 'board') ? 1 : 0, dt), side = shot('side', riding ? riding.side ?? 0.45 : 0, dt);
-  const follow = looping ? wx(L.loop.at) : state === 'falling' ? fall.x : state === 'over' && verdict === 'fall' ? edgeX : bird.root.position.x + 0.2;
+  const follow = looping ? wx(L.loop.at) : state === 'falling' ? fall.x : state === 'over' && verdict === 'fall' ? edgeX : duo ? wx(duo.view.x) : bird.root.position.x + 0.2;
   want.set(follow + ahead, 0, 0);
   if (state === 'run') want.x = Math.min(want.x, edgeX + 1.8);
   want.y = cur.y + 0.55 + (state === 'falling' ? -Math.min(3, clock * 4) : 0) + (state === 'over' ? -1.6 : 0) + (s === 'home' ? 0.35 : 0);
@@ -2457,6 +2961,22 @@ function updateCamera(dt) {
 }
 
 const SLOWED = new Set(['ready', 'run', 'skid', 'lunge', 'rewind']); // slow motion only stretches the part where you decide
+/** Lights out: once you are on your way you only see what is around you. Letting go brings them back. */
+const darkness = $('dark');
+let wasDark = 0;
+function dimLights(dt) {
+  const off = cur.ledge.dark && state === 'run' && birdS - startS > (run.style === 'hard' ? 2.4 : 1);
+  if (off && !darkness.dataset.on) { darkness.dataset.on = 1; sound.clunk(); }
+  if (!off) delete darkness.dataset.on;
+  dark = damp(dark, off ? 1 : 0, off ? 13 : 7, dt);
+  if (dark < 0.01) dark = 0;
+  if (!dark && !wasDark) return;
+  wasDark = dark;
+  _v.copy(bird.root.position); _v.y += 0.5; _v.project(camera);
+  darkness.style.transform = `translate(${((_v.x * 0.5 + 0.5) * innerWidth).toFixed(1)}px,${((-_v.y * 0.5 + 0.5) * innerHeight).toFixed(1)}px)`;
+  darkness.style.opacity = dark.toFixed(3);
+}
+
 let last = performance.now();
 let slowFrames = 0;
 let frames = 0;
@@ -2488,7 +3008,7 @@ function frame(now) {
   const gap = now - last;
   last = now;
   const dt = Math.min(0.05, Math.max(0, gap / 1000)) * pace;
-  if (pace < 1) { // the clocks that time you slow down with everything else, so your release is still measured exactly
+  if (pace !== 1) { // the clocks that time you slow down with everything else, so your release is still measured exactly
     const lag = Math.min(gap, 50) * (1 - pace);
     plankFrom += lag;
     if (state === 'run') holdStart += lag;
@@ -2496,7 +3016,7 @@ function frame(now) {
   time += dt;
   watchSpeed(gap);
   step(dt, now, gap);
-  pace = SLOWED.has(state) && lasting('slow') > 0 && run.i >= run.slow.from ? SLOW_PACE : 1;
+  pace = replay ? replay.pace : SLOWED.has(state) && lasting('slow') > 0 && run.i >= run.slow.from ? SLOW_PACE : 1;
   updateFox(dt);
   updateCoach();
   cur.rider = birdS > cur.ledge.cliff && ['run', 'skid', 'lunge', 'settle', 'totter', 'midair', 'rescue'].includes(state) ? birdS : null;
@@ -2510,13 +3030,14 @@ function frame(now) {
   movePulls(dt);
   moveBone(dt);
   if (cur.painted && !cur.fever && Math.random() < dt * 9) fx.trail(wx(lerp(cur.ledge.gold, cur.ledge.edge, Math.random())), cur.y + 0.25, (Math.random() - 0.5) * 1.6, '#ffe36b', 0.07, 0.6, 0.1);
-  if (pace < 1 && !calm.matches && ['run', 'skid'].includes(state)) fx.trail(bird.root.position.x - 0.35, bird.root.position.y + 0.55, 0, '#bfe6ff', 0.15, 0.55, 0.22);
+  if (pace < 1 && !replay && !calm.matches && ['run', 'skid'].includes(state)) fx.trail(bird.root.position.x - 0.35, bird.root.position.y + 0.55, 0, '#bfe6ff', 0.15, 0.55, 0.22);
   if (winged() && ['run', 'skid'].includes(state) && Math.random() < dt * 30) fx.trail(bird.root.position.x - 0.2, bird.root.position.y + 0.5, 0, Math.random() < 0.7 ? '#ffcf1f' : '#fff3b0', 0.09, 0.5, 0.3);
   if (voyage && state !== 'voyage') voyage.update(dt, time, false, null);
   for (const g of gone) { g.t -= dt; if (g.t <= 0) g.v.dispose(); else g.v.update(dt, time, false, fx); }
   gone = gone.filter((g) => g.t > 0);
   target.visible &&= state === 'run';
   updateCamera(dt);
+  dimLights(dt);
   if (state !== 'voyage' && !(state === 'hop' && hop.glide)) groundY = damp(groundY, cur.y, 5, dt);
   updateSky(dt, groundY);
   clouds.update(dt, focus.x, groundY);
@@ -2524,13 +3045,17 @@ function frame(now) {
   stars.update(dt, focus.x, focus.y);
   fx.update(dt * slow);
   tickMusic();
+  moveMarks();
+  showBank();
   renderer.render(scene, camera);
+  if (replay) film(dt);
 }
 
 store.owned ??= FLOCK.filter((b) => b.at <= store.corn).map((b) => b.id); // birds used to unlock by themselves
 store.did ??= goalsDone(store.goal); // goals used to be counted, not named
 setAudio({ sfx: store.sfx, music: store.music });
 goHome();
+openLink();
 // Compile everything up front, so the first cloud bank or fog doesn't stutter.
 const warm = new THREE.InstancedMesh(SHAPES.blob, cloudStuff, 1);
 warm.add(warmGear());
@@ -2545,6 +3070,12 @@ if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.Ca
 
 // A read-only window into the game for automated play-testing.
 window.__cluck = {
+  get replay() { return replay && { ...replay, photo: null }; },
+  get duo() { return duo; },
+  get clip() { return filmBlob && { size: filmBlob.size, type: filmBlob.type }; },
+  get marks() { return marks.map((m) => m.cm); },
+  get bird() { return bird.id; },
+  playCourse, startDuo, startPass, build, courses: COURSES, courseHash,
   get state() { return state; },
   get run() { return run; },
   get ledge() { return cur?.ledge; },

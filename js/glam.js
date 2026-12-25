@@ -28,7 +28,7 @@ curlPaint.onBeforeCompile = (sh) => {
 };
 
 /** Like Builder, but every point also knows how loosely it hangs (0 to 1) and how late it follows. */
-class Curls extends Builder {
+export class Curls extends Builder {
   constructor() { super(); this.hang = []; }
   loose(w, late) { while (this.hang.length < (this.pos.length / 3) * 2) this.hang.push(w, late); return this; }
   point(p, n, c, w, late) { this.pos.push(p.x, p.y, p.z); this.nor.push(n.x, n.y, n.z); this.col.push(c.r, c.g, c.b); this.hang.push(w, late); }

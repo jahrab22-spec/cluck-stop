@@ -7,9 +7,14 @@ export const MODES = {
   easy: { name: 'Easy', line: 'Take your time. The fox waits.', tag: '' },
   hard: { name: 'Hard', line: 'The fox charges the moment you land.', tag: 'h' },
   rush: { name: 'Rush', line: '60 seconds. Gold adds time, falls cost it.', tag: 'r' },
+  nest: { name: 'Nest', line: 'Ledges are worth more and more. Bank it or lose it.', tag: 'n' },
 };
 export const modeByTag = (tag) => Object.keys(MODES).find((m) => MODES[m].tag === (tag ?? '')) ?? 'easy';
 
+/** Nest: levels climb this much faster, and you lose what you haven't banked. */
+export const NEST = 2;
+/** And every ledge puts more in than the last one did. */
+export const nestExtra = (i) => Math.min(5, Math.floor((i + 1) / 2));
 export const RUSH = { seconds: 60, gold: 1.25, miss: 3 };
 
 /** A perfect stop flings you up to this much further onto the next ledge, away from the fox. */
@@ -56,8 +61,8 @@ export const MAX_FEATHERS = 3;
 /** A pile of corn on a trap, left where the fox can reach. Dare to stop on it and it's yours, but it pounces. */
 export const BAIT = 8;
 export function hasBait(seed, ledge) {
-  if (ledge.i < 7 || ledge.tiny || ledge.seesaw || ledge.giant != null || biteReach(ledge) < 0.3 || prizeFor(seed, ledge)) return false;
-  return hashString(`bait/${seed}/${ledge.i}`) % 5 === 0;
+  if (ledge.i < 7 || ledge.tiny || ledge.seesaw || ledge.giant != null || ledge.pins || ledge.chicks || ledge.elastic || biteReach(ledge) < 0.3 || prizeFor(seed, ledge)) return false;
+  return hashString(`bait/${seed}/${ledge.i}`) % 4 === 0;
 }
 
 /**
@@ -100,7 +105,7 @@ export function prizeFor(seed, ledge, { left = Infinity, lucky = false } = {}) {
 }
 
 /** Corn is money, not score. Hard pays double. */
-export const PAY = { dodge: 1, late: 3, gate: 3 }; // and one for each of the three on a trick jump
+export const PAY = { dodge: 1, late: 3, gate: 3, set: 3 }; // and one for each of the three on a trick jump
 export const NAP = 5;
 export const START_JET = 4;
 /** One-off power-ups: buy one and it is used up on your next run. */

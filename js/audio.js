@@ -46,6 +46,13 @@ export function initAudio() {
   nextBeat = ac.currentTime + 0.1;
   makeVoices();
 }
+/** Everything you hear, as a stream for the replay video. */
+let feed = null;
+export function audioFeed() {
+  if (!ac || !ac.createMediaStreamDestination) return null;
+  if (!feed) { feed = ac.createMediaStreamDestination(); master.connect(feed); }
+  return feed.stream;
+}
 export function sleepAudio() { ac?.suspend?.().catch(() => {}); }
 
 /** Two dark echoes, so sounds sit in a space instead of right in your ear. */
@@ -167,6 +174,13 @@ export const sound = {
   grab: run((rare) => { hiss({ f: 400, f2: 1400, q: 0.7, a: 0.16, d: 0.14, v: 0.22 }); (rare ? [0, 2, 4, 5, 7, 9] : [2, 4, 7]).forEach((s, i) => chime(s, 0.24 + i * 0.07, 0.46)); [2, 4].forEach((s) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.3, 0.26, sfx)); }),
   /** Time winding down, or back up. */
   tape: run((up) => { tone({ type: 'triangle', f: up ? 110 : 420, f2: up ? 420 : 90, a: 0.03, d: 0.55, v: 0.34, filter: ['lowpass', 900, 0.8] }); }),
+  /** A rubber band taking the strain. */
+  stretch: run(() => { tone({ type: 'triangle', f: 90, f2: 330, a: 0.05, d: 0.7, v: 0.3, filter: ['lowpass', 900, 1.5] }); hiss({ f: 260, f2: 620, q: 3, a: 0.1, d: 0.5, v: 0.12 }); }),
+  /** Wood on wood, one knock for each pin. */
+  pins: run((n) => { for (let i = 0; i < n; i++) { const t = i * 0.035; tone({ type: 'triangle', f: 460 + (i % 3) * 90, f2: 240, t, d: 0.08, v: 0.42 }); hiss({ f: 1300, q: 1.6, t, d: 0.03, v: 0.22 }); } tone({ f: 120, f2: 52, d: 0.18, v: 0.4 }); }),
+  cheep: run((n) => { for (let i = 0; i < n; i++) for (const q of [0, 0.09]) tone({ f: 760 + i * 90, f2: 1050 + i * 90, t: i * 0.16 + q, a: 0.012, d: 0.06, v: 0.2 }); }),
+  /** Two soft offbeat chords and a bass note under them. */
+  skank: run((t0 = 0) => { for (const [t, v] of [[0.14, 0.34], [0.44, 0.3]]) for (const s of [2, 4, 5]) note('keys', STEPS[s] + tune.key, ac.currentTime + t0 + t, v, sfx); [[0, 0], [0.3, 2], [0.6, 0]].forEach(([t, s]) => tone({ type: 'triangle', f: midi(STEPS[s] + tune.key - 24), t: t0 + t, a: 0.012, d: 0.2, v: 0.42 })); }),
   splat: run(() => { hiss({ f: 700, f2: 180, q: 1, d: 0.16, v: 0.5, type: 'lowpass' }); tone({ f: 240, f2: 80, d: 0.12, v: 0.35 }); hiss({ f: 500, f2: 200, t: 0.12, d: 0.12, v: 0.3, type: 'lowpass' }); }),
   pop: run((k = 0) => { tone({ f: 250 + (k % 5) * 45, f2: 540 + (k % 5) * 40, a: 0.004, d: 0.045, v: 0.3 }); chime(3 + (k % 7), 0.01, 0.26); }),
   /** Two soft whistles and an excited fox. */

@@ -45,6 +45,7 @@
 </svg>
 <div id="left"><div id="clock" aria-label="Time left"></div><div id="purse" aria-label="Corn this run"><svg viewBox="0 0 24 24"><use href="#i-corn"/></svg><b>0</b></div><div id="kit"></div></div>
 <div id="danger"></div>
+<div id="dark" aria-hidden="true"></div>
 <div id="veil"></div>
 <div id="pops" aria-live="polite"></div>
 <div id="banner"></div>
@@ -58,8 +59,13 @@
     <button data-mode="easy" role="radio">Easy<small></small></button>
     <button data-mode="hard" role="radio">Hard<small></small></button>
     <button data-mode="rush" role="radio">Rush<small></small></button>
+    <button data-mode="nest" role="radio">Nest<small></small></button>
   </div>
   <p id="mode-line"></p>
+  <div id="more">
+    <button id="b-close-call" class="btn"><svg viewBox="0 0 24 24"><rect x="2.500" y="6.500" width="19" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="2.600"/><path d="M8 6.500 9.500 3.500h5L16 6.500" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.400" fill="none" stroke="currentColor" stroke-width="2.600"/></svg><span>Close Call<small id="close-tag"></small></span></button>
+    <button id="b-party" class="btn"><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="3.600" fill="currentColor"/><circle cx="16.500" cy="9" r="3" fill="currentColor"/><path d="M1.500 20c0-4.500 3-7 6.500-7s6.500 2.500 6.500 7ZM16 20h6.500c0-4-2.200-6.500-6-6.500" fill="currentColor"/></svg><span>Together<small>1 phone, 2–4</small></span></button>
+  </div>
   <nav>
     <button id="b-daily" class="btn"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2.600"/><path d="M3 10.500h18M8 2.500v4M16 2.500v4" stroke="currentColor" stroke-width="2.600" stroke-linecap="round"/></svg><span>Daily<small id="daily-tag"></small></span></button>
     <button id="b-flock" class="btn"><svg viewBox="0 0 24 24"><use href="#i-corn"/></svg><span>Shop<small id="flock-tag"></small></span></button>
@@ -98,6 +104,50 @@
     </div>
   </div>
 </section>
+<section id="courses" class="sheet">
+  <div class="card">
+    <header><h2>Close Call</h2><p class="count"><svg viewBox="0 0 24 24"><use href="#i-fever"/></svg><b id="c-stars">0</b></p><button class="btn icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="3.400" stroke-linecap="round"/></svg></button></header>
+    <p id="c-line"></p>
+    <button id="c-new" class="btn hot">Build your own course</button>
+    <div id="c-list"></div>
+  </div>
+</section>
+<section id="maker">
+  <div id="m-panel">
+    <div class="bar-row"><button id="m-back" class="mini">Back</button><input id="m-name" maxlength="18" placeholder="Name your course" aria-label="Course name" autocomplete="off" spellcheck="false"><button id="m-delete" class="mini">Delete</button></div>
+    <div id="m-row"></div>
+    <div class="bar-row"><p id="m-why"></p><span id="m-edit"><button id="m-left" class="mini" aria-label="Move back">◀</button><button id="m-right" class="mini" aria-label="Move on">▶</button><button id="m-out" class="mini">Remove</button></span></div>
+    <div id="m-tiles"></div>
+    <div id="m-opts"><button id="m-world"><small>World</small><b></b></button><button id="m-plank"><small>Plank</small><b></b></button><button id="m-speed"><small>Speed</small><b></b></button><button id="m-weather"><small>Weather</small><b></b></button></div>
+    <button id="m-test" class="btn big">Try it</button>
+  </div>
+</section>
+<section id="party" class="sheet">
+  <div class="card">
+    <header><h2>Play together</h2><button class="btn icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="3.400" stroke-linecap="round"/></svg></button></header>
+    <div id="p-list">
+      <button data-play="duel"><b>Duel</b><small>Two thumbs, one screen. You both run at once. Closest to the edge wins.</small></button>
+      <button data-play="robot"><b>Duel the computer</b><small>Nobody around? It gets better as you do.</small></button>
+      <div><b>Pass the phone</b><small>Same course, one go each, 3 rounds. How many of you?</small><span class="row"><button data-play="2" class="btn">2</button><button data-play="3" class="btn">3</button><button data-play="4" class="btn">4</button></span></div>
+      <button data-play="far"><b>Challenge a friend</b><small>Pick a course, set a mark, send the link. They play it on their own phone.</small></button>
+    </div>
+  </div>
+</section>
+<section id="reel" class="sheet">
+  <div class="card">
+    <h2 id="r-title"></h2>
+    <p id="r-line"></p>
+    <div id="r-film"><video id="r-video" muted loop playsinline autoplay></video><img id="r-photo" alt="Photo finish"></div>
+    <div class="row"><button id="r-share" class="btn hot">Share video</button><button id="r-dare" class="btn">Challenge</button></div>
+    <button id="r-again" class="btn big">Go again</button>
+    <div class="row"><button id="r-list" class="btn">Courses</button><button id="r-save" class="btn">Save</button></div>
+  </div>
+</section>
+<canvas id="film"></canvas>
+<p id="skip">Tap to skip</p>
+<div id="tools"><button id="t-back" class="btn"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8" fill="none" stroke="currentColor" stroke-width="3.400" stroke-linecap="round" stroke-linejoin="round"/></svg><span></span></button><button id="t-replay" class="btn"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8Z" fill="currentColor"/></svg>Replay</button></div>
+<div id="pads" aria-hidden="true"><div><b></b><small></small></div><div><b></b><small></small></div></div>
+<button id="bank" class="btn hot"></button>
 <div id="coach"><svg viewBox="0 0 40 48" aria-hidden="true"><path d="M14 27V8a4 4 0 0 1 8 0v13l9 2.4c3 .8 5 3 4.600 6.200L34 38c-.6 4.500-4 7-8 7h-5c-3 0-5-1-7-3.600L5.500 31.500c-1.600-2-.4-5 2.200-5 1.200 0 2 .3 3 1.200Z" fill="#fff" stroke="#2a1a3a" stroke-width="2.600" stroke-linejoin="round"/></svg><b></b><b></b></div>
 <div id="toast" role="status"></div>
 <script type="module" src="js/main.js"></script>

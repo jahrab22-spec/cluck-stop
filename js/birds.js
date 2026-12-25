@@ -1,5 +1,6 @@
 // The flock: every bird is assembled from the same parts with different settings.
 import { THREE, Builder } from './gfx.js';
+import { makeLocs, trackTop, trackSleeve, trackLeg } from './rasta.js';
 import { makeHair, makeSwing, makeUp, makeEyes, setEye, dress, bustle, sleeve, boot, makeFlair } from './glam.js';
 
 export const FLOCK = [
@@ -11,6 +12,8 @@ export const FLOCK = [
   { id: 'turkey', name: 'Gravy', at: 450, line: 'Has nothing left to lose.', body: '#7c4a33', wing: '#5f3524', beak: '#ffc861', leg: '#e88b3c', comb: '#ff4b3e', tail: 'wheel', tailColor: '#e07a2d', head: '#6fb7d6' },
   { id: 'glam', name: 'Pumpkin', at: 550, line: 'Never out of season.', body: '#ffdf3d', wing: '#ffdf3d', beak: '#ff8a2a', leg: '#ffdf3d', legs: 0.05, tail: 'bustle', tailColor: '#ffc527', glam: true, eye: ['#a5602a', '#4a2412'],
     curl: ['#472419', '#eda547', '#1b0d10'], lid: ['#c4662a', '#ffdf3d'], lips: ['#b3134f', '#dd3f78'], blush: '#ff8a5c', jacket: ['#12a274', '#07694d'], skirt: ['#ffd93b', '#f7b81c'], trim: '#fff6dc', gold: '#ffbe2e', gem: '#1fc79a', bag: ['#07694d', '#ffbe2e'], bow: '#0f8a63', boots: ['#12a274', '#ffbe2e'] },
+  { id: 'rasta', name: 'Irie', at: 620, line: 'No rush. Every ledge is fine.', body: '#262a36', wing: '#262a36', head: '#96603a', beak: '#ffb52e', leg: '#ffb52e', tail: 'flick', tailColor: '#96603a', track: true,
+    locs: ['#5a3724', '#33200f'], flag: ['#e8322f', '#ffc928', '#1f9d49'], trim: '#ffc928' },
   { id: 'robot', name: 'CL-UK 3000', at: 700, line: 'Calculated it. Still fell.', body: '#b8c6d6', wing: '#8093a8', beak: '#ffcf1f', leg: '#5d6d80', comb: '#22d3c5', tail: 'antenna', tailColor: '#22d3c5', eye: '#22d3c5', boxy: true },
   { id: 'golden', name: 'The Goose', at: 1000, line: 'Worth more than you.', body: '#ffcb1f', wing: '#f2ab00', beak: '#ff7d1a', leg: '#ff7d1a', neck: 0.3, bill: true, tail: 'flick', tailColor: '#ffe37a', crown: true, chest: '#ffe37a' },
 ];
@@ -44,6 +47,7 @@ export function makeBird(id) {
     for (const z of [-0.2, 0.2]) b.add('ball', '#5d6d80', [-0.34, 0.5, z], 0.045);
   }
   if (c.glam) dress(b, c);
+  if (c.track) trackTop(b, c);
   // The tail is its own piece, because the fox can bite it off.
   const hull = b.mesh();
   const t = c.tailColor;
@@ -94,14 +98,16 @@ export function makeBird(id) {
   }
   head.position.set(0.31, (neck ? 0.86 + neck : 0.9 * (c.small ? 0.94 : 1)), 0);
   body.add(head);
-  const swing = c.glam ? makeSwing() : null, flair = c.glam ? makeFlair() : null;
+  const swing = c.glam || c.track ? makeSwing() : null, flair = c.glam ? makeFlair() : null;
   if (c.glam) head.add(makeHair(c));
+  if (c.track) head.add(makeLocs(c));
 
   // Wings and legs pivot at the shoulder and hip.
   const wings = [-1, 1].map((z) => {
     const g = new THREE.Group();
     const w = new Builder();
     if (c.glam) sleeve(w, c, z);
+    else if (c.track) trackSleeve(w, c, z);
     else w.add(main, c.wing, [-0.1, -0.13, z * 0.02], c.boxy ? [0.42, 0.3, 0.07] : [0.27 * k, 0.2 * k, 0.07], [0, 0, 0.3]);
     g.add(w.mesh());
     g.position.set(0.02, 0.47 * k, z * 0.35 * k);
@@ -112,8 +118,9 @@ export function makeBird(id) {
     const g = new THREE.Group();
     const l = new Builder();
     if (c.glam) boot(l, c, legLen);
+    else if (c.track) trackLeg(l, c, legLen, z);
     else l.add('tube', c.leg, [0, -legLen / 2, 0], [0.036, legLen, 0.036]);
-    if (!c.glam) for (const q of [-0.5, 0, 0.5]) l.add('ball', c.leg, [0.08, -legLen + 0.022, q * 0.12], [0.11, 0.028, 0.034], [0, -q, 0]);
+    if (!c.glam && !c.track) for (const q of [-0.5, 0, 0.5]) l.add('ball', c.leg, [0.08, -legLen + 0.022, q * 0.12], [0.11, 0.028, 0.034], [0, -q, 0]);
     g.add(l.mesh());
     g.position.set(0, legLen, z * 0.15);
     lean.add(g);
@@ -161,6 +168,10 @@ export function makeBird(id) {
       } else if (pose === 'cheer') {
         bob = Math.abs(Math.sin(t * 11)) * 0.26; flap = 1.5 + Math.sin(t * 30) * 0.5; squash = 1 + Math.sin(t * 22) * 0.06; look = 1.1; nod = 0.15;
       }
+      if (c.track && pose === 'cheer') { // a skank, knees up on the offbeat
+        const q = Math.sin(t * 9), up = Math.max(0, q), dn = Math.max(0, -q);
+        l0 = up * 1.05; l1 = dn * 1.05; bob = Math.abs(q) * 0.13; roll = q * 0.17; flap = 0.75 + q * 0.45; lean01 = -0.1; squash = 1 + Math.abs(q) * 0.05; look = 0.5 + q * 0.3; nod = -0.12 * Math.abs(q);
+      } else if (c.track && pose === 'idle') { nod = Math.sin(t * 5.2) * 0.13; roll = Math.sin(t * 2.6) * 0.035; }
       const sass = flair?.(dt, pose);
       if (sass) { look += (sass.look - look) * sass.on; nod += (sass.nod - nod) * sass.on; flap += sass.arm * 0.45; }
       const f = pose === 'run' ? 30 : 18;

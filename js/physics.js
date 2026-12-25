@@ -64,10 +64,17 @@ export function slopeAt(ledge, s) {
   return d;
 }
 
+// A rubber band across the lane (ledge.elastic.at). Push through it and it slows you more the further it
+// stretches, then pulls you back part of the way. So you can go right past the edge and still be safe.
+const STRETCH = 1.3;
+export const RECOIL = 0.72; // how much of the stretch you keep
+const TWANG = 230; // ticks it takes to pull you back
+
 export function skidDecel(ledge, s) {
   let grip = surfaceValue(ledge, s, 'grip');
   if (ledge.giant != null && s >= ledge.giant) grip *= 0.6;
-  return Math.max(MIN_DECEL, BRAKE * grip + GRAVITY * slopeAt(ledge, s) - (ledge.wind ?? 0));
+  const band = ledge.elastic && s > ledge.elastic.at ? STRETCH * (s - ledge.elastic.at) : 0;
+  return Math.max(MIN_DECEL, BRAKE * grip + GRAVITY * slopeAt(ledge, s) - (ledge.wind ?? 0) + band);
 }
 
 export function targetSpeed(ledge, s) {
@@ -245,6 +252,14 @@ function slide(ledge, s0, v0, fly, turn, out) {
     }
     log();
   }
+  if (ledge.elastic && x > ledge.elastic.at) {
+    const rest = ledge.elastic.at + (x - ledge.elastic.at) * RECOIL, d = x - rest;
+    if (out) {
+      out.top = out.s.length - 1;
+      for (let q = 1; q <= TWANG; q++) { const e = q / TWANG, to = rest + d * (1 - e) * Math.exp(-3.2 * e) * Math.cos(8.5 * e); u = (to - x) / TICK; x = to; log(); }
+    }
+    return rest;
+  }
   if (ledge.seesaw && x >= ledge.cliff && x < ledge.seesaw.hold) { // back down the ramp, to a hair short of the plank
     const foot = ledge.cliff - 1e-6;
     if (out) while (x > foot) { u -= 5 * TICK; x = Math.max(foot, x + u * TICK); log(); }
@@ -317,6 +332,7 @@ export function gateHit(ledge, path, sec, upTo = Infinity) {
 export const FLAP_TICKS = 125;
 export const FLAP_REACH = 1.1;
 export function flapPath(ledge, s0, v0) {
+  if (ledge.elastic) ledge = { ...ledge, elastic: null }; // it snaps
   const s = [];
   const v = [];
   const air = [];

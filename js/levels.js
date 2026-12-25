@@ -22,13 +22,13 @@ const snap = (x) => Math.round(x * 2) / 2;
 // Every mechanic debuts alone, so the game teaches itself. Water and mud always come first. After
 // that each run deals its own hand: a tier has more in it than there are turns for it, and whatever
 // is left over goes back in with the next one. So two runs in a row show you different things.
-export const TIERS = [['water'], ['mud'], ['spring', 'slide', 'hill', 'belt', 'crates', 'seesaw'],
-  ['ice', 'crumble', 'giant', 'chili', 'net', 'boost', 'portal', 'loop', 'gap'], ['gate', 'fog', 'wind']];
-const DEALT = [1, 1, 3, 6, Infinity]; // how many of each tier (and the leftovers) before the next joins in
-const DEBUT_AT = [2, 4, 6, 7, 9, 11, 12, 14, 15, 17, 18, 21, 22, 24, 26, 27, 29, 32, 34, 36];
+export const TIERS = [['water'], ['mud'], ['spring', 'slide', 'hill', 'belt', 'crates', 'seesaw', 'chicks', 'pins'],
+  ['ice', 'crumble', 'giant', 'chili', 'net', 'boost', 'portal', 'loop', 'gap', 'elastic'], ['gate', 'fog', 'wind', 'dark']];
+const DEALT = [1, 1, 4, 7, Infinity]; // how many of each tier (and the leftovers) before the next joins in
+const DEBUT_AT = [2, 4, 6, 7, 9, 11, 12, 14, 15, 17, 18, 21, 22, 24, 26, 27, 29, 32, 34, 36, 38, 41, 43, 45];
 const FLOORS = ['water', 'ice', 'mud'];
 /** All that may greet you in a new world: nothing hidden, nothing timed. */
-export const GENTLE = ['water', 'mud', 'hill', 'belt', 'crates'];
+export const GENTLE = ['water', 'mud', 'hill', 'belt', 'crates', 'chicks', 'pins'];
 export const welcomes = (i) => i > 0 && i % WORLD === 0;
 
 /** Pairs that would be unfair, unreadable or pointless together. */
@@ -39,6 +39,13 @@ const CLASHES = [['slide', 'crumble'], ['slide', 'fog'], ['crumble', 'fog'], ['c
   // one contraption before the brink, and a clear view of it
   ...['belt', 'boost', 'crates', 'portal'].flatMap((p) => ['spring', 'net', 'mud', 'loop'].map((f) => [p, f])),
   ['belt', 'boost'], ['belt', 'ice'], ['belt', 'water'], ['boost', 'ice'], ['boost', 'water'], ['boost', 'chili'], ['boost', 'giant'], ['boost', 'wind'], ['portal', 'hill'], ['portal', 'fog'], ['portal', 'giant'],
+  // a rubber band has the last stretch to itself
+  ...['spring', 'net', 'loop', 'seesaw', 'gap', 'crates', 'belt', 'boost', 'portal', 'crumble', 'slide', 'fog', 'giant'].map((f) => ['elastic', f]),
+  // chicks can't jump, and pins need a plank that stays put and that you can see
+  ...['spring', 'net', 'loop', 'seesaw', 'gap', 'portal', 'elastic', 'giant', 'pins', 'chili'].map((f) => ['chicks', f]),
+  ...['seesaw', 'gap', 'slide', 'crumble', 'fog', 'net', 'elastic'].map((f) => ['pins', f]),
+  // in the dark you only have your memory, so nothing may move or need watching
+  ...['fog', 'gate', 'net', 'loop', 'crumble', 'slide', 'portal', 'seesaw', 'gap'].map((f) => ['dark', f]),
   // the band on a loop is painted for one plank, and a mega bird won't fit in it
   ...['spring', 'net', 'water', 'ice', 'mud', 'hill', 'slide', 'crumble', 'seesaw', 'gap', 'giant', 'wind'].map((f) => ['loop', f])];
 export const clashes = (a, b) => CLASHES.some((p) => p.includes(a) && p.includes(b));
@@ -121,7 +128,7 @@ export function makeLedge(seed, i, opts = {}) {
   let cliff = Math.max(level < 2 ? 8.5 + level : rng.range(7.5, 12), need) + rng.range(0, 0.49);
   const spring = pad ? cliff - pad : null;
   let to = pad ? spring - 0.6 : cliff;
-  const gear = { belt: null, boosts: null, crates: null, portal: null, loop: null, seesaw: null, gap: null };
+  const gear = { belt: null, boosts: null, crates: null, portal: null, loop: null, seesaw: null, gap: null, elastic: null };
   for (const p of spans) {
     to -= p.after;
     if (p.type === 'belt') gear.belt = { a: to - p.w, b: to, v: p.v };
@@ -163,13 +170,14 @@ export function makeLedge(seed, i, opts = {}) {
     const end = rng.range(0.9, 1.3);
     ledge.seesaw = { hold: cliff + end, far: end };
   }
+  if (has('elastic')) ledge.elastic = { at: cliff - rng.range(1.1, 1.7) };
   const from = ledge.seesaw?.hold ?? cliff;
 
   // Plank lengths vary around the curve. A tiny plank pays extra.
   const debut = !!debuts[level];
-  let size = level < 3 || debut || has('fog') ? 1 : rng.pick([0.68, 0.85, 1, 1, 1.15, 1.35]);
+  let size = level < 3 || debut || has('fog') || has('dark') ? 1 : rng.pick([0.68, 0.85, 1, 1, 1.15, 1.35]);
   if (welcome || ledge.seesaw || has('gap')) size = Math.max(welcome ? 1 : 0.85, size);
-  const safeMs = Math.max(58, d.safeMs * size * (debut || welcome ? 1.15 : 1) * (ledge.fog ? 1.2 : 1) * (ledge.net && !debut ? 0.85 : 1));
+  const safeMs = Math.max(58, d.safeMs * size * (debut || welcome ? 1.15 : 1) * (ledge.fog || has('dark') ? 1.2 : 1) * (ledge.net && !debut ? 0.85 : 1));
   const path = runPath(ledge, cliff + 9);
   const first = ticksToReach(ledge, path, cliff);
   let safe = Math.round(safeMs * TICKS_PER_MS);
@@ -216,7 +224,19 @@ export function makeLedge(seed, i, opts = {}) {
     ledge.crumble = { board, n, delay: 0.9, every: 0.55, most: Math.max(2, Math.floor((n * board - least) / board)) };
     ledge.tiny = false;
   }
+  ledge.dark = has('dark');
+  if (has('chicks')) ledge.chicks = chickTrail(ledge);
+  if (has('pins')) ledge.pins = pinRows(ledge);
   return ledge;
+}
+
+/** How far behind your toes each chick is. It is home if that puts it on the plank. A gold stop always brings home all three. */
+const chickTrail = (ledge) => { const k = Math.min(1, ((ledge.gold0 - ledge.cliff) * 0.95) / 0.86); return [0.42 * k, 0.62 * k, 0.86 * k]; };
+/** Rows of one, two and three pins that lead up to the gold tip, so a gold stop is a strike. */
+function pinRows(ledge) {
+  const last = ledge.gold0 - 0.1, rows = [];
+  for (let k = 0; k < 3 && last - k * 0.3 > ledge.cliff + 0.15; k++) rows.unshift(last - k * 0.3);
+  return rows.length ? rows : [last];
 }
 
 /** What stands between the floors and the brink, nearest the brink first. `reach` is how far a skid goes on grass. */

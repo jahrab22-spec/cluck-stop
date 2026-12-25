@@ -6,7 +6,7 @@ const bridge = (plugin, method, options = {}) => window.Capacitor?.nativePromise
 export const isNative = () => !!window.Capacitor?.isNativePlatform?.();
 
 export function parseDare(hash) {
-  const m = /^#duel-([a-z0-9]{1,10})-(\d{1,5})(?:-([hr]))?$/.exec(hash ?? '');
+  const m = /^#duel-([a-z0-9]{1,10})-(\d{1,5})(?:-([hrn]))?$/.exec(hash ?? '');
   return m ? { seed: m[1], target: Number(m[2]), style: modeByTag(m[3]) } : null;
 }
 export function dareHash(seed, score, style = 'easy') { return `#duel-${seed}-${score}${MODES[style].tag ? `-${MODES[style].tag}` : ''}`; }
@@ -28,14 +28,37 @@ export function buzz(kind) {
   try { navigator.vibrate?.({ light: 8, heavy: 30, win: [12, 40, 18], lose: [50, 40, 90] }[kind]); } catch { /* unsupported */ }
 }
 
-/** Resolves to 'shared', 'copied', 'cancelled' or 'failed'. */
+/** The right ending for a picture or a video. */
+const fileFor = (blob) => { const kind = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'image/png': 'png' }[blob.type] ?? 'png'; return { kind, name: kind === 'png' ? 'photo-finish.png' : `close-call.${kind}` }; };
+const base64 = (blob) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(blob); });
+
+/** Saves a picture or a video to the phone or computer. Resolves to 'saved', 'shared', 'cancelled' or 'failed'. */
+export async function saveFile(blob) {
+  const { name } = fileFor(blob);
+  if (isNative()) return shareText('', blob); // Android's share sheet has a way to save it
+  if (window.claude?.use) { // inside a Claude artifact, saving goes through the page around it
+    try { const d = await window.claude.use('downloads'); if (d) { await d.save({ filename: name, data: blob }); return 'saved'; } } catch { return 'cancelled'; }
+  }
+  try {
+    const a = document.createElement('a'), url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return 'saved';
+  } catch { return 'failed'; }
+}
+
+/** Resolves to 'shared', 'copied', 'cancelled' or 'failed'. imageBlob can be a video too. */
 export async function shareText(text, imageBlob) {
   if (isNative()) {
     try {
       const options = { text, dialogTitle: 'Dare a friend' };
       if (imageBlob) {
-        const data = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(imageBlob); });
-        const file = await bridge('Filesystem', 'writeFile', { path: 'photo-finish.png', data, directory: 'CACHE' });
+        const data = await base64(imageBlob);
+        const file = await bridge('Filesystem', 'writeFile', { path: fileFor(imageBlob).name, data, directory: 'CACHE' });
         if (file?.uri) options.files = [file.uri];
       }
       await bridge('Share', 'share', options);
@@ -45,7 +68,7 @@ export async function shareText(text, imageBlob) {
     try {
       const payload = { text };
       if (imageBlob) {
-        const file = new File([imageBlob], 'photo-finish.png', { type: 'image/png' });
+        const file = new File([imageBlob], fileFor(imageBlob).name, { type: imageBlob.type || 'image/png' });
         if (navigator.canShare?.({ files: [file], text })) payload.files = [file];
       }
       await navigator.share(payload);

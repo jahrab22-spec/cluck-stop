@@ -1,0 +1,137 @@
+// Courses for Close Call: the built-in ones, the ones people build, and the links that carry them.
+// No graphics here, so the tests use it too.
+import { runPath, stopPoint, ticksToReach, targetSpeed, TICKS_PER_MS } from './physics.js';
+
+/** What a course can be built from. `w` is how much lane it takes. `once`: a course has room for one. */
+export const TILES = {
+  g: { name: 'Grass', color: '#7ed13f', w: 2 },
+  w: { name: 'Water', color: '#3fa8f0', w: 2.5 },
+  i: { name: 'Ice', color: '#c9f3ff', w: 2.5 },
+  m: { name: 'Mud', color: '#8d5732', w: 1.5 },
+  h: { name: 'Hill', color: '#4fa52a', w: 5 },
+  d: { name: 'Dip', color: '#3a8a3f', w: 5 },
+  f: { name: 'Belt', color: '#59607c', w: 2.5, once: true },
+  b: { name: 'Back belt', color: '#e0524a', w: 2.5, once: true, group: 'f' },
+  z: { name: 'Boost', color: '#27d3ff', w: 2, once: true },
+  c: { name: 'Crates', color: '#d4954c', w: 2, once: true },
+  p: { name: 'Portal', color: '#9a6bff', w: 3.5, once: true },
+  o: { name: 'Loop', color: '#ff3d6e', w: 4, once: true },
+  t: { name: 'Bouncer', color: '#ff7fd0', w: 3, once: true },
+  k: { name: 'Chilli', color: '#ff5a1f', w: 1, once: true },
+  a: { name: 'Mega', color: '#ff8a90', w: 1, once: true },
+};
+export const WORLDS = ['Meadow', 'Canyon', 'High Seas', 'Blossom', 'Snowline', 'Midnight', 'Ember'];
+export const PLANKS = { n: 'Normal plank', s: 'Short plank', l: 'Long plank', h: 'Broken plank', e: 'Rubber band', v: 'Sliding plank' };
+export const SPEEDS = ['Slow', 'Normal', 'Fast'];
+export const WEATHER = ['No wind', 'Wind behind', 'Wind ahead', 'Lights out'];
+export const MAX_TILES = 7, MAX_LENGTH = 23;
+const PLANK = Object.keys(PLANKS);
+
+const make = (id, name, world, tiles, o = {}) => ({ id, name, world, tiles, plank: 'n', speed: 1, weather: 0, ...o });
+export const COURSES = [
+  make('first', 'First Steps', 0, 'g'),
+  make('pond', 'Duck Pond', 3, 'gw'),
+  make('rink', 'The Rink', 4, 'ggi'),
+  make('mud', 'Mud Bath', 0, 'gwm', { speed: 2 }),
+  make('band', 'Snapback', 1, 'gg', { plank: 'e' }),
+  make('hills', 'Up and Over', 3, 'hg', { weather: 1 }),
+  make('works', 'The Works', 1, 'gzf'),
+  make('loop', 'Loop the Coop', 2, 'go', { speed: 2 }),
+  make('hole', 'Mind the Gap', 6, 'gwg', { plank: 'h' }),
+  make('night', 'Lights Out', 5, 'ggw', { weather: 3 }),
+  make('drift', 'High Tide', 2, 'gig', { plank: 'v' }),
+  make('gale', 'The Big One', 6, 'gzci', { speed: 2, weather: 1, plank: 's' }),
+];
+
+/** A tile it still has room for? */
+export function fits(course, t) {
+  const kind = (q) => TILES[q].group ?? q;
+  return course.tiles.length < MAX_TILES && !(TILES[t].once && [...course.tiles].some((q) => kind(q) === kind(t)))
+    && [...course.tiles, t].reduce((a, q) => a + TILES[q].w, 2.5) <= MAX_LENGTH;
+}
+
+/** The ledge a course describes. Everything is where you put it, so the same course is the same for everyone. */
+export function courseLedge(c) {
+  const L = { i: 0, level: 9, world: c.world, course: true, patches: [], hills: [], chili: null, giant: null, wind: [0, 2.1, -2.1, 0][c.weather], gate: null, spring: null, net: null, fog: false, dark: c.weather === 3,
+    slide: null, crumble: null, belt: null, boosts: null, crates: null, portal: null, loop: null, seesaw: null, gap: null, elastic: null, vmax: [5.2, 6.4, 7.7][c.speed], features: [], tiny: false };
+  let x = 2.5;
+  for (const t of c.tiles) {
+    const a = x, b = x + TILES[t].w;
+    const last = L.patches.at(-1), floor = { w: 'water', i: 'ice', m: 'mud' }[t];
+    if (floor && last?.type === floor && last.b === a) last.b = b; // two the same in a row make one long one
+    else if (floor) L.patches.push({ a, b, type: floor });
+    if (t === 'h' || t === 'd') L.hills.push({ a, b, h: t === 'h' ? 0.6 : -0.6 });
+    if (t === 'f' || t === 'b') L.belt = { a, b, v: t === 'f' ? 2.4 : -2 };
+    if (t === 'z') L.boosts = [a + 0.2, a + 1.55];
+    if (t === 'c') L.crates = { at: a + 0.6, cost: 0 };
+    if (t === 'p') L.portal = { a: a + 0.3, b: b - 0.3 };
+    if (t === 'o') L.loop = { at: a + 0.5 };
+    if (t === 't') L.spring = a + 0.9;
+    if (t === 'k') L.chili = a + 0.5;
+    if (t === 'a') L.giant = a + 0.5;
+    x = b;
+  }
+  const end = c.tiles.at(-1);
+  L.cliff = Math.max(8, x + (end === 'm' ? 0 : 0.5));
+  if (L.crates) L.crates.cost = 0.42 * targetSpeed(L, L.crates.at) ** 2;
+  if (c.plank === 'e') L.elastic = { at: L.cliff - 1.3 };
+  const size = { s: 1.05, l: 2.9, e: 1.1 }[c.plank] ?? 1.9;
+  L.edge = L.cliff + size;
+  L.gold = L.edge - 0.35;
+  if (c.plank === 'h') { L.gap = { a: L.cliff + 0.95, b: L.cliff + 1.75 }; L.gold = L.gap.b; L.edge = L.gap.b + 0.6; }
+  if (c.plank === 'v') L.slide = { amp: 0.75, period: 3.2, phase: 0 };
+  L.edge0 = L.edge; L.gold0 = L.gold;
+  const path = runPath(L, L.edge + 1);
+  L.safeTicks = [ticksToReach(L, path, L.cliff), ticksToReach(L, path, L.gap?.a ?? L.edge)];
+  L.goldTicks = [ticksToReach(L, path, L.gold), ticksToReach(L, path, L.edge) - 1];
+  return L;
+}
+
+/** Can a person do it? Returns '' or what is wrong, in words for the builder. */
+export function problem(c) {
+  if (!c.tiles.length) return 'Add something to run over';
+  const L = courseLedge(c), path = runPath(L, L.edge + 1.5);
+  if (path.s.at(-1) < L.edge + 1) return 'Nobody would ever get there';
+  let before = -1, on = 0, close = 0;
+  for (let n = 60; n < path.s.length; n += 2) {
+    const s = stopPoint(L, path, n);
+    if (s < before - 1e-6) return 'Those two don’t work side by side';
+    before = s;
+    if (s >= L.cliff && s <= L.edge) { on += 2; if (L.edge - s < 0.24) close += 2; }
+  }
+  // At least a twentieth of a second to land in, and somewhere near the edge you can really stop.
+  if (on / TICKS_PER_MS < 55 || close / TICKS_PER_MS < 6) return 'Nobody could stop on that plank. Change the end';
+  return '';
+}
+
+/** How good a stop is, in stars. `cm` from the edge. */
+export const STARS = [30, 12, 4];
+export const starsFor = (cm) => (cm == null ? 0 : STARS.filter((s) => cm <= s).length);
+/** Corn for each star, paid once a course. */
+export const STAR_PAY = [5, 10, 20];
+
+/* ---------- links ---------- */
+
+export const NAME_LENGTH = 18;
+/** Letters, digits and a little punctuation, in any alphabet. */
+export const cleanName = (s) => String(s ?? '').normalize('NFC').replace(/[^\p{L}\p{M}\p{N} '!?&.-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, NAME_LENGTH);
+const pack = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+const unpack = (s) => new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (q) => q.charCodeAt(0)));
+
+/** `cm` is the mark to beat, if there is one. */
+export function courseHash(c, cm = null) {
+  return `#course-${c.world}${c.plank}${c.speed}${c.weather}${c.tiles}${cm == null ? '' : `.${Math.round(cm * 10)}`}~${pack(cleanName(c.name) || 'My course')}`;
+}
+export function parseCourse(hash) {
+  const m = /^#course-([0-6])([nslhev])([0-2])([0-3])([gwimhdfbzcpotka]{1,7})(?:\.(\d{1,4}))?~([\w-]{1,110})$/.exec(hash ?? '');
+  if (!m) return null;
+  let name = '';
+  try { name = cleanName(unpack(m[7])); } catch { /* a broken name is no reason not to play */ }
+  const c = { id: 'link', name: name || 'A friend’s course', world: +m[1], plank: m[2], speed: +m[3], weather: +m[4], tiles: '' };
+  for (const t of m[5]) { if (!fits(c, t)) return null; c.tiles += t; }
+  if (problem(c)) return null;
+  return { course: c, cm: m[6] == null ? null : +m[6] / 10 };
+}
+export const courseKey = (c) => `${c.world}${c.plank}${c.speed}${c.weather}${c.tiles}`;
+export const nextOf = (list, v, by = 1) => list[(list.indexOf(v) + by + list.length) % list.length];
+export const PLANK_KINDS = PLANK;

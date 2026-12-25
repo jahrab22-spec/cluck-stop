@@ -254,7 +254,7 @@ function rig(b, r, ledge, y) {
 /* ---------- ledges ---------- */
 
 export function buildLedge(ledge, seed) {
-  const biome = biomeFor(ledge.i, seed);
+  const biome = ledge.world == null ? biomeFor(ledge.i, seed) : BIOMES[ledge.world];
   const r = makeRng(hashString(`look/${seed}/${ledge.i}`));
   const group = new THREE.Group();
   const b = new Builder();
