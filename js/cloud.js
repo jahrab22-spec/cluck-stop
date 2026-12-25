@@ -1,5 +1,6 @@
-// Friends and challenges. Firebase keeps them while a phone is closed: an account with no sign-in (the phone is it),
-// a name, a friend code, who your friends are and the dares you send each other. Nothing else leaves the phone.
+// Friends and challenges. Firebase keeps them while a phone is closed: an account with no sign-in (the browser is it,
+// and a password added later lets you open it on another phone or browser too), a name, a friend code, who your friends
+// are and the dares you send each other. Nothing else leaves the phone.
 // The game never waits for any of this: if it can't connect, friends say so and everything else plays as normal.
 import { FIREBASE } from './config.js';
 
@@ -13,6 +14,12 @@ export function readFriendCode(text) {
   const c = String(text ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   return c.length === FRIEND_CODE && [...c].every((x) => LETTERS.includes(x)) ? c : null;
 }
+/** A friend code and a password are how a player gets back in on another phone or browser. Firebase wants an email,
+ * so the code becomes one at a domain that can never receive mail: nothing is ever sent to it. */
+const loginOf = (code) => `${code.toLowerCase()}@players.cluck-stop.invalid`;
+export const PASSWORD_MIN = 6;
+/** The best score in each mode from both: a new phone starts at zero and must not wipe what you did before. */
+const bestOf = (a = {}, b = {}) => { const r = { ...a }; for (const [k, v] of Object.entries(b ?? {})) if (typeof v === 'number' && !(r[k] >= v)) r[k] = v; return r; };
 const newCode = () => Array.from(crypto.getRandomValues(new Uint32Array(FRIEND_CODE)), (x) => LETTERS[x % LETTERS.length]).join('');
 
 /** Names are shown to friends only, but still: short, plain, and nothing rude. */
@@ -34,10 +41,11 @@ export const beats = (c, got) => (c.kind === 'course' || c.kind === 'daily' ? go
  * share it through localStorage) or null when there is no way online. Every method is safe to call before it is ready.
  */
 export function makeCloud({ use = pick(), on = {} } = {}) {
-  let api = null, me = null, starting = null, why = use ? '' : FIREBASE?.apiKey ? 'off' : 'unset';
+  let api = null, apiP = null, me = null, starting = null, why = use ? '' : FIREBASE?.apiKey ? 'off' : 'unset';
   const friends = new Map(), dares = new Map(), stops = [];
   const emit = (k, ...a) => on[k]?.(...a);
   const list = () => [...friends.values()].filter((f) => f.name).sort((a, b) => (isOnline(b) - isOnline(a)) || a.name.localeCompare(b.name));
+  const getApi = () => apiP ??= (use === 'fake' ? Promise.resolve(fakeApi()) : firebaseApi()).catch((e) => { apiP = null; throw e; });
   const inbox = () => [...dares.values()].filter((d) => !(d.from === me?.uid ? d.goneFrom : d.goneTo)).sort((a, b) => b.at - a.at);
 
   async function start() {
@@ -45,7 +53,7 @@ export function makeCloud({ use = pick(), on = {} } = {}) {
     if (!use) throw new Error('off');
     return starting ??= (async () => {
       try {
-        api = use === 'fake' ? fakeApi() : await firebaseApi();
+        api = await getApi();
         const uid = await api.signIn();
         let profile = await api.get(`users/${uid}`);
         if (!profile?.code) { // first time: claim a friend code nobody else has
@@ -91,9 +99,35 @@ export function makeCloud({ use = pick(), on = {} } = {}) {
   const need = () => { if (!me) throw new Error('not ready'); return me; };
   return {
     get ready() { return !!me; }, get me() { return me; }, get why() { return why; }, get kind() { return use; },
+    /** Has a password, so this profile can be opened on another phone. */
+    get secured() { return !!me && !!api?.secured(me.uid); },
     friends: list, inbox, start,
     friend: (uid) => friends.get(uid) ?? null,
-    async profile(p) { if (!me) return; Object.assign(me, p); await api.update(`users/${me.uid}`, p); },
+    async profile(p) { if (!me) return; if (p.best) p = { ...p, best: bestOf(me.best, p.best) }; Object.assign(me, p); await api.update(`users/${me.uid}`, p); },
+    /** Lets this profile be opened elsewhere with your friend code and this password. 'ok', 'short' or 'down'. */
+    async secure(password) {
+      const u = need();
+      if (String(password ?? '').length < PASSWORD_MIN) return 'short';
+      try { await api.secure(u.code, password); } catch (e) { if (!/already-linked/.test(e?.code ?? '')) return 'down'; }
+      emit('me', me);
+      return 'ok';
+    },
+    /** Opens your profile from another phone or browser: this one switches to it. 'ok', 'bad', 'short', 'wrong', 'busy' or 'down'. */
+    async restore(code, password) {
+      const c = readFriendCode(code);
+      if (!c) return 'bad';
+      if (String(password ?? '').length < PASSWORD_MIN) return 'short';
+      let a = null;
+      try { a = await getApi(); await a.restore(c, password); } catch (e) {
+        const k = e?.code ?? '';
+        return /too-many/.test(k) ? 'busy' : !a || /network|unavailable/.test(k) ? 'down' : 'wrong';
+      }
+      for (const s of stops.splice(0)) s();
+      friends.clear(); dares.clear(); me = null; starting = null; api = a;
+      try { await start(); } catch { return 'down'; }
+      emit('friends', list()); emit('dares', inbox(), []);
+      return 'ok';
+    },
     beat() { if (me) api.update(`users/${me.uid}`, { seen: Date.now() }).catch(() => {}); },
     /** Returns the friend, or a reason: 'bad', 'self', 'nobody', 'already'. */
     async add(code) {
@@ -157,6 +191,9 @@ async function firebaseApi() {
       if (!a.currentUser) await auth.signInAnonymously(a);
       return a.currentUser.uid;
     },
+    secured: () => !!a.currentUser?.providerData.some((p) => p.providerId === 'password'),
+    secure: (code, password) => auth.linkWithCredential(a.currentUser, auth.EmailAuthProvider.credential(loginOf(code), password)),
+    restore: (code, password) => auth.signInWithEmailAndPassword(a, loginOf(code), password),
     async get(path) { const d = await fs.getDoc(ref(path)); return d.exists() ? d.data() : null; },
     set: (path, data) => fs.setDoc(ref(path), data),
     update: (path, data) => fs.setDoc(ref(path), data, { merge: true }),
@@ -166,7 +203,7 @@ async function firebaseApi() {
     watchDoc: (path, cb) => fs.onSnapshot(ref(path), (d) => cb(d.exists() ? d.data() : null), () => cb(null)),
     watchList(path, where, cb) {
       const q = where ? fs.query(fs.collection(db, path), fs.where(where[0], '==', where[1]), fs.limit(60)) : fs.collection(db, path);
-      return fs.onSnapshot(q, (s) => cb(s.docs.map(row)), () => cb([]));
+      return fs.onSnapshot(q, (s) => cb(s.docs.map(row)), () => {}); // a hiccup must not look like an empty list: keep what is shown
     },
   };
 }
@@ -184,7 +221,10 @@ function fakeApi() {
   const under = (db, path) => Object.entries(db).filter(([k]) => k.startsWith(`${path}/`) && !k.slice(path.length + 1).includes('/')).map(([k, v]) => ({ id: k.slice(path.length + 1), ...v }));
   const sub = (fn) => { subs.add(fn); fn(); return () => subs.delete(fn); };
   return {
-    async signIn() { const p = new URLSearchParams(location.search).get('player'); return p ? `player${p}` : (sessionStorage['cluckstop.fakeuid'] ??= `u${Math.random().toString(36).slice(2, 12)}`); },
+    async signIn() { const p = new URLSearchParams(location.search).get('player'); return sessionStorage['cluckstop.fakeas'] ?? (p ? `player${p}` : (sessionStorage['cluckstop.fakeuid'] ??= `u${Math.random().toString(36).slice(2, 12)}`)); },
+    secured: (uid) => Object.entries(load()).some(([k, v]) => k.startsWith('logins/') && v.uid === uid),
+    async secure(code, password) { put(`logins/${code}`, { uid: await this.signIn(), password }); },
+    async restore(code, password) { const l = one(`logins/${code}`); if (!l || l.password !== password) throw Object.assign(new Error('wrong'), { code: 'auth/invalid-credential' }); sessionStorage['cluckstop.fakeas'] = l.uid; },
     async get(path) { return one(path); },
     async set(path, data) { put(path, data); },
     async update(path, data) { put(path, { ...(one(path) ?? {}), ...data }); },

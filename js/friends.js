@@ -22,11 +22,14 @@ export function makeFriends(g) {
     for (const b of document.querySelectorAll('.fr-badge')) { b.textContent = n || ''; b.hidden = !n; }
     return n;
   }
+  let restoring = false, keeping = false; // the "get your profile back" form, the "add a password" box
   function show() {
     const c = g.cloud, ok = c.ready;
-    $('fr-why').hidden = ok;
-    $('fr-main').hidden = !ok || !c.me.name;
-    $('fr-name').hidden = !ok || !!c.me.name;
+    $('fr-why').hidden = ok && !restoring;
+    $('fr-restore').hidden = !restoring;
+    $('fr-main').hidden = !ok || restoring || !c.me.name;
+    $('fr-name').hidden = !ok || restoring || !!c.me.name;
+    if (restoring) { $('fr-why').hidden = true; return; }
     if (!ok) { $('fr-why').textContent = c.why === 'unset' ? 'Friends are coming soon. Dares still go out as links from the end of a run.' : c.why === 'off' ? 'Friends need the game’s website or the Android app, and the internet.' : c.why === 'down' ? 'Couldn’t reach the friends service. Check the internet and try again.' : 'Connecting…'; return; }
     if (!c.me.name) { if (!$('fr-name-in').value) $('fr-name-in').value = randomName(); return; }
     $('fr-code').textContent = c.me.code;
@@ -34,7 +37,19 @@ export function makeFriends(g) {
     $('fr-add').hidden = tab !== 'list';
     const box = $('fr-list');
     box.replaceChildren(...(tab === 'list' ? friendRows() : tab === 'inbox' ? dareRows() : topRows()));
+    keepCard();
     count();
+  }
+  /** Without a password the profile lives in this browser only. Say so kindly, louder once there are friends to lose. */
+  function keepCard() {
+    const c = g.cloud, safe = c.secured, some = c.friends().length > 0;
+    $('fr-keep').classList.toggle('nudge', !safe && some && !keeping);
+    $('fr-keep-line').textContent = safe
+      ? `Saved. On another phone or browser, tap “Played before?” and use ${c.me.code} with your password.`
+      : some ? 'Add a password so you never lose your friends, even on a new phone or browser.' : 'Add a password to keep your friends on any phone or browser.';
+    $('fr-keep-user').value = c.me.code;
+    $('fr-keep-set').hidden = safe || !keeping;
+    $('fr-keep-go').hidden = safe || keeping;
   }
 
   function friendRows() {
@@ -135,6 +150,48 @@ export function makeFriends(g) {
     if (r === 'failed') g.toast(`Tell them your code: ${g.cloud.me.code}`);
   };
   $('fr-rename').onclick = () => { g.tap(); $('fr-name-in').value = g.cloud.me.name; g.cloud.me.name = ''; show(); };
+
+  // Keeping a profile: a password, then the friend code and that password open it on any phone or browser
+  const openRestore = () => { restoring = true; $('fr-rs-pw').value = ''; show(); setTimeout(() => $('fr-rs-code').focus(), 50); };
+  $('fr-back').onclick = () => { g.tap(); openRestore(); };
+  $('fr-other').onclick = () => {
+    g.tap();
+    const b = $('fr-other'), risky = !g.cloud.secured && g.cloud.friends().length > 0;
+    if (risky && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Sure? No password here yet'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'Switch profile'; }, 4000); return; }
+    b.dataset.sure = ''; b.textContent = 'Switch profile';
+    openRestore();
+  };
+  $('fr-rs-no').onclick = () => { g.tap(); restoring = false; show(); };
+  $('fr-restore').onsubmit = async (e) => {
+    e.preventDefault();
+    g.tap();
+    const go = $('fr-rs-go');
+    if (go.disabled) return;
+    go.disabled = true;
+    const r = await g.cloud.restore($('fr-rs-code').value, $('fr-rs-pw').value).catch(() => 'down');
+    go.disabled = false;
+    if (r === 'ok') {
+      restoring = false; tab = 'list';
+      const me = g.cloud.me;
+      if (me?.name) { g.store.name = me.name; g.save(); }
+      g.toast(me?.name ? `Welcome back, ${me.name}!` : 'Welcome back!'); g.sound.unlock();
+      $('fr-rs-pw').value = '';
+    } else g.toast({ bad: 'A friend code has 6 letters and numbers', short: 'Passwords have 6 or more letters', wrong: 'That code and password don’t match', busy: 'Too many tries. Wait a few minutes and try again' }[r] ?? 'Couldn’t reach the friends service. Check the internet');
+    show();
+  };
+  $('fr-keep-go').onclick = () => { g.tap(); keeping = true; show(); setTimeout(() => $('fr-pw').focus(), 50); };
+  $('fr-keep').onsubmit = async (e) => {
+    e.preventDefault();
+    g.tap();
+    const go = $('fr-pw-go');
+    if (go.disabled) return;
+    go.disabled = true;
+    const r = await g.cloud.secure($('fr-pw').value).catch(() => 'down');
+    go.disabled = false;
+    if (r === 'ok') { keeping = false; $('fr-pw').value = ''; g.toast('Saved. Your friends are safe now'); g.sound.unlock(); }
+    else g.toast(r === 'short' ? 'Use 6 or more letters or numbers' : 'Couldn’t save it. Check the internet');
+    show();
+  };
   function markSeen() {
     if (!seenNow.size) return;
     g.store.dareSeen = [...new Set([...g.store.dareSeen, ...seenNow])].slice(-200);

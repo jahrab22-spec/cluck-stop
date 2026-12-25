@@ -1,5 +1,5 @@
 // Offline play. Serves the saved copy at once and refreshes it in the background.
-const CACHE = 'cluck-stop-v11';
+const CACHE = 'cluck-stop-v12';
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'fonts/titan-one.woff2', 'fonts/baloo-2-700.woff2', 'icons/icon-192.png',
   'vendor/three.module.min.js', 'vendor/three.core.min.js', 'vendor/peerjs.min.js',
   ...['main', 'gfx', 'physics', 'levels', 'rng', 'world', 'gear', 'voyage', 'motion', 'mounts', 'rules', 'prizes', 'glam', 'rasta', 'birds', 'courses', 'menus', 'duo', 'reel', 'mp4', 'net', 'cloud', 'friends', 'fx', 'audio', 'store', 'share', 'config'].map((n) => `js/${n}.js`)];

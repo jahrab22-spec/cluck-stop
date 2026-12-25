@@ -161,12 +161,26 @@
       <p>Pick the name your friends will see. Only friends you add can see it.</p>
       <div class="row"><input id="fr-name-in" maxlength="16" autocomplete="off" spellcheck="false" aria-label="Your name"><button id="fr-dice" class="btn icon" aria-label="Another name"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2.600"/><circle cx="8" cy="8" r="1.800" fill="currentColor"/><circle cx="16" cy="16" r="1.800" fill="currentColor"/><circle cx="12" cy="12" r="1.800" fill="currentColor"/></svg></button></div>
       <button id="fr-name-ok" class="btn big">That’s me</button>
+      <button id="fr-back" class="fr-link">Played before? Get your friends back</button>
     </div>
+    <form id="fr-restore" hidden>
+      <p>Type your friend code and the password you added. Your name, friends and dares come back here.</p>
+      <input id="fr-rs-code" class="fr-in code" maxlength="9" autocomplete="username" autocapitalize="characters" spellcheck="false" placeholder="Your friend code" aria-label="Your friend code">
+      <input id="fr-rs-pw" class="fr-in" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
+      <button id="fr-rs-go" class="btn big" type="submit">Get them back</button>
+      <button id="fr-rs-no" class="fr-link" type="button">Cancel</button>
+    </form>
     <div id="fr-main" hidden>
       <div id="fr-me"><span>Your code<b id="fr-code"></b></span><button id="fr-share" class="btn hot">Share</button><button id="fr-rename" class="btn icon" aria-label="Change your name"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16Z" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linejoin="round"/></svg></button></div>
       <div id="fr-tabs" role="tablist"><button data-tab="list" role="tab">Friends</button><button data-tab="inbox" role="tab">Dares<i class="fr-badge" hidden></i></button><button data-tab="top" role="tab">Top</button></div>
       <div id="fr-list"></div>
       <div id="fr-add" class="row"><input id="fr-add-in" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Friend’s code" aria-label="Friend’s code"><button id="fr-add-go" class="btn">Add</button></div>
+      <form id="fr-keep">
+        <p id="fr-keep-line"></p>
+        <input id="fr-keep-user" autocomplete="username" hidden>
+        <div id="fr-keep-set" class="row" hidden><input id="fr-pw" class="fr-in" type="password" autocomplete="new-password" placeholder="6+ letters or numbers" aria-label="New password"><button id="fr-pw-go" class="btn" type="submit">Save</button></div>
+        <div class="row"><button id="fr-keep-go" class="fr-link" type="button">Add a password</button><button id="fr-other" class="fr-link" type="button">Switch profile</button></div>
+      </form>
     </div>
   </div>
 </section>
