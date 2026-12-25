@@ -4,7 +4,7 @@
 // does it. A line here looks like a PeerJS connection to net.js: on('open'|'data'|'close'|'error'), send(list), close().
 import { relayAccess } from './cloud.js';
 
-const SLOTS = 64, BATCH_MS = 30, GAP_MS = 1500;
+const SLOTS = 64, BATCH_MS = 30, GAP_MS = 8000; // GAP_MS: longer than a batch's retries, so a late one still fits in
 const CLOSE = '~close'; // a line closing on purpose says so, as a PeerJS line does, so the other phone knows at once
 
 function emitter() {
@@ -18,9 +18,9 @@ function writer(base, token, code, side, k, to) {
   /** One batch, tried again a few times if the network stumbles. Only the very last words ride on "keepalive", which
    * lets them out as the page closes: its small allowance runs dry if ordinary messages use it while the network is
    * down, and then every send after that fails. */
-  const put = (body, s, last, left = 3) => fetch(`${base}/relay/${code}/${side}/${s % SLOTS}.json?auth=${token}`, { method: 'PUT', body, keepalive: last })
+  const put = (body, s, last, wait = 300) => fetch(`${base}/relay/${code}/${side}/${s % SLOTS}.json?auth=${token}`, { method: 'PUT', body, keepalive: last })
     .then((r) => { if (!r.ok && r.status >= 500) throw new Error(r.status); })
-    .catch(() => { if (left > 0 && !last) setTimeout(() => put(body, s, false, left - 1), 400); });
+    .catch(() => { if (!dead && !last && wait < 4000) setTimeout(() => put(body, s, false, wait * 2), wait); }); // a phone changing networks drops what's on the way: try again for a few seconds
   const flush = (last = false) => {
     timer = 0;
     if (dead || !queue.length) return;
@@ -53,9 +53,10 @@ function reader(base, token, code, side, take, { onOpen, onFail }) {
   return { stop() { es.close(); } };
 }
 
-/** Puts one sender's batches back in order. A batch lost on the way is skipped after a moment rather than waited for. */
+/** Puts one line's batches back in order. Every line counts from 0, and the batches can land out of order (they go
+ * up side by side), so the first one seen is not taken as the start. A batch lost on the way is skipped after a moment. */
 function sequencer(deliver) {
-  let next = null, held = new Map(), since = 0;
+  let next = 0, held = new Map(), since = 0;
   const run = () => {
     while (held.has(next)) { const m = held.get(next); held.delete(next); next++; for (const x of m) deliver(x); }
     if (held.size) {
@@ -66,19 +67,24 @@ function sequencer(deliver) {
   return (b) => {
     let m; try { m = JSON.parse(b.m); } catch { return; }
     if (!Array.isArray(m)) return;
-    if (next === null) next = b.s;
     if (b.s < next || held.has(b.s)) return; // seen already (the ring comes round again on reconnect)
     held.set(b.s, m.filter((x) => Array.isArray(x)));
     run();
   };
 }
 
-/** The guest's line: me is the guest's id. Each line gets its own name too, so the host can tell a fresh try from old news. */
+/** When a line began, in tenths of a second (it comes round every couple of months): the host keeps only a guest's newest. */
+const stampOf = (k) => parseInt(k.split('.')[1], 36);
+const stampNow = () => (Math.floor(Date.now() / 100) % 60466176).toString(36);
+
+/** The guest's line: me is the guest's id. Each line's name also says when it began, so the host can tell a fresh try
+ * from old news still lying in the ring. */
 export function relayLine(code, me) {
-  const ev = emitter(), k = `${me}.${Math.random().toString(36).slice(2, 6)}`;
+  const ev = emitter(), k = `${me}.${stampNow()}`;
   let w = null, r = null, closed = false;
   const line = {
     open: false,
+    relay: true,
     on: ev.on,
     send(list) { w?.send(list); },
     close() { if (closed) return; closed = true; line.open = false; w?.send([CLOSE]); w?.stop(); r?.stop(); setTimeout(() => ev.emit('close')); },
@@ -102,6 +108,7 @@ export function relayLine(code, me) {
 export function relayHost(code, arrive, note = () => {}) {
   let r = null, stopped = false, auth = null, lastListen = 0;
   const lines = new Map(), known = new Set(); // known: every line name seen, so the ring's old batches never come back as a guest
+  const newest = new Map(); // guest id -> when their newest line began: an older one turning up late (the ring is read in slot order) is ignored
   /** A stream can die without a word when the network changes, so it is opened afresh whenever the line drops or we wait. */
   const listen = () => {
     if (stopped || !auth) return;
@@ -113,6 +120,9 @@ export function relayHost(code, arrive, note = () => {}) {
       if (!l) {
         if (known.has(b.k) || lines.size > 8) return; // a finished line, or someone hammering a room
         known.add(b.k);
+        const who = b.k.split('.')[0], at = stampOf(b.k);
+        if (!(at > (newest.get(who) ?? -1))) return;
+        newest.set(who, at);
         l = guestLine(url, token, code, b.k, () => lines.delete(b.k));
         lines.set(b.k, l);
         arrive(l.line, b.k.split('.')[0]);
@@ -145,6 +155,7 @@ function guestLine(url, token, code, k, gone) {
   const order = sequencer((m) => { if (closed) return; if (m[0] === CLOSE) line.close(); else if (ready) ev.emit('data', m); else early.push(m); });
   const line = {
     open: true,
+    relay: true,
     on(name, f) {
       ev.on(name, f);
       if (name === 'open') setTimeout(() => { if (!closed) f(); });

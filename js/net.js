@@ -125,7 +125,7 @@ export function makeRoom({ code: joining = null, on }) {
     relayed = true;
     tries++;
     use(relayLine(code, me));
-    retry = setTimeout(() => { if (!up) viaRelay(); }, 6000);
+    retry = setTimeout(() => { if (!up) viaRelay(); }, 9000); // a relay hello takes a second or two; give it room before starting over
   }
   /** Somebody wants in, straight or through the relay. who: their id, so a phone coming back is let back in. */
   function take(c, who) {
@@ -167,7 +167,7 @@ export function makeRoom({ code: joining = null, on }) {
     // While you wait, your place at the meeting point can vanish without a word (a new wifi, a tunnel). So take it again now and then.
     if (host && !up && !line && reached && peer?.open && now - fresh > 10000) { fresh = now; peer.disconnect(); hostRelay?.refresh(); }
     if (host && !up && met && now - lostAt > 3000) hostRelay?.refresh(); // lost them: they may come back by relay over a new network
-    if (up) { ping(); if (now - heard > QUIET) { note('went quiet'); const c = line; line = null; try { c?.close(); } catch { /* gone */ } drop(); } }
+    if (up) { ping(); if (now - heard > (line?.relay ? QUIET * 2 : QUIET)) { /* the relay rides out a network hiccup of a few seconds */ note('went quiet'); const c = line; line = null; try { c?.close(); } catch { /* gone */ } drop(); } }
     if (!host && !up && !relayed && mode !== 'off' && now - began > 9000) viaRelay(); // the meeting point is slow or blocked: don't wait on it
     if (!reached && !relayed && now - began > 20000) end('offline');
     if (!up && met && now - lostAt > GIVE_UP) end('gone');
