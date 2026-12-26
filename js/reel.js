@@ -113,11 +113,11 @@ export function makeReel(canvas) {
           g.beginPath(); g.moveTo(ax, ay + 12); g.lineTo(ax, y + 22); g.moveTo(bx, by + 12); g.lineTo(bx, y + 22); g.moveTo(ax, y); g.lineTo(bx, y); g.stroke();
         }
         if (shot.rival && !shot.big) { // the stop to beat: its line, and a second bracket that counts the gap down, then up
-          const [rx, ry] = place(shot.rival.at), yr = Math.min(y + 150, H - 250), col = shot.rival.ahead ? '#58e05a' : '#ffffff';
+          const [rx, ry] = place(shot.rival.at), [hx, hy] = shot.rival.from ? place(shot.rival.from) : [ax, ay], yr = Math.min(y + 150, H - 250), col = shot.rival.ahead ? '#58e05a' : '#ffffff';
           for (const [c, w] of [['#2a1a3a', 15], [shot.rival.color, 8]]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(rx, ry - 170); g.lineTo(rx, yr + 22); g.stroke(); }
-          for (const [c, w] of [['#2a1a3a', 15], [col, 8]]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(ax, y + 22); g.lineTo(ax, yr + 22); g.moveTo(ax, yr); g.lineTo(rx, yr); g.stroke(); }
+          for (const [c, w] of [['#2a1a3a', 15], [col, 8]]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(hx, hy + 12); g.lineTo(hx, yr + 22); g.moveTo(hx, yr); g.lineTo(rx, yr); g.stroke(); } // heel line to their line
           text(shot.rival.name, rx, ry - 186, 32, { color: shot.rival.color, line: 8 });
-          const cx = Math.max(150, Math.min(W - 150, (ax + rx) / 2));
+          const cx = Math.max(150, Math.min(W - 150, (hx + rx) / 2));
           text(shot.rival.gap, cx, yr + 74, 52, { color: col });
           text(shot.rival.ahead ? `ahead of ${shot.rival.name}` : `to beat ${shot.rival.name}`, cx, yr + 114, 30, { color: col, font: '"Baloo 2"', line: 7 });
         }

@@ -21,7 +21,8 @@ export function makeFx(scene) {
   marks.receiveShadow = true;
   scene.add(marks);
   let mark = 0;
-  const wood = new Set();
+  const wood = new Set(), laid = new Map(); // marks on a plank, and where along it, so they can bend with it
+  const fading = new Map(); // fresh marks, sinking into the floor's own colour so they read as scuffs, not rails
   const blank = new THREE.Matrix4().makeScale(0, 0, 0);
   for (let i = 0; i < MARKS; i++) { marks.setMatrixAt(i, blank); marks.setColorAt(i, col.set('#fff')); }
 
@@ -35,20 +36,34 @@ export function makeFx(scene) {
   }
   return {
     show(on) { mesh.visible = on; },
-    mark(x, y, len, tilt, color, onPlank) {
+    /** y: the top of the floor there. On a plank, owner is the ledge it lies on and ref where its edge was: lay() keeps it on the boards as they sag or slide. */
+    mark(x, y, len, tilt, color, onPlank, owner = null, ref = 0, under = null) {
+      len *= 0.72; // a scuff at a time, with floor between: two broken streaks, never a pair of rails
       for (const z of [-0.17, 0.17]) {
-        o.position.set(x, y + 0.012, z); o.rotation.set(0, 0, tilt); o.scale.set(len, 0.012, 0.085);
+        o.position.set(x, y + 0.007, z); o.rotation.set(0, 0, tilt); o.scale.set(len, 0.012, 0.085);
         o.updateMatrix(); marks.setMatrixAt(mark, o.matrix); marks.setColorAt(mark, col.set(color));
-        if (onPlank) wood.add(mark); else wood.delete(mark);
+        if (under) fading.set(mark, { from: new THREE.Color(color), to: new THREE.Color(under), t: 0 }); else fading.delete(mark);
+        if (onPlank) { wood.add(mark); if (owner) laid.set(mark, { x, z, len, owner, ref }); else laid.delete(mark); } else { wood.delete(mark); laid.delete(mark); }
         mark = (mark + 1) % MARKS;
       }
       marks.instanceMatrix.needsUpdate = true;
       marks.instanceColor.needsUpdate = true;
     },
+    /** Puts the marks on owner's plank back on its boards: at(m) gives [x, the top there, its slope] for a mark laid at m.x when the edge was at m.ref. */
+    lay(owner, at) {
+      let any = false;
+      for (const [i, m] of laid) {
+        if (m.owner !== owner) continue;
+        const [x, y, tilt] = at(m);
+        o.position.set(x, y + 0.007, m.z); o.rotation.set(0, 0, tilt); o.scale.set(m.len, 0.012, 0.085);
+        o.updateMatrix(); marks.setMatrixAt(i, o.matrix); any = true;
+      }
+      if (any) marks.instanceMatrix.needsUpdate = true;
+    },
     /** Rubs out marks: the ones on the plank (it is about to fall), or all of them. */
     wipe(all) {
       for (let i = 0; i < MARKS; i++) if (all || wood.has(i)) marks.setMatrixAt(i, blank);
-      wood.clear();
+      wood.clear(); laid.clear(); if (all) fading.clear();
       marks.instanceMatrix.needsUpdate = true;
     },
     splash(x, y, speed, n = 3) {
@@ -92,6 +107,14 @@ export function makeFx(scene) {
       }
     },
     update(dt) {
+      if (fading.size) {
+        for (const [i, f] of fading) {
+          f.t += dt;
+          marks.setColorAt(i, col.copy(f.from).lerp(f.to, Math.min(1, f.t / 2.4) * 0.62));
+          if (f.t > 2.4) fading.delete(i);
+        }
+        marks.instanceColor.needsUpdate = true;
+      }
       for (let i = 0; i < MAX; i++) {
         const p = ps[i];
         if (p.life <= 0) continue;

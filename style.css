@@ -325,3 +325,8 @@ body[data-play=duo] #banner{white-space:normal;text-wrap:balance;padding:0 10px;
 #pf p{font:400 21px/1.1 "Titan One",sans-serif;margin-top:7px;text-shadow:0 2px 0 var(--ink),0 -1px 0 var(--ink),1px 0 0 var(--ink),-1px 0 0 var(--ink)}#pf small{display:block;font:700 15px/1.1 "Baloo 2",sans-serif;color:var(--ink);margin-top:3px}body:not([data-screen=play]) #pf,body.picking #pf,body.paused #pf{display:none}
 @keyframes print{0%{opacity:1;transform:translate(-50%,-50%) translateY(-110vh) rotate(14deg)}22%{opacity:1;transform:translate(-50%,-50%) rotate(-4deg)}86%{opacity:1;transform:translate(-50%,-50%) rotate(-4deg)}100%{opacity:0;transform:translate(-50%,-50%) translateY(8px) rotate(-4deg) scale(.96)}}
 body[data-play=duo] #pf{top:52%;width:min(60vw,240px)}
+/* The header stays readable over a bright sky or a passing cloud: a soft shadow round the number, a backing under the line. */
+#score{text-shadow:var(--line),0 6px 0 var(--ink),0 0 18px rgb(42 26 58/.45)}
+#under:not(:empty){width:max-content;max-width:calc(100vw - 24px);margin-left:auto;margin-right:auto;padding:0 12px;line-height:26px;border-radius:13px;background:rgb(42 26 58/.36);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-height:720px){#under:not(:empty){line-height:20px;border-radius:10px}}
+body.film #pf{display:none}

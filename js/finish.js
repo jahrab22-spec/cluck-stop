@@ -24,14 +24,22 @@ export const fmtGap = (cm) => { const a = Math.abs(cm); return a < 0.1 ? a.toFix
 /** How far behind a mark you still are, cm. Positive: further from the edge than it. Negative: past it. */
 export const gapCm = (live, mark) => live - mark;
 /**
- * Which mark you are chasing. cms count from the edge, so smaller is better and a sliding bird's number goes down.
- * The next one you will reach, or once you are past them all, the best of them (and how far past it you are).
- * place: where you would finish if you stopped right now.
+ * The one mark that decides this go, so the header, the gauge and the result all name the same one: the friend's mark a
+ * dare or a course is about (goal), or else the best of them (the leader in pass-the-phone, a race or a duel).
+ */
+export function targetOf(marks) {
+  if (!marks?.length) return null;
+  return marks.find((m) => m.goal) ?? marks.reduce((a, m) => (m.cm < a.cm ? m : a));
+}
+/**
+ * The mark you are chasing, and how far off it you are. cms count from the edge, so smaller is better and a sliding
+ * bird's number goes down. It is always the target, never whichever mark is nearest, so the gauge never changes its mind.
+ * passed: how many marks you are already past. place: where you would finish if you stopped right now.
  */
 export function chase(marks, live) {
   if (!marks.length) return null;
-  const ahead = marks.filter((m) => m.cm < live), next = ahead.length ? ahead.reduce((a, m) => (m.cm > a.cm ? m : a)) : marks.reduce((a, m) => (m.cm < a.cm ? m : a));
-  return { mark: next, gap: gapCm(live, next.cm), passed: marks.length - ahead.length, place: 1 + ahead.length, leader: !ahead.length || ahead.length === 1 && next.cm === Math.min(...marks.map((m) => m.cm)) };
+  const target = targetOf(marks), ahead = marks.filter((m) => m.cm < live);
+  return { mark: target, gap: gapCm(live, target.cm), passed: marks.length - ahead.length, place: 1 + ahead.length, leader: target.cm === Math.min(...marks.map((m) => m.cm)) };
 }
 /**
  * How a stop went against the marks it was up against. final: cm from the edge, or null for a fall or a miss.
@@ -39,11 +47,13 @@ export function chase(marks, live) {
  */
 export function verdictOf(final, marks) {
   if (!marks.length || final == null || !Number.isFinite(final)) return null;
-  const best = marks.reduce((a, m) => (m.cm < a.cm ? m : a)), by = best.cm - final;
+  const best = targetOf(marks), by = best.cm - final;
   const kind = Math.abs(by) < 0.005 ? 'level' : by > 0 ? 'beat' : 'short';
   const text = kind === 'level' ? 'Dead level!' : kind === 'beat' ? `By ${fmtGap(by)} cm!` : `${fmtGap(by)} cm short!`;
   return { kind, by: Math.abs(by), of: best, text, photo: Math.abs(by) < PHOTO_CM };
 }
+/** Does this result get its own big stamp (and so the game's own pop steps aside)? A long way short does not. */
+export const stampsFor = (v) => !!v && (v.kind !== 'short' || v.by < TENSE_CM);
 /** Everybody in order, closest to the edge first. Ties share a place. */
 export function standingsOf(list) {
   const order = [...list].sort((a, b) => a.cm - b.cm);
@@ -71,11 +81,14 @@ export function keepRecord(rec, v) {
 
 /**
  * g: { scene, sound, buzz, fx, record: { photos, closest, near } kept by the caller, save(), photo(a, b) → { img, at(cm) } or null,
- *      world(cm, z, v): sets v to that point on the plank }
- * Each frame: update(dt, { runners, marks, at, time }).
- *   runners: [{ id, cm, final, moving, done, fell, color, name, z }]  cm from the edge, live and where it will end
- *   marks:   [{ id, cm, color, name, z, g }]  stops already planted (g: their flag, to flutter), or none to plant our own
+ *      world(cm, z, v): sets v to that point on top of the plank, place(obj, cm, z): stands obj there, leaning with the boards }
+ * Each frame: update(dt, { runners, marks, at, time, heel }).
+ *   runners: [{ id, cm, final, moving, done, fell, color, name, z, heel }]  cm from the edge, live and where it will end
+ *   marks:   [{ id, cm, color, name, z, g, goal }]  stops already planted (g: their flag), or none to plant our own
  *   at(cm, z): where that point on the plank is on the screen, in CSS pixels, or null
+ *   heel: how far behind the toes the lines go, cm. A stop is measured at the toes, but a skidding bird's toes are up in
+ *     the air and its heels are on the plank, so every line is drawn a foot's length back, under the heels. The same
+ *     distance for every line, so the gaps you see are the gaps that count.
  */
 export function makeFinish(g) {
   const cv = document.createElement('canvas');
@@ -90,12 +103,12 @@ export function makeFinish(g) {
   const live = new Map(); // id → what we know about a runner
   const flags = new Map(); // id → its flag, riding with its toes
   const own = new Map(); // marks we planted ourselves, by key
-  const _v = new THREE.Vector3();
   let G = null; // what the gauge is showing
+  let H = 0, note = ''; // how far back the lines go (cm), and a line for the next result to carry
   let pending = null, roundSaid = false, printing = true;
   let flash = 0, punch = 0, hold = 0, beat = 0, cardT = 0, busy = 0, strip = 0, lastPhoto = null;
   const cam = { k: 0, cm: 0, span: 2, up: 0, punch: 0 };
-  const stamps = [];
+  const shown = []; // stamps on screen
 
   function size() {
     dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -117,22 +130,21 @@ export function makeFinish(g) {
   function riding(r) {
     let f = flags.get(r.id);
     if (!f) { f = makeFlag(r.color); f.scale.set(0.9, 0.9, r.lane ? 0.3 : 1); g.scene.add(f); flags.set(r.id, f); }
-    g.world(r.cm, r.z, _v);
-    f.position.copy(_v);
+    g.place(f, r.cm + (r.heel ?? H), r.lane ? r.z : 0); // a full-width line sits across the middle of the plank, a lane's across its lane
     f.visible = true;
     return f;
   }
   function plantOwn(list) {
     const keep = new Set();
     for (const m of list) {
-      if (m.g) continue;
-      const key = `${m.id}/${m.cm}`;
-      keep.add(key);
-      let f = own.get(key);
-      if (!f) { f = makeFlag(m.color); if (m.lane) f.scale.z = 0.3; g.scene.add(f); own.set(key, f); }
-      g.world(m.cm, m.z ?? 0, _v);
-      f.position.copy(_v);
-      m.g = f;
+      if (!m.g) {
+        const key = `${m.id}/${m.cm}`;
+        keep.add(key);
+        let f = own.get(key);
+        if (!f) { f = makeFlag(m.color); if (m.lane) f.scale.z = 0.3; g.scene.add(f); own.set(key, f); }
+        m.g = f;
+      }
+      g.place(m.g, m.cm + H, m.lane ? m.z ?? 0 : 0); // every frame: the plank under it bends and tips
     }
     for (const [key, f] of own) if (!keep.has(key)) { g.scene.remove(f); f.userData.free(); own.delete(key); }
   }
@@ -141,8 +153,8 @@ export function makeFinish(g) {
   }
 
   /** The moment you edge past somebody. Bigger for the leader. */
-  function passing(r, m, lead) {
-    const p = g.world(m.cm, r.z, new THREE.Vector3());
+  function passing(r, m, lead, many) {
+    const p = g.world(m.cm + H, r.z, new THREE.Vector3());
     if (lead) {
       flash = 0.42; punch = 1; hold = 0.26; beat = 1;
       g.sound.saved?.(); g.buzz?.('win');
@@ -151,7 +163,8 @@ export function makeFinish(g) {
       punch = Math.max(punch, 0.4); beat = 1;
       g.sound.ding?.(); g.buzz?.('light');
     }
-    stamps.push({ t: 0, text: lead ? 'Past the leader!' : `Past ${m.name}!`, color: lead ? '#58e05a' : '#fff', id: r.id, small: true });
+    for (let i = shown.length - 1; i >= 0; i--) if (shown[i].small) shown.splice(i, 1); // the newest pass replaces the last, never on top of it
+    shown.push({ t: 0, text: lead && !m.goal && many ? 'Past the leader!' : `Past ${m.name}!`, color: lead ? '#58e05a' : '#fff', id: r.id, small: true });
   }
   const said = []; // the last few results, for tests
   function finished(r, v, duel = false) {
@@ -163,17 +176,20 @@ export function makeFinish(g) {
     if (v.kind === 'beat') { if (v.photo) { flash = Math.max(flash, 0.3); punch = 1; } }
     else if (v.kind === 'short') { if (v.by < TENSE_CM) g.sound.flop?.(); }
     else g.sound.clunk?.();
-    if (v.kind !== 'short' || v.by < TENSE_CM) stamps.push(duel && v.kind === 'beat' ? { t: 0, text: `${r.name === 'you' ? 'YOU WIN' : r.name.toUpperCase()} BY ${fmtGap(v.by)} CM!`, color: r.color, id: r.id, sub: near ? 'Unreal!' : `Just ahead of ${v.of.name}` } :{ t: 0, text: v.text.toUpperCase(), color: v.kind === 'beat' ? '#ffcf1f' : v.kind === 'level' ? '#fff' : '#ff8a7a', id: r.id, sub: v.kind === 'beat' ? (near ? 'Unreal!' : `Ahead of ${v.of.name}`) : v.kind === 'short' ? (near ? 'Ohhh! So close' : `Behind ${v.of.name}`) : '' });
-    if (v.photo && printing) { busy = 2.9; pending = { r, v, rec, t: 0.38 }; } // not in a race: the next ledge is coming
+    const extra = note; note = '';
+    const say = stampsFor(v) && (!duel || v.photo && v.kind === 'beat'); // a duel's own banner already says who won, or that it is level: only a photo-finish win adds to it
+    if (say) shown.length = 0; // one message at a time: this one says it all
+    if (say) shown.push(duel && v.kind === 'beat' ? { t: 0, text: `${r.name === 'you' ? 'YOU WIN' : r.name.toUpperCase()} BY ${fmtGap(v.by)} CM!`, color: r.color, id: r.id, sub: near ? 'Unreal!' : '' } :{ t: 0, text: v.text.toUpperCase(), color: v.kind === 'beat' ? '#ffcf1f' : v.kind === 'level' ? '#fff' : '#ff8a7a', id: r.id, sub: v.kind === 'beat' ? (near ? 'Unreal!' : `Ahead of ${v.of.name}`) : v.kind === 'short' ? (near ? 'Ohhh! So close' : `Behind ${v.of.name}`) : '', note: duel ? '' : extra });
+    if (v.photo && printing) { busy = 2.9; pending = { r, v, rec, t: 0.38, H: r.heel ?? H }; } // not in a race: the next ledge is coming
   }
   /** The print: both lines, side on, and the gap between them. */
-  function print(r, v, rec) {
+  function print(r, v, rec, back = 0) {
     const shot = g.photo?.({ cm: r.final, z: r.z, color: r.color }, { cm: v.of.cm, z: v.of.z ?? r.z, color: v.of.color });
     const out = card.querySelector('canvas'), q = out.getContext('2d');
     q.fillStyle = '#fff'; q.fillRect(0, 0, 600, 560);
     if (shot) {
       q.drawImage(shot.img, 20, 20, 560, 520);
-      const [ax, ay] = shot.at(r.final), [bx, by] = shot.at(v.of.cm);
+      const [ax, ay] = shot.at(r.final + back), [bx, by] = shot.at(v.of.cm + back);
       const lines = [[ax, ay, r.color], [bx, by, v.of.color]];
       q.lineCap = 'round';
       for (const [x, y, col] of lines) {
@@ -208,18 +224,19 @@ export function makeFinish(g) {
     return out;
   }
 
-  /** On the plank: a short tick down from each of the two lines, and a bar between them. */
+  /** On the plank, at the near end of the two lines: a bar between them with a tick at each end, the little H, lying on the boards. */
   function bracket(r, ch, at, k, pulse) {
-    const m = ch.mark, A = at(r.cm, r.z), B = at(m.cm, r.z);
+    const near = r.lane ? r.z : 0.9; // the end of the lines nearest you: the middle of the lane is under the bird
+    const m = ch.mark, A = at(r.cm + (r.heel ?? H), near), B = at(m.cm + H, near);
     if (!A || !B) return;
-    const [lx, ly] = A, [mx, my] = B, ahead = ch.gap < 0, yb = Math.max(ly, my) + 22;
-    const col = ahead ? '#58e05a' : '#ffffff', lw = 3.5 + 2 * pulse;
+    const [lx, ly] = A, [mx, my] = B, ahead = ch.gap < 0;
+    const col = ahead ? '#58e05a' : '#ffffff', lw = 3 + 2 * pulse, tick = 7 + 2 * pulse;
     c.globalAlpha = k;
     c.lineCap = 'round';
-    for (const [x, y, colr] of [[lx, ly, r.color], [mx, my, m.color]]) {
-      for (const [s, wd] of [['#2a1a3a', 7], [colr, 3.5]]) { c.strokeStyle = s; c.lineWidth = wd; c.beginPath(); c.moveTo(x, y + 2); c.lineTo(x, yb + 9); c.stroke(); }
+    for (const [s, wd] of [['#2a1a3a', lw + 4], [col, lw]]) { c.strokeStyle = s; c.lineWidth = wd; c.beginPath(); c.moveTo(lx, ly); c.lineTo(mx, my); c.stroke(); }
+    for (const [x, y, colr] of [[mx, my, m.color], [lx, ly, r.color]]) {
+      for (const [s, wd] of [['#2a1a3a', 7], [colr, 3.5]]) { c.strokeStyle = s; c.lineWidth = wd; c.beginPath(); c.moveTo(x, y - tick); c.lineTo(x, y + tick); c.stroke(); }
     }
-    for (const [s, wd] of [['#2a1a3a', lw + 4], [col, lw]]) { c.strokeStyle = s; c.lineWidth = wd; c.beginPath(); c.moveTo(lx, yb); c.lineTo(mx, yb); c.stroke(); }
     c.globalAlpha = 1;
   }
   /**
@@ -250,8 +267,8 @@ export function makeFinish(g) {
     const lw = 4 + 3 * pulse;
     for (const [s, l] of [['#2a1a3a', lw + 4], [col, lw]]) { c.strokeStyle = s; c.lineWidth = l; c.beginPath(); c.moveTo(xl, base - 8); c.lineTo(cx, base - 8); c.stroke(); }
     c.restore();
-    const shown = rangeFor(gap);
-    text(`±${shown} cm`, x1 - 34, y + 26, 12, 'rgba(255,255,255,.7)', { font: 'baloo', line: 0, alpha: k });
+    const rng = rangeFor(gap);
+    text(`±${rng} cm`, x1 - 34, y + 26, 12, 'rgba(255,255,255,.7)', { font: 'baloo', line: 0, alpha: k });
     const t = tensionOf(gap), px = 30 + 16 * t + 6 * pulse;
     if (G.r.moving) text(level ? 'LEVEL!' : `${ahead ? '+' : ''}${fmtGap(gap)} cm`, w / 2, y - 12, px, col, { alpha: k }); // once it stops, the result says it
     text(level ? `with ${m.name}` : ahead ? `ahead of ${m.name}` : `to beat ${m.name}`, w / 2, y + 88, 18, ahead ? '#58e05a' : '#fff', { font: 'baloo', line: 5, alpha: k });
@@ -285,14 +302,19 @@ export function makeFinish(g) {
     get photo() { return lastPhoto; },
     forget() { lastPhoto = null; },
     get said() { return said; },
-    update(dt, { runners = [], marks = [], at, time = 0, prints = true }) {
-      printing = prints;
+    /** Test helper: where each riding line is in the world, by runner. */
+    get lines() { return Object.fromEntries([...flags].filter(([, f]) => f.visible).map(([id, f]) => [id, f.position.toArray()])); },
+    /** A line for the next result to carry under it (how far from the edge, corn), so the game need not pop up its own on top. */
+    note(text) { note = text ?? ''; },
+    update(dt, { runners = [], marks = [], at, time = 0, prints = true, heel = 0, top = 0 }) {
+      printing = prints; H = heel;
+      const rowY = top || Math.max(118, h * 0.16); // the standings, just under the header
       size();
       flash = Math.max(0, flash - dt * 2.6); punch = Math.max(0, punch - dt * 3); hold = Math.max(0, hold - dt); beat = Math.max(0, beat - dt * 3.2);
       busy = Math.max(0, busy - dt); cardT = Math.max(0, cardT - dt);
       if (!cardT && card.classList.contains('on')) card.classList.remove('on');
       plantOwn(marks);
-      if (pending && (pending.t -= dt) <= 0) { const p = pending; pending = null; print(p.r, p.v, p.rec); } // inside the frame, so the picture never flashes up
+      if (pending && (pending.t -= dt) <= 0) { const p = pending; pending = null; print(p.r, p.v, p.rec, p.H); } // inside the frame, so the picture never flashes up
       let best = null, pace = 1, beating = false;
       const seen = new Set();
       // Several birds sliding at once (a duel): each one is up against where the others are right now, never where they will end up.
@@ -307,7 +329,7 @@ export function makeFinish(g) {
         if (r.moving && rivals.length) {
           const ch = chase(rivals, r.cm);
           // Edging past a mark, this frame.
-          for (const m of rivals) if (!m.moving && !s.passed.has(m.id) && r.cm < m.cm && s.gap != null && s.last > m.cm) { s.passed.add(m.id); passing(r, m, m.cm === Math.min(...rivals.map((q) => q.cm))); }
+          for (const m of rivals) if (!m.moving && !s.passed.has(m.id) && r.cm < m.cm && s.gap != null && s.last > m.cm) { s.passed.add(m.id); passing(r, m, m === ch.mark, rivals.length > 1); }
           s.last = r.cm; s.gap = ch.gap;
           const fin = r.final, worth = multi ? runners.some((q) => q.id !== r.id && q.final != null && fin != null && Math.abs(q.final - fin) < TENSE_CM) : fin != null && rivals.some((m) => Math.abs(fin - m.cm) < TENSE_CM);
           const left = fin == null ? 0 : Math.max(0, r.cm - fin), ending = clamp01(1 - left / 90); // how near the end of the slide
@@ -359,14 +381,14 @@ export function makeFinish(g) {
       // The camera: side on and low, framing both lines.
       const want = best ? clamp01(best.t * 1.6 + 0.25) : 0;
       cam.k = damp(cam.k, want, want > cam.k ? 5 : 1.6, dt);
-      if (best) { const a = best.r.cm, b = best.ch.mark.cm; cam.cm = damp(cam.cm || (a + b) / 2, (a + b) / 2, 8, dt); cam.span = damp(cam.span, Math.max(5, Math.abs(a - b) / 50 + 4), 6, dt); cam.up = best.r.z ? 1 : 0; }
+      if (best) { const a = best.r.cm, b = best.ch.mark.cm, mid = (a + b) / 2 + H * 0.5; cam.cm = damp(cam.cm || mid, mid, 8, dt); cam.span = damp(cam.span, Math.max(5, Math.abs(a - b) / 50 + 4), 6, dt); cam.up = best.r.z ? 1 : 0; }
       cam.punch = punch;
       // Flags flutter harder as it gets tense.
       const shiver = best ? best.t : 0;
       for (const m of marks) if (m.g) m.g.children[1].rotation.y = Math.sin(time * (8 + 10 * shiver) + m.cm) * (0.08 + 0.4 * shiver);
 
       // The overlay.
-      const anything = [...live.values()].some((s) => s.k > 0.02) || flash > 0 || stamps.length || G;
+      const anything = [...live.values()].some((s) => s.k > 0.02) || flash > 0 || shown.length || G;
       strip = damp(strip, runners.some((r) => r.moving) && (marks.length || multi) && [...live.values()].some((s) => s.k > 0.3) ? 1 : 0, 6, dt);
       if (!anything && strip < 0.02) { if (drawn) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); drawn = false; } return; }
       drawn = true;
@@ -380,26 +402,27 @@ export function makeFinish(g) {
       if (strip > 0.02) {
         const list = multi ? runners.filter((q) => !q.fell && (q.moving || q.final != null)).map((q) => ({ cm: Math.max(0, q.moving ? q.cm : q.final), color: q.color, live: q.moving }))
           : [...marks.map((m) => ({ cm: m.cm, color: m.color, live: false })), ...runners.filter((r) => r.moving).map((r) => ({ cm: Math.max(0, r.cm), color: r.color, live: true }))];
-        ladder(list, Math.max(118, h * 0.16), strip);
+        ladder(list, rowY, strip);
       }
       if (G) gauge(G, G.k, beat);
-      for (let i = stamps.length - 1; i >= 0; i--) {
-        const st = stamps[i];
+      for (let i = shown.length - 1; i >= 0; i--) {
+        const st = shown[i];
         st.t += dt;
         const life = st.small ? 0.9 : 1.9;
-        if (st.t > life) { stamps.splice(i, 1); continue; }
+        if (st.t > life) { shown.splice(i, 1); continue; }
         const r = runners.find((q) => q.id === st.id), p = r && at(r.moving ? r.cm : r.final ?? r.cm, r.z);
-        const k = back(clamp01(st.t / 0.28)), fade = clamp01((life - st.t) / 0.3), y = st.small ? Math.max(170, h * 0.25) : G?.multi ? h * 0.3 : (G?.y ?? h * 0.73) - 56;
+        const k = back(clamp01(st.t / 0.28)), fade = clamp01((life - st.t) / 0.3), y = st.small ? Math.max(rowY + 64, h * 0.25) : G?.multi ? h * 0.3 : (G?.y ?? h * 0.73) - 56 - (st.note ? 26 : 0);
         c.save(); c.translate(w / 2, y); c.scale(k, k);
         text(st.text, 0, 0, st.small ? 26 : Math.min(54, (w - 30) / Math.max(6, st.text.length) * 1.75), st.color, { alpha: fade });
         if (st.sub) text(st.sub, 0, 34, 21, '#fff', { font: 'baloo', line: 5, alpha: fade });
+        if (st.note) text(st.note, 0, st.sub ? 60 : 34, 18, '#ffcf1f', { font: 'baloo', line: 5, alpha: fade });
         c.restore();
       }
       if (flash > 0) { c.fillStyle = `rgba(255,255,255,${flash})`; c.fillRect(0, 0, w, h); }
     },
     /** Everything off: a new run, or leaving. */
     clear() {
-      live.clear(); stamps.length = 0; G = null; pending = null; roundSaid = false; dropFlags(); plantOwn([]);
+      live.clear(); shown.length = 0; G = null; pending = null; note = ''; roundSaid = false; dropFlags(); plantOwn([]);
       flash = punch = hold = beat = busy = 0; cam.k = 0; this.pace = 1; this.beating = false;
       cardT = 0; card.classList.remove('on');
       c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); drawn = false;

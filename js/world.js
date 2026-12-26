@@ -7,6 +7,8 @@ import { makeGear, gearCuts, gearLane, gearNear } from './gear.js';
 
 export const BACK = -3.2; // where each ledge starts, behind the bird
 export const GAP = 2.3;
+/** How far the top of the plank boards sits below the ledge's floor line: the boards are 0.13 thick, centred 0.075 down. */
+export const PLANK_TOP = 0.01;
 const HALF = 1.5;
 const LANE = 1.22;
 
@@ -561,6 +563,37 @@ export function buildLedge(ledge, seed) {
     extras: [], // the prize and the trap main.js hangs on this ledge
     place(x, wy) { self.x = x; self.y = wy; group.position.set(x, wy, 0); },
     height: (s) => (s > ledge.cliff ? self.deck(s) : y(s)),
+    /** How far the plank has sunk at s under a bird: the boards bend as the square of the reach (the bird rides it down). */
+    sag(s) {
+      if (see || s <= ledge.cliff) return 0;
+      const k = clamp01((s - ledge.cliff) / Math.max(0.01, ledge.edge - ledge.cliff));
+      return self.bounce * k * k;
+    },
+    /**
+     * The top of whatever is under s, as it is drawn this frame: the grass, or the board there, sunk with the sag (each
+     * board sits level at the sag of its middle) or tipped with a see-saw. Lines and skid marks lie on it.
+     */
+    top(s) {
+      if (s <= ledge.cliff) return y(s);
+      if (see) return self.deck(s) - PLANK_TOP * Math.cos(tip);
+      const shift = cr ? 0 : ledge.edge - ledge.edge0;
+      for (const bd of boards) if (!bd.far && bd.z === 0 && Math.abs(bd.x + shift - s) <= bd.w / 2 + 0.013) return bd.y - PLANK_TOP - self.sag(bd.x + shift);
+      return -PLANK_TOP - self.sag(s);
+    },
+    /** The colour of the floor at s, for a skid mark to sink into: the board there, or the plain grass stripe. Null on anything else. */
+    floorColor(s) {
+      if (s > ledge.cliff) {
+        const shift = cr ? 0 : ledge.edge - ledge.edge0;
+        for (const bd of boards) if (!bd.far && bd.z === 0 && Math.abs(bd.x + shift - s) <= bd.w / 2 + 0.013) return bd.c;
+        return null;
+      }
+      return patchAt(s) || gearLane(ledge, s, 0) !== undefined ? null : biome.top[Math.abs(Math.floor(s)) % 2];
+    },
+    /** Which way that top slopes at s, radians. Boards stay level as they sink, so only the grass and a see-saw lean. */
+    tilt(s) {
+      if (s > ledge.cliff) return see ? tip : 0;
+      return Math.atan((y(s + 0.04) - y(s - 0.04)) / 0.08);
+    },
     breakPlank() { broken = true; boards.forEach((bd, k) => { if (bd.t === Infinity) bd.t = 0.05 * (boards.length - k); }); },
     update(dt, t) {
       if (cr && !broken) {

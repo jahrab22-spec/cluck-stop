@@ -38,6 +38,32 @@ export const birdById = (id) => FLOCK.find((b) => b.id === id) ?? FLOCK[0];
 
 const S = 1.12; // overall size
 
+/** The leg and its foot side on, as (x, y) points in the leg's own space, each only once, so they are cheap to turn. */
+function footOutline(g) {
+  const pts = new Map(), p = new THREE.Vector3();
+  g.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(g.matrixWorld).invert();
+  g.traverse((o) => {
+    if (!o.geometry) return;
+    const at = o.geometry.attributes.position, m = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+    for (let k = 0; k < at.count; k++) { p.fromBufferAttribute(at, k).applyMatrix4(m); pts.set(`${Math.round(p.x * 2000)},${Math.round(p.y * 2000)}`, [p.x, p.y]); }
+  });
+  return [...pts.values()];
+}
+/** Where the feet are, side on, in the bird's own space: the lowest point (sole), the back of what is down there (heel) and the front (toe). */
+function feetAt(soles, legs, legLen, lean, rest = false) {
+  const cl = Math.cos(lean), sl = Math.sin(lean), all = [];
+  soles.forEach((pts, k) => {
+    const a = rest ? 0 : legs[k].rotation.z, ca = Math.cos(a), sa = Math.sin(a), lx = legs[k].position.x, ly = rest ? legLen : legs[k].position.y;
+    for (const [x, y] of pts) { const px = ca * x - sa * y + lx, py = sa * x + ca * y + ly; all.push(cl * px - sl * py, sl * px + cl * py); }
+  });
+  let sole = Infinity;
+  for (let i = 1; i < all.length; i += 2) sole = Math.min(sole, all[i]);
+  let heel = Infinity, toe = -Infinity;
+  for (let i = 0; i < all.length; i += 2) if (all[i + 1] < sole + 0.025) { heel = Math.min(heel, all[i]); toe = Math.max(toe, all[i]); }
+  return { sole, heel, toe };
+}
+
 export function makeBird(id) {
   const c = birdById(id), kit = KIT[c.kit];
   const root = new THREE.Group();
@@ -159,11 +185,20 @@ export function makeBird(id) {
     return g;
   });
 
-  const st = { pose: 'idle', lean: 0, flap: 0, squash: 1, eye: 1, look: 0, phase: 0, turn: 0, blink: 2 };
+  const st = { pose: 'idle', lean: 0, flap: 0, squash: 1, eye: 1, look: 0, phase: 0, turn: 0, blink: 2, plant: 0 };
   const ease = (a, b, r, dt) => a + (b - a) * (1 - Math.exp(-r * dt));
+  // The outline of each foot, side on, so a skid can keep its heels on the plank (see plant below).
+  const soles = legs.map(footOutline);
+  const rest = feetAt(soles, legs, legLen, 0, true);
 
   return {
     root, id: c.id, info: c, state: st,
+    /**
+     * How far the heels are behind the point a stop is measured at (the toes), in world units, as the bird is drawn now,
+     * big bird included. off: how far behind that point the game puts the bird's root, at normal size (0.2 everywhere).
+     * While it skids the heels stay right there too (see plant), so a line drawn there is under the heels all the way.
+     */
+    heelBack(off = 0.2) { return (off / S - rest.heel) * root.scale.x; },
     grow(k) { root.scale.setScalar(S * k); },
     /** The fox takes the tail, a gold stop grows it back. */
     tail(on) { tailMesh.visible = on; sore.visible = !on; },
@@ -234,6 +269,14 @@ export function makeBird(id) {
       }
       legs[0].rotation.z = ease(legs[0].rotation.z, l0, f, dt);
       legs[1].rotation.z = ease(legs[1].rotation.z, l1, f, dt);
+      // A skid digs its heels in, toes up. Swinging the legs forward would lift the feet off the plank and walk the heels
+      // forward, so the whole bird sits back and down until its heels are on the plank where they were standing: the heel
+      // line stays a foot's length behind where the toes will come down, and the feet never float.
+      st.plant = ease(st.plant, pose === 'skid' ? 1 : 0, pose === 'skid' ? 30 : 8, dt);
+      if (st.plant > 0.002) {
+        const now = feetAt(soles, legs, legLen, st.lean);
+        lean.position.set((rest.heel - now.heel) * st.plant, (rest.sole - now.sole) * st.plant, 0);
+      } else if (lean.position.x || lean.position.y) lean.position.set(0, 0, 0);
       if (kit) { // what a kit adds: wings swung forward (a punch, a point, a thumbs up), legs apart, a twist and a tilt
         const r = mv?.snap ?? 16, wz = mv?.wz ?? [0, 0];
         for (const q of [0, 1]) { wings[q].rotation.z = ease(wings[q].rotation.z, wz[q], r, dt); wings[q].rotation.x += (q ? -1 : 1) * (mv?.wx?.[q] ?? 0); }

@@ -128,9 +128,11 @@ export function makeFlag(color) {
   cloth.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
   mat.side = THREE.DoubleSide;
   const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1, 6), pole), flag = new THREE.Mesh(cloth, mat), line = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.012, 1.9), mat);
-  stick.position.set(0, 0.5, -0.86); flag.position.z = -0.86; line.position.y = 0.014;
-  g.add(stick, flag, line);
-  g.userData.free = () => { cloth.dispose(); stick.geometry.dispose(); line.geometry.dispose(); mat.dispose(); pole.dispose(); };
+  // The line lies on the boards (the group stands on their top): a dark edge either side keeps it crisp on any wood.
+  const ink = new THREE.MeshBasicMaterial({ color: '#2a1a3a' }), edge = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.006, 1.92), ink);
+  stick.position.set(0, 0.5, -0.86); flag.position.z = -0.86; line.position.y = 0.008; edge.position.y = 0.003;
+  g.add(stick, flag, line, edge);
+  g.userData.free = () => { cloth.dispose(); stick.geometry.dispose(); line.geometry.dispose(); edge.geometry.dispose(); mat.dispose(); pole.dispose(); ink.dispose(); };
   return g;
 }
 
@@ -282,10 +284,10 @@ export function makeDuo(g) {
     g.fx.confetti(g.cur().x + p[won].stop, g.cur().y, z(won), 26);
     show();
   }
-  /** A flag where somebody's toes stopped. */
+  /** A flag where somebody stopped. The photo finish stands it under their heels, on the boards, every frame after. */
   function plant(q, k) {
-    const f = makeFlag(SIDES[k].color);
-    f.position.set(g.cur().x + q.stop, g.cur().y, n > 2 ? z(k) : 0);
+    const f = makeFlag(SIDES[k].color), c = g.cur(), at = q.stop - (birds[k].heelBack?.() ?? 0);
+    f.position.set(c.x + at, c.y + (c.top?.(at) ?? 0), n > 2 ? z(k) : 0);
     if (n > 2) f.scale.set(1, 1, 0.3);
     g.scene.add(f); flags.push(f); q.flag = f;
   }
@@ -371,7 +373,7 @@ export function makeDuo(g) {
           const at = Math.min(q.skid.s.length - 1, Math.floor(q.at));
           q.off *= Math.exp(-dt * 8);
           q.s = q.skid.s[at] + (q.verdict === 'fall' ? 0 : q.off); q.v = q.skid.v[at]; pose = 'skid'; rub = Math.max(rub, q.v);
-          if (Math.random() < dt * 40 * rate && q.v > 0.6) g.fx.dust(c.x + q.s, c.y + c.height(q.s), zk, 1, c.biome.top[0], 0.7);
+          if (Math.random() < dt * 40 * rate && q.v > 0.6 && !g.beating?.()) g.fx.dust(c.x + q.s, c.y + c.height(q.s), zk, 1, c.biome.top[0], 0.7);
           if (q.verdict === 'fall' && q.s > led.edge) drop(q, k, Math.max(0.8, q.v));
           else if (q.verdict === 'fall' && led.gap && at >= q.skid.s.length - 1 && q.s > led.gap.a && q.s < led.gap.b) drop(q, k, 0.6); // straight down the hole
           else if (at >= q.skid.s.length - 1 && Math.abs(q.off) < 0.02) { q.st = 'stop'; q.v = 0; q.s = q.stop; if (q.verdict === 'short') g.sound.cluck(0.7); else { g.sound.safe(); if (!out[k] && q.verdict !== 'fall') plant(q, k); } }
@@ -394,13 +396,13 @@ export function makeDuo(g) {
           b.update(dt, time, 'panic', 0);
         } else {
           const hop = led.gap && (q.st === 'run' || q.st === 'skid') && q.s > led.gap.a && q.s < led.gap.b ? Math.sin((Math.PI * (q.s - led.gap.a)) / (led.gap.b - led.gap.a)) * 0.32 : 0; // a hop over the hole
-          b.root.position.set(c.x + q.s - 0.2, c.y + c.height(q.s) + hop, zk);
+          b.root.position.set(c.x + q.s - 0.2, c.y + c.height(q.s) - (c.sag?.(q.s) ?? 0) + hop, zk); // down with the boards as they bend
           b.root.rotation.z = damp(b.root.rotation.z, q.s < led.cliff ? Math.atan((c.height(q.s + 0.05) - c.height(q.s - 0.05)) / 0.1) : 0, 20, dt);
           b.update(dt, time, pose, q.v);
           if (!lead || q.s > lead.s) lead = q;
         }
         rings[k].visible = q.st !== 'fall';
-        rings[k].position.set(c.x + q.s - 0.2, c.y + c.height(Math.min(q.s, led.edge)) + 0.03, zk);
+        rings[k].position.set(c.x + q.s - 0.2, c.y + c.height(Math.min(q.s, led.edge)) - (c.sag?.(Math.min(q.s, led.edge)) ?? 0) + 0.03, zk);
       });
       g.screech(rub * 0.8);
       if (lead && phase === 'run') g.contraptions(lead.s, lead.v, dt * rate);

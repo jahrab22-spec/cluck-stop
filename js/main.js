@@ -24,7 +24,7 @@ import { makeFriends } from './friends.js';
 import { makeReel, wakeCamera } from './reel.js';
 import { tickTwists, lockTwists, resetTwists, landCart, rollCart, lockBridge, twistFor, noPrize, TWIST_INTRO, twistCoach, LESSONS as TWIST_LESSONS, DOUBLE_CORN, EGG_CORN, dareCm, TWISTS } from './twists.js';
 import { makeTwistSign } from './twistgear.js';
-import { makeFinish, verdictOf, chase as chaseMark, fmtGap } from './finish.js';
+import { makeFinish, verdictOf, chase as chaseMark, fmtGap, stampsFor } from './finish.js';
 
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -815,8 +815,14 @@ function showScore(bump) {
     const best = run.pass ? null : store.courses.best[courseKey(run.course)] ?? null;
     s.textContent = run.pass ? SIDES[run.pass.turn].name : best == null ? '- cm' : `${fmt(best)} cm`;
     s.style.color = run.pass ? SIDES[run.pass.turn].color : '';
+    if (!run.pass && best != null) s.dataset.unit = 'your best'; // so it is never read as the mark to beat
     const n = starsFor(best);
-    $('under').textContent = run.pass ? `Round ${run.pass.round + 1} of ${PASS_ROUNDS}` : run.mark != null ? `Beat ${fmt(run.mark)} cm` : n < 3 ? `${'★'.repeat(n)}${n ? '  ' : ''}Next star at ${STARS[n]} cm` : '★★★  Now make it zero';
+    if (run.mark != null && !run.pass) { // the same name and colour as its flag, the gauge and the result
+      const who = document.createElement('b');
+      who.textContent = run.dareName ?? 'Friend';
+      who.style.color = '#ff6b6b';
+      $('under').replaceChildren('Beat ', who, `: ${fmt(run.mark)} cm`);
+    } else $('under').textContent = run.pass ? `Round ${run.pass.round + 1} of ${PASS_ROUNDS}` : n < 3 ? `${'★'.repeat(n)}${n ? '  ' : ''}Next star at ${STARS[n]} cm` : '★★★  Now make it zero';
   } else if (run.mode === 'daily') {
     s.textContent = `${Math.min(run.i + 1, DAILY_LEDGES)}/${DAILY_LEDGES}`;
     $('under').textContent = run.results.length ? `${Math.round(run.results.reduce((a, r) => a + r.cm, 0))} cm from the edge so far` : 'Lowest total wins';
@@ -2214,61 +2220,77 @@ const reel = makeReel($('film'));
 const marks = []; // flags where toes have stopped
 
 function clearMarks() { for (const m of marks.splice(0)) { scene.remove(m.g); m.g.userData.free(); } }
-function mark(color, cm, name = '') {
+function mark(color, cm, name = '', goal = false) {
   const g = makeFlag(color);
   scene.add(g);
-  const m = { g, cm, color, name };
+  const m = { g, cm, color, name, goal };
   marks.push(m);
   return m;
 }
-function moveMarks() { for (const m of marks) { m.g.position.set(wx(cur.ledge.edge) - m.cm / CM_PER_UNIT, cur.y, 0); m.g.visible = !(replay && replay.shut); } }
+function moveMarks() { const back = heelCm(); for (const m of marks) { onPlank(m.g, m.cm + back); m.g.visible = !(replay && replay.shut); } }
+/** How far behind the toes (where a stop is measured) your bird's heels are, cm. Every line is drawn that far back, under the heels. */
+const heelCm = () => bird.heelBack() * CM_PER_UNIT;
+const _lay = [0, 0, 0];
+/** For fx.lay: a skid mark laid at m.x when the edge was at m.ref, back on the boards as they are this frame. */
+const layAt = (m) => {
+  const x = m.x + (cur.ledge.crumble ? 0 : cur.ledge.edge - m.ref), s = x - cur.x;
+  _lay[0] = x; _lay[1] = cur.y + cur.top(s); _lay[2] = cur.tilt(s);
+  return _lay;
+};
+/** Stands a flag cm from the edge, on top of the boards (or the grass) as they are this frame, leaning with them. */
+function onPlank(o, cm, z = 0) {
+  const s = cur.ledge.edge - cm / CM_PER_UNIT;
+  o.position.set(wx(s), cur.y + cur.top(s), z);
+  o.rotation.z = cur.tilt(s);
+}
 function markBest() {
   clearMarks();
   const best = store.courses.best[courseKey(run.course)];
   if (best != null) mark('#b98cff', best, 'your best');
-  if (run.mark != null) mark('#ff3b3b', run.mark, run.dareName ?? 'Friend');
+  if (run.mark != null) mark('#ff3b3b', run.mark, run.dareName ?? 'Friend', true); // the one this go is about
 }
 
 /* ---------- photo finishes: whose stop you are sliding at, handed to finish.js, which shows it ---------- */
 
 store.finish ??= {}; // the closest finish you ever won, near misses, photo finishes
-const finish = makeFinish({ scene, sound, buzz, fx, record: store.finish, save, photo: finishPhoto,
-  world: (cm, z, v = new THREE.Vector3()) => v.set(wx(cur.ledge.edge) - cm / CM_PER_UNIT, cur.y, z) });
+const finish = makeFinish({ scene, sound, buzz, fx, record: store.finish, save, photo: finishPhoto, place: onPlank,
+  world: (cm, z, v = new THREE.Vector3()) => { const s = cur.ledge.edge - cm / CM_PER_UNIT; return v.set(wx(s), cur.y + cur.top(s), z); } });
 const ME = '#ffe14d'; // your own line, when you have no colour of your own
-let finRivals = null, finWas = '', raceStops = [];
+let finRivals = null, finWas = '', raceStops = [], finTop = 0;
 const finAt = (cm, z = 0) => {
-  _v.set(wx(cur.ledge.edge) - cm / CM_PER_UNIT, cur.y + 0.02, z).project(camera);
+  const s = cur.ledge.edge - cm / CM_PER_UNIT;
+  _v.set(wx(s), cur.y + cur.top(s) + 0.01, z).project(camera);
   return _v.z > 1 ? null : [(_v.x * 0.5 + 0.5) * innerWidth, (-_v.y * 0.5 + 0.5) * innerHeight];
 };
 /** The stops you are up against on this go: the others' in pass-the-phone, your best and a friend's on a course, the other racer's on this ledge. */
 function rivalsNow() {
   if (run.race) { const cm = raceStops[run.i]; return cm == null ? [] : [{ id: 'them', cm, color: '#2f7bff', name: theirName }]; }
   if (run.mode !== 'close') return [];
-  return marks.map((m, i) => ({ id: `m${i}`, cm: m.cm, color: m.color, name: m.name, g: m.g }));
+  return marks.map((m, i) => ({ id: `m${i}`, cm: m.cm, color: m.color, name: m.name, g: m.g, goal: m.goal }));
 }
 const LIVE = new Set(['skid', 'settle', 'totter', 'midair', 'lunge', 'falling', 'caught', 'rescue', 'over']);
 const safely = (v) => v === 'safe' || v === 'perfect';
 function finishFrame(dt) {
   const on = document.body.dataset.screen === 'play' && run && !replay;
   if (on && duo) {
-    const L = cur.ledge, n = duo.n, runners = [], rivals = [];
+    const L = cur.ledge, n = duo.n, runners = [], rivals = [], heel = Math.min(...duo.birds.map((b) => b.heelBack())) * CM_PER_UNIT; // one length for every lane, so the gaps are true
     duo.players.forEach((q, k) => {
       if (q.st === 'out' || q.st === 'wait') return;
       const z = laneZ(k, n), color = SIDES[k].color, name = duo.robot ? ['you', 'the computer'][k] : duo.far && k === duo.me ? 'you' : duo.name(k), lane = n > 2;
       const final = safely(q.verdict) ? (L.edge - q.stop) * CM_PER_UNIT : null;
       if (q.st === 'stop' && final != null) rivals.push({ id: k, cm: final, color, name, z, lane, g: duo.flagOf(k) });
-      runners.push({ id: k, cm: (L.edge - q.s) * CM_PER_UNIT, final, moving: q.st === 'skid', done: q.st === 'stop', fell: q.st === 'fall', color, name, z, lane });
+      runners.push({ id: k, cm: (L.edge - q.s) * CM_PER_UNIT, final, moving: q.st === 'skid', done: q.st === 'stop', fell: q.st === 'fall', color, name, z, lane, heel });
     });
-    finish.update(dt, { runners, marks: rivals, at: finAt, time });
+    finish.update(dt, { runners, marks: rivals, at: finAt, time, heel });
     return;
   }
-  if (on && state === 'skid' && finWas !== 'skid') finRivals = rivalsNow();
+  if (on && state === 'skid' && finWas !== 'skid') { finRivals = rivalsNow(); finTop = Math.round($('under').getBoundingClientRect().bottom + 10); }
   if (on && run.race && finWas === 'skid' && state !== 'skid' && safely(verdict)) room?.send('rs', run.i, Math.round(edgeCm(cur.ledge, stop) * 100) / 100); // for their flag on this ledge
   finWas = state;
-  if (!on || !LIVE.has(state) || !finRivals?.length) { if (!LIVE.has(state)) finRivals = null; finish.update(dt, { at: finAt, time }); return; }
+  if (!on || !LIVE.has(state) || !finRivals?.length) { if (!LIVE.has(state)) finRivals = null; finish.update(dt, { at: finAt, time, heel: heelCm() }); return; }
   const L = cur.ledge, p = run.pass, color = p ? SIDES[p.turn].color : ME, name = p ? SIDES[p.turn].name : 'you';
-  const runner = { id: 'me', cm: (L.edge - birdS) * CM_PER_UNIT, final: safely(verdict) ? (L.edge - stop) * CM_PER_UNIT : null, moving: state === 'skid', done: state !== 'skid' && safely(verdict), fell: !safely(verdict) && state !== 'skid', color, name, z: 0 };
-  finish.update(dt, { runners: [runner], marks: finRivals, at: finAt, time, prints: !run.race });
+  const runner = { id: 'me', cm: (L.edge - birdS) * CM_PER_UNIT, final: safely(verdict) ? (L.edge - stop) * CM_PER_UNIT : null, moving: state === 'skid', done: state !== 'skid' && safely(verdict), fell: !safely(verdict) && state !== 'skid', color, name, z: 0, heel: heelCm() };
+  finish.update(dt, { runners: [runner], marks: finRivals, at: finAt, time, prints: !run.race, heel: runner.heel, top: finTop });
   if (state === 'settle' && run.alone && finish.busy > 0) settled = Math.max(settled, clock + finish.busy); // let the photo finish be seen
 }
 /** A picture side on, of two stops and the plank between them, for the photo-finish print. */
@@ -2291,7 +2313,7 @@ function finishPhoto(a, b) {
   const img = document.createElement('canvas');
   img.width = 560; img.height = 520;
   img.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, 560, 520);
-  const at = (cm, zz = z) => { _v.set(wx(L.edge) - cm / CM_PER_UNIT, y + 0.02, zz).project(photoCam); return [20 + (((_v.x * 0.5 + 0.5) * W - sx) / sw) * 560, 20 + (((-_v.y * 0.5 + 0.5) * H - sy) / sh) * 520]; };
+  const at = (cm, zz = z) => { const s = L.edge - cm / CM_PER_UNIT; _v.set(wx(s), y + cur.top(s) + 0.01, zz).project(photoCam); return [20 + (((_v.x * 0.5 + 0.5) * W - sx) / sw) * 560, 20 + (((-_v.y * 0.5 + 0.5) * H - sy) / sh) * 520]; };
   return { img, at };
 }
 
@@ -2324,7 +2346,7 @@ function landClose() {
   setDanger(0);
   if (replay) { replay.landed = true; replay.cm = cm; sound.perfect(3); fx.confetti(wx(stop), bird.root.position.y, 0, 18); go('settle'); return; }
   run.tries++;
-  take = { ...take, cm, kind: 'safe', rivals: finRivals?.map((m) => ({ cm: m.cm, color: m.color, name: m.name })) ?? [], vs: verdictOf(cm, finRivals ?? []) };
+  take = { ...take, cm, kind: 'safe', rivals: finRivals?.map((m) => ({ cm: m.cm, color: m.color, name: m.name, goal: m.goal })) ?? [], vs: verdictOf(cm, finRivals ?? []) };
   run.photo = takePhoto(cm);
   take.photo = run.photo;
   if (run.pass) { passed(cm); go('settle'); return; }
@@ -2338,7 +2360,8 @@ function landClose() {
   save();
   const up = r.stars > r.had;
   if (r.best) { sound.perfect(1 + r.stars * 2); buzz('win'); fx.confetti(wx(stop), bird.root.position.y, 0, 14 + r.stars * 8); } else { sound.safe(); buzz('light'); }
-  pop(cm < 1 ? 'Unreal!' : cm <= STARS[2] ? 'By a toenail!' : r.best ? 'New best!' : cm <= STARS[1] ? 'So close!' : `${fmt(cm)} cm`, `${r.best || cm <= STARS[1] ? `${fmt(cm)} cm` : `Best ${fmt(r.was)} cm`}${r.pay ? `  +${r.pay} corn` : ''}`, r.best || cm <= STARS[1] ? 'gold' : '');
+  if (stampsFor(take.vs)) finish.note(`${fmt(cm)} cm${r.best ? '  ·  New best!' : ''}${r.pay ? `  ·  +${r.pay} corn` : ''}`); // the photo finish says it, once
+  else pop(cm < 1 ? 'Unreal!' : cm <= STARS[2] ? 'By a toenail!' : r.best ? 'New best!' : cm <= STARS[1] ? 'So close!' : `${fmt(cm)} cm`, `${r.best || cm <= STARS[1] ? `${fmt(cm)} cm` : `Best ${fmt(r.was)} cm`}${r.pay ? `  +${r.pay} corn` : ''}`, r.best || cm <= STARS[1] ? 'gold' : '');
   run.show = r.best && (up || cm <= STARS[1]) || take.beat; // worth stopping to watch
   if (r.best) markBest();
   showScore(true);
@@ -2402,7 +2425,7 @@ function rollReplay(dt) {
     if (near < 0.9 && beatAt <= 0) { sound.tension(1); beatAt = 0.42; }
   } else r.pace = state === 'midair' || state === 'totter' ? 0.55 : 1;
 }
-const filmAt = new THREE.Vector3(), filmTo = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
+const filmAt = new THREE.Vector3(), filmTo = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
 function filmCamera(dt) {
   const r = replay, real = dt / Math.max(0.05, r.pace), L = cur.ledge, b = bird.root.position, y = cur.y, edge = wx(lip());
   const end = state === 'run' ? wx(L.edge) : Math.min(wx(stop), edge);
@@ -2441,7 +2464,8 @@ function film(dt) {
   const live = (state === 'skid' || done) && r.kind === 'safe' && birdS > L.cliff && r.close > 0.8 && !r.out;
   const put = (s, to) => to.set(wx(s), cur.y + 0.02, 0.98).project(camera);
   const stars = starsFor(r.cm), now = (L.edge - birdS) * CM_PER_UNIT, ch = live && r.rivals?.length ? chaseMark(r.rivals, now) : null;
-  const rival = ch && Math.abs(ch.gap) < 80 ? { at: put(L.edge - ch.mark.cm / CM_PER_UNIT, _c), color: ch.mark.color, name: ch.mark.name, ahead: ch.gap < 0, gap: `${ch.gap < 0 ? '+' : ''}${fmtGap(ch.gap)} cm` } : null;
+  const back = bird.heelBack(); // the lines are drawn under the heels, so the film's are too: the same gap, where the flags are
+  const rival = ch && Math.abs(ch.gap) < 80 ? { at: put(L.edge - ch.mark.cm / CM_PER_UNIT - back, _c), from: put(birdS - back, _d), color: ch.mark.color, name: ch.mark.name, ahead: ch.gap < 0, gap: `${ch.gap < 0 ? '+' : ''}${fmtGap(ch.gap)} cm` } : null;
   reel.draw(canvas, {
     rival,
     time: r.time, title: run.course.name, slow: r.pace < 0.4 && !done, cm: live ? fmt(Math.max(0, (L.edge - birdS) * CM_PER_UNIT)) : null,
@@ -3272,7 +3296,8 @@ function passed(cm) {
     const lead = Math.min(...p.marks.map((m) => m.cm)) === cm;
     sound.perfect(lead ? 3 : 1); buzz('win');
     fx.confetti(wx(stop), bird.root.position.y, 0, lead ? 30 : 12);
-    pop(`${fmt(cm)} cm`, lead && p.marks.length > 1 ? 'In the lead!' : '', 'gold');
+    if (stampsFor(take?.vs)) finish.note(`${fmt(cm)} cm${lead && p.marks.length > 1 ? '  ·  In the lead!' : ''}`);
+    else pop(`${fmt(cm)} cm`, lead && p.marks.length > 1 ? 'In the lead!' : '', 'gold');
   } else { sound.clunk(); pop('Missed!', `+${MISS_CM} cm`, 'bad'); }
   settled = 1.5;
 }
@@ -3623,14 +3648,14 @@ function step(dt, now, gap) {
     stepDist = unmarked ? 0 : stepDist + speed * dt * slow;
     if (stepDist > 0.12 && speed > 0.25) {
       const ink = birdS > L.cliff ? '#7d4c24' : { water: '#d7f0ff', ice: '#ffffff', mud: '#4a2813', grass: cur.biome.lip }[surface];
-      fx.mark(wx(birdS) - 0.1, cur.y + cur.height(birdS), stepDist * 1.3, Math.atan(slopeAt(L, birdS)), ink, birdS > L.cliff);
+      fx.mark(wx(birdS) - 0.1, cur.y + cur.top(birdS - 0.1), stepDist * 1.3, cur.tilt(birdS - 0.1), ink, birdS > L.cliff, cur, L.edge, cur.floorColor(birdS - 0.1)); // on the boards, kept there as they bend, fading into them
       stepDist = 0;
     }
     screech(rub, surface);
     if (surface === 'water' && speed > 0.6 && Math.random() < dt * 50 * slow) fx.splash(wx(birdS), cur.y, speed);
     else if (rub > 0.6 && Math.random() < dt * 60 * slow) {
       const c = birdS > L.cliff ? '#d9a368' : surface === 'ice' ? '#e8fbff' : surface === 'mud' ? '#7a4727' : cur.biome.top[0];
-      if (!(replay?.close > 0.3)) fx.skid(wx(birdS), cur.y + cur.height(birdS), c, speed); // nothing in front of the toes
+      if (!(replay?.close > 0.3) && !(finish.cam.k > 0.3)) fx.skid(wx(birdS), cur.y + cur.height(birdS), c, speed); // nothing in front of the feet and the lines in a close-up
     }
     poseBird(dt, hanging || speed < 0 ? 'panic' : rub < 0.4 && beltAt(L, birdS) ? 'teeter' : 'skid');
     if (speed < 0 && L.seesaw && !flapHint) { flapHint = true; sound.tip(); pop('Whoa!', '', 'bad'); }
@@ -4129,6 +4154,7 @@ function frame(now) {
   updateCoach();
   cur.rider = birdS > cur.ledge.cliff && ['run', 'skid', 'lunge', 'settle', 'totter', 'midair', 'rescue'].includes(state) ? birdS : null;
   cur.update(dt, time);
+  fx.lay(cur, layAt);
   next?.update(dt, time);
   for (const o of old) { o.t -= dt; o.l.update(dt, time); if (o.t <= 0) o.l.dispose(); }
   old = old.filter((o) => o.t > 0);
@@ -4186,7 +4212,15 @@ window.__cluck = {
   get duo() { return duo; },
   get clip() { return filmBlob && { size: filmBlob.size, type: filmBlob.type }; },
   get marks() { return marks.map((m) => m.cm); },
-  get finish() { return { said: finish.said, pace: finish.pace, cam: { ...finish.cam }, busy: finish.busy }; },
+  get finish() { return { said: finish.said, pace: finish.pace, cam: { ...finish.cam }, busy: finish.busy, lines: finish.lines }; },
+  /** Test helper: your bird's feet as drawn this frame (the lowest point, the back of what is down there) and the plank's top under them. */
+  get feet() {
+    bird.root.updateMatrixWorld(true);
+    const p = new THREE.Vector3(), pts = [];
+    bird.root.children[0].children.slice(1).forEach((leg) => leg.traverse((o) => { if (o.geometry) for (let k = 0, at = o.geometry.attributes.position; k < at.count; k++) pts.push(p.fromBufferAttribute(at, k).applyMatrix4(o.matrixWorld).clone()); }));
+    const sole = Math.min(...pts.map((q) => q.y)), heel = Math.min(...pts.filter((q) => q.y < sole + 0.028 * bird.root.scale.x / 1.12).map((q) => q.x));
+    return { state, heel, sole, top: cur.y + cur.top(heel - cur.x), toe: wx(birdS), line: wx(birdS) - bird.heelBack() };
+  },
   get bird() { return bird.id; },
   get room() { return room; },
   get plan() { return duoPlan; },
