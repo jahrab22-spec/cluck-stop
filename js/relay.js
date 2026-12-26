@@ -1,10 +1,10 @@
 // When two phones can't talk to each other directly (mobile data and many home routers block it), their messages go
-// through the game's Firebase Realtime Database instead. Each side writes small batches into a ring of 64 slots under
+// through the game's Firebase Realtime Database instead. Each side writes small batches into a ring of 100 slots under
 // relay/<room code>/<g|h> and listens to the other side's ring as a stream. No library: the database's own web address
 // does it. A line here looks like a PeerJS connection to net.js: on('open'|'data'|'close'|'error'), send(list), close().
 import { relayAccess } from './cloud.js';
 
-const SLOTS = 64, BATCH_MS = 30, GAP_MS = 8000; // GAP_MS: longer than a batch's retries, so a late one still fits in
+const SLOTS = 100, BATCH_MS = 30, GAP_MS = 8000; // GAP_MS: longer than a batch's retries, so a late one still fits in
 const CLOSE = '~close'; // a line closing on purpose says so, as a PeerJS line does, so the other phone knows at once
 
 function emitter() {
@@ -12,13 +12,18 @@ function emitter() {
   return { on(ev, f) { (fns[ev] ??= []).push(f); }, emit(ev, ...a) { for (const f of fns[ev] ?? []) try { f(...a); } catch (e) { setTimeout(() => { throw e; }); } } };
 }
 
+/** Where in the ring a line starts. Several guests share one ring, so each starts somewhere else and they seldom write over
+ * each other's batches before they are read. */
+const startOf = (name) => { let h = 7; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % SLOTS; };
+
 /** Writes batches to one side's ring, in order, a few at a time. */
 function writer(base, token, code, side, k, to) {
+  const from = startOf(k || to());
   let seq = 0, queue = [], timer = 0, dead = false;
   /** One batch, tried again a few times if the network stumbles. Only the very last words ride on "keepalive", which
    * lets them out as the page closes: its small allowance runs dry if ordinary messages use it while the network is
    * down, and then every send after that fails. */
-  const put = (body, s, last, wait = 300) => fetch(`${base}/relay/${code}/${side}/${s % SLOTS}.json?auth=${token}`, { method: 'PUT', body, keepalive: last })
+  const put = (body, s, last, wait = 300) => fetch(`${base}/relay/${code}/${side}/${(s + from) % SLOTS}.json?auth=${token}`, { method: 'PUT', body, keepalive: last })
     .then((r) => { if (!r.ok && r.status >= 500) throw new Error(r.status); })
     .catch(() => { if (!dead && !last && wait < 4000) setTimeout(() => put(body, s, false, wait * 2), wait); }); // a phone changing networks drops what's on the way: try again for a few seconds
   const flush = (last = false) => {

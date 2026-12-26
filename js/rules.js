@@ -137,6 +137,35 @@ export function prizeFor(seed, ledge, { left = Infinity, lucky = false } = {}) {
 
 /** Corn is money, not score. Hard pays double. */
 export const PAY = { dodge: 1, late: 3, gate: 3, set: 3 }; // and one for each of the three on a trick jump
+
+/**
+ * The big number counts jumps, one for every ledge you get past, and nothing else. Everything clever about a landing pays
+ * corn instead, on top of the corn a gold's trick jump flies you through (`TRICK_CORN`, or a popcorn shower).
+ * A gold pays `gold`, and `streak` more for each gold in a row before it, up to `most` more: 1, then 2 for a streak.
+ * A tiny plank pays `tiny`. Big bird, gold fever and a ×2 ledge multiply all of that (`times`). `wings`: what full wings
+ * add to a gold (none: three feathers are their own reward). `extra` is chicks and pins, multiplied too. Hard doubles
+ * every corn later, as it always has. Returns the corn split the way the end of a run shows it: { gold, bonus, total }.
+ * Tuned with tools/simulate-players.mjs: a run pays about a quarter to a third more corn than in the points days, most
+ * of it to players who string golds together.
+ */
+export const CORN = { gold: 1, streak: 1, most: 1, tiny: 1, wings: 0 };
+export const TRICK_CORN = 3; // corn in the air on a gold's trick jump
+export const trickCorn = (popcorn = false) => (popcorn ? SHOWER : TRICK_CORN);
+export function landCorn({ gold = false, combo = 1, tiny = false, wings = false, extra = 0, times = 1 } = {}) {
+  const g = gold ? (CORN.gold + CORN.streak * Math.min(CORN.most, Math.max(0, combo - 1))) * times : 0;
+  const bonus = ((tiny ? CORN.tiny : 0) + extra) * times + (wings && gold ? CORN.wings : 0);
+  return { gold: g, bonus, total: g + bonus };
+}
+/** Nest: every ledge puts this much in the nest, more and more as you climb, on top of what the landing pays. */
+export const nestCorn = (i) => 1 + nestExtra(i);
+/**
+ * What a landing used to add to the score, back when it counted points. Only old dares, sent in points before the
+ * counter meant jumps, are played against it.
+ */
+export function oldPoints({ gold = false, combo = 1, tiny = false, wings = false, extra = 0, times = 1, nest = 0 } = {}) {
+  const p = (tiny ? 3 : 1) + nest;
+  return (gold ? (p + Math.min(5, combo)) * times : p * times) + (wings ? 1 : 0) + extra;
+}
 export const NAP = 5;
 export const START_JET = 4;
 /** One-off power-ups: buy one and it is used up on your next run. */
@@ -154,8 +183,9 @@ export const POWERS = {
 export const TRICKS = ['flip', 'twirl', 'back', 'double', 'super'];
 export const trickFor = (combo) => TRICKS[Math.min(combo, TRICKS.length) - 1] ?? TRICKS[0];
 
-// One goal at a time, always just out of reach. `n` reads progress from the run.
-// Finished ones are remembered by their words, so new goals can go anywhere in the list.
+// One goal at a time, always just out of reach. `n` reads progress from the run (its `score` is jumps).
+// Finished ones are remembered by their words, so new goals can go anywhere in the list. `was`: the words a goal had
+// before, so one done under its old name stays done.
 const on = (style, n) => (r) => (r.style === style ? n(r) : 0);
 const within = (cm) => (r) => (r.closest != null && r.closest <= cm ? 1 : 0);
 export const GOALS = [
@@ -170,19 +200,20 @@ export const GOALS = [
   { text: 'Clear 4 ledges on Hard', of: 4, n: on('hard', (r) => r.cleared), pay: 20 },
   { text: 'Hold all three feathers', of: 1, n: (r) => r.winged, pay: 20 },
   { text: 'Get 3 golds in a row', of: 3, n: (r) => r.bestCombo, pay: 20 },
-  { text: 'Score 20 in Rush', of: 20, n: on('rush', (r) => r.score), pay: 20 },
+  { text: 'Make 15 jumps in Rush', was: 'Score 20 in Rush', of: 15, n: on('rush', (r) => r.score), pay: 20 },
   { text: 'Stop within 8 cm of the edge', of: 1, n: within(8), pay: 20 },
   { text: 'Dodge late, send the fox overboard', of: 1, n: (r) => r.overboards, pay: 25 },
   { text: 'Set off gold fever', of: 1, n: (r) => r.fevers, pay: 30 },
   { text: 'Dodge 2 bites in one run', of: 2, n: (r) => r.dodges, pay: 25 },
   { text: 'Snatch the fox’s bait', of: 1, n: (r) => r.baits, pay: 25 },
+  { text: 'Win a golden egg on an edge dare', of: 1, n: (r) => r.eggs ?? 0, pay: 25 },
   { text: 'Fly with a jetpack', of: 1, n: (r) => r.jets, pay: 25 },
   { text: 'Grab all 10 corn on one ride', of: 10, n: (r) => r.corn, pay: 30 },
   { text: 'Win 3 prizes in one run', of: 3, n: (r) => r.prizes, pay: 30 },
   { text: 'Clear 10 ledges on Hard', of: 10, n: on('hard', (r) => r.cleared), pay: 40 },
   { text: 'Freeze the clock in Rush', of: 1, n: on('rush', (r) => r.freezes), pay: 25 },
   { text: 'Beat a lit fuse in Rush', of: 1, n: on('rush', (r) => r.fuses), pay: 25 },
-  { text: 'Score 40 in Rush', of: 40, n: on('rush', (r) => r.score), pay: 40 },
+  { text: 'Make 22 jumps in Rush', was: 'Score 40 in Rush', of: 22, n: on('rush', (r) => r.score), pay: 40 },
   { text: 'Get 5 golds in a row in Rush', of: 5, n: on('rush', (r) => r.bestCombo), pay: 45 },
   { text: 'Get 8 golds in one run', of: 8, n: (r) => r.perfects, pay: 40 },
   { text: 'Stop within 3 cm of the edge', of: 1, n: within(3), pay: 40 },
@@ -190,7 +221,7 @@ export const GOALS = [
   { text: 'Take 2 rides in one run', of: 2, n: (r) => r.rides, pay: 60 },
   { text: 'Clear 20 ledges on Hard', of: 20, n: on('hard', (r) => r.cleared), pay: 80 },
 ];
-export const nextGoal = (done) => GOALS.find((g) => !done.includes(g.text));
+export const nextGoal = (done) => GOALS.find((g) => !done.includes(g.text) && !(g.was && done.includes(g.was)));
 /** Saves used to hold how many goals were done, counted in this order. */
 const FIRST_GOALS = [
   'Clear 4 ledges in one run', 'Stop on the gold tip twice in a row', 'Ride to a new world', 'Dodge a fox bite', 'Grab 6 corn on one ride',

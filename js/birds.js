@@ -3,6 +3,12 @@ import { THREE, Builder } from './gfx.js';
 import { makeLocs, trackTop, trackSleeve, trackLeg } from './rasta.js';
 import { chefFace, makeWhiskers, chefTop, chefSleeve, chefLeg, ratTail, chefMoves } from './abdula.js';
 import { makeHair, makeSwing, makeUp, makeEyes, setEye, dress, bustle, sleeve, boot, makeFlair } from './glam.js';
+import { kungfu } from './kungfu.js';
+import { madenglish } from './madenglish.js';
+import { nanoo } from './nanoo.js';
+import { kay } from './kay.js';
+// Runners with a kit of their own: each brings its clothes, face, eyes, hair and moves (see kungfu.js for the shape of one).
+const KIT = { kungfu, madenglish, nanoo, kay };
 
 export const FLOCK = [
   { id: 'hen', name: 'Henrietta', at: 0, line: 'Nerves of eggshell.', body: '#ffffff', wing: '#e9eef5', beak: '#ff9d1c', leg: '#ff9d1c', comb: '#f0352b', tail: 'fan', tailColor: '#ffffff' },
@@ -10,12 +16,20 @@ export const FLOCK = [
   { id: 'duck', name: 'Sir Quacks', at: 80, line: 'Could fly. Forgot.', body: '#ffd52e', wing: '#f5bd12', beak: '#ff7d1a', leg: '#ff7d1a', bill: true, tail: 'flick', tailColor: '#ffd52e' },
   { id: 'penguin', name: 'Slippy', at: 160, line: 'Finds ice relaxing.', body: '#2b3350', wing: '#1f263e', beak: '#ffa51f', leg: '#ffa51f', chest: '#ffffff', face: '#ffffff', tail: 'stub', tailColor: '#1f263e' },
   { id: 'flamingo', name: 'Flo', at: 280, line: 'Stops on one leg. Shows off.', body: '#ff7fae', wing: '#ff5b96', beak: '#2e2733', leg: '#ff5b96', neck: 0.42, legs: 0.25, tail: 'flick', tailColor: '#ff5b96', small: true },
+  { id: 'kungfu', name: 'Kung Fu', at: 380, line: 'Stops like a falling leaf.', body: '#7a1a36', wing: '#7a1a36', head: '#fbefd6', beak: '#ffb52e', leg: '#ffb52e', tail: 'none', tailColor: '#fff4df', kit: 'kungfu', voice: ['whoosh'],
+    tip: '#e8a33a', wattle: '#ff3a30', brow: '#4a3324', braid: ['#2a1b14', '#4a3226'], satin: '#1b1219', vest: '#3a2430', shirt: '#fbf8f0', tie: '#ffc83d', square: '#ffc83d', gold: '#ffc83d', pants: '#2a1a24', shoe: '#15121a' },
   { id: 'turkey', name: 'Gravy', at: 450, line: 'Has nothing left to lose.', body: '#7c4a33', wing: '#5f3524', beak: '#ffc861', leg: '#e88b3c', comb: '#ff4b3e', tail: 'wheel', tailColor: '#e07a2d', head: '#6fb7d6' },
+  { id: 'nanoo', name: 'Nanoo', at: 500, line: "Cliff's not going anywhere.", body: '#7fa67b', wing: '#7fa67b', head: '#c98445', beak: '#ffb52e', beak2: '#8a4a22', leg: '#ffb52e', tail: 'stub', tailColor: '#5f8a5c', kit: 'nanoo', voice: ['cluck', 0.72],
+    eye: '#2a1810', lash: '#5a3420', hoodie: ['#7fa67b', '#5f8a5c'], string: '#fbf6ea', tip: '#f0b429', patch: '#f0b429', hat: ['#f0b429', '#d99a17', '#c88a10'], shades: ['#1d1626', '#ff7a3a'], sock: '#fbf6ea', slide: ['#22262e', '#2fb5a8'] },
   { id: 'glam', name: 'Pumpkin', at: 550, line: 'Never out of season.', body: '#ffdf3d', wing: '#ffdf3d', beak: '#ff8a2a', leg: '#ffdf3d', legs: 0.05, tail: 'bustle', tailColor: '#ffc527', glam: true, eye: ['#a5602a', '#4a2412'],
     curl: ['#472419', '#eda547', '#1b0d10'], lid: ['#c4662a', '#ffdf3d'], lips: ['#b3134f', '#dd3f78'], blush: '#ff8a5c', jacket: ['#12a274', '#07694d'], skirt: ['#ffd93b', '#f7b81c'], trim: '#fff6dc', gold: '#ffbe2e', gem: '#1fc79a', bag: ['#07694d', '#ffbe2e'], bow: '#0f8a63', boots: ['#12a274', '#ffbe2e'] },
   { id: 'rasta', name: 'Irie', at: 620, line: 'No rush. Every ledge is fine.', body: '#262a36', wing: '#262a36', head: '#96603a', beak: '#ffb52e', leg: '#ffb52e', tail: 'flick', tailColor: '#96603a', track: true,
     locs: ['#5a3724', '#33200f'], flag: ['#e8322f', '#ffc928', '#1f9d49'], trim: '#ffc928' },
+  { id: 'kay', name: 'Kay', at: 660, line: 'Fresh cut. Fresher stops.', body: '#2547c9', wing: '#f3e9d2', head: '#c98445', beak: '#ffc21a', leg: '#ffc21a', tail: 'flick', tailColor: '#2547c9', kit: 'kay', voice: ['stomp'],
+    hair: '#2a1b14', hairTop: '#3a281e', coil: '#4d3627', fade: '#33261f', rib: ['#2547c9', '#fbf6ea'], letter: '#f3e9d2', edge: '#e8322f', gold: '#ffc83d', joggers: '#2b2d38', kicks: ['#fbfbf7', '#e8322f', '#d9d6cc'] },
   { id: 'robot', name: 'CL-UK 3000', at: 700, line: 'Calculated it. Still fell.', body: '#b8c6d6', wing: '#8093a8', beak: '#ffcf1f', leg: '#5d6d80', comb: '#22d3c5', tail: 'antenna', tailColor: '#22d3c5', eye: '#22d3c5', boxy: true },
+  { id: 'madenglish', name: 'Mad English', at: 780, line: 'Mad as a box of frogs.', body: '#8a7444', wing: '#8a7444', head: '#5c3523', beak: '#ffb52e', beakLow: '#e88f1c', leg: '#5c3523', tail: 'fan', tailColor: '#6a4030', kit: 'madenglish', voice: ['yelp'],
+    eye: '#1d1626', hair: ['#e8361f', '#ff6a2a', '#b51f14'], blush: '#a84c60', lips: ['#b3134f', '#dd3f78'], lash: '#120a10', gem: '#1fc79a', pleats: '#7d6a3e', tweed: ['#a08954', '#6a5630'], shirt: '#f6f2e8', bow: ['#d2232f', '#ffffff'], brass: '#e6b43a', socks: [['#d2232f', '#ffffff'], ['#2c9a4c', '#ffd23a']] },
   { id: 'chef', name: 'Adoula', at: 850, line: 'Every stop, plated perfectly.', body: '#f7f5ef', wing: '#f7f5ef', head: '#8a5a3c', muzzle: '#b98a66', beak: '#eea0a6', leg: '#eea0a6', tail: 'rat', tailColor: '#eea0a6', chef: true,
     beard: ['#1c120d', '#3a271c'], hat: '#ffffff', shemagh: ['#d8282f', '#fbf7f0'], button: '#2b2420', trousers: ['#2d2f3a', '#f0eee8'] },
   { id: 'golden', name: 'The Goose', at: 1000, line: 'Worth more than you.', body: '#ffcb1f', wing: '#f2ab00', beak: '#ff7d1a', leg: '#ff7d1a', neck: 0.3, bill: true, tail: 'flick', tailColor: '#ffe37a', crown: true, chest: '#ffe37a' },
@@ -25,7 +39,7 @@ export const birdById = (id) => FLOCK.find((b) => b.id === id) ?? FLOCK[0];
 const S = 1.12; // overall size
 
 export function makeBird(id) {
-  const c = birdById(id);
+  const c = birdById(id), kit = KIT[c.kit];
   const root = new THREE.Group();
   const lean = new THREE.Group(); // pivots at the toes
   const body = new THREE.Group();
@@ -52,6 +66,7 @@ export function makeBird(id) {
   if (c.glam) dress(b, c);
   if (c.track) trackTop(b, c);
   if (c.chef) chefTop(b, c);
+  kit?.top?.(b, c);
   // The tail is its own piece, because the fox can bite it off.
   const hull = b.mesh();
   const t = c.tailColor;
@@ -67,6 +82,7 @@ export function makeBird(id) {
   if (c.tail === 'antenna') { plume.add('tube', '#5d6d80', [-0.42, 0.75, 0], [0.022, 0.42, 0.022], [0, 0, 0.4]); plume.add('ball', t, [-0.51, 0.97, 0], 0.075); }
   if (c.tail === 'bustle') bustle(plume, c);
   if (c.tail === 'rat') ratTail(plume);
+  kit?.tail?.(plume, c);
   const tailMesh = plume.mesh();
   const sore = new Builder().add('ball', '#ff9db0', [-0.4 * k, 0.42 * k, 0], [0.13, 0.16, 0.17]).add('box', '#fff3d6', [-0.52 * k, 0.45 * k, 0], [0.03, 0.05, 0.19], [0.7, 0, 0]).add('box', '#fff3d6', [-0.52 * k, 0.45 * k, 0], [0.03, 0.05, 0.19], [-0.7, 0, 0]).mesh();
   sore.visible = false;
@@ -80,6 +96,7 @@ export function makeBird(id) {
   if (c.bill) h.add('ball', c.beak, [0.31, -0.055, 0], [0.19, 0.05, 0.13]);
   else if (c.glam) makeUp(h, c);
   else if (c.chef) chefFace(h, c);
+  else if (kit?.face) kit.face(h, c);
   else if (c.id === 'flamingo') { h.add('ball', '#ffe3ec', [0.27, -0.04, 0], [0.1, 0.07, 0.07]); h.add('cone', c.beak, [0.37, -0.12, 0], [0.065, 0.18, 0.065], [0, 0, Math.PI + 0.35]); }
   else h.add('cone', c.beak, [0.33, -0.04, 0], [0.095, 0.22, 0.1], [0, 0, -Math.PI / 2]);
   if (c.comb) {
@@ -97,8 +114,10 @@ export function makeBird(id) {
   const eyes = c.glam ? makeEyes(head, c) : [];
   if (!c.glam) for (const z of [-1, 1]) {
     const e = new THREE.Group();
-    const w = new Builder().add('ball', '#ffffff', [0, 0, 0], [0.1, 0.11, 0.075]).mesh({ receive: false, cast: false });
-    const p = new Builder().add('ball', c.eye ?? '#1d1626', [0.055, 0, z * 0.035], [0.055, 0.062, 0.05]).mesh({ receive: false, cast: false });
+    const wb = new Builder(), pb = new Builder();
+    if (kit?.eye) kit.eye(wb, pb, z, c);
+    else { wb.add('ball', '#ffffff', [0, 0, 0], [0.1, 0.11, 0.075]); pb.add('ball', c.eye ?? '#1d1626', [0.055, 0, z * 0.035], [0.055, 0.062, 0.05]); }
+    const w = wb.mesh({ receive: false, cast: false }), p = pb.mesh({ receive: false, cast: false });
     e.add(w, p);
     e.position.set(0.15, 0.065, z * 0.19);
     head.add(e);
@@ -106,9 +125,10 @@ export function makeBird(id) {
   }
   head.position.set(0.31, (neck ? 0.86 + neck : 0.9 * (c.small ? 0.94 : 1)), 0);
   body.add(head);
-  const swing = c.glam || c.track ? makeSwing() : null, flair = c.glam ? makeFlair() : null;
+  const swing = c.glam || c.track || kit?.hair ? makeSwing() : null, flair = c.glam ? makeFlair() : null;
   if (c.glam) head.add(makeHair(c));
   if (c.track) head.add(makeLocs(c));
+  if (kit?.hair) head.add(kit.hair(c));
 
   // Wings and legs pivot at the shoulder and hip.
   const wings = [-1, 1].map((z) => {
@@ -117,6 +137,7 @@ export function makeBird(id) {
     if (c.glam) sleeve(w, c, z);
     else if (c.track) trackSleeve(w, c, z);
     else if (c.chef) chefSleeve(w, c, z);
+    else if (kit?.sleeve) kit.sleeve(w, c, z);
     else w.add(main, c.wing, [-0.1, -0.13, z * 0.02], c.boxy ? [0.42, 0.3, 0.07] : [0.27 * k, 0.2 * k, 0.07], [0, 0, 0.3]);
     g.add(w.mesh());
     g.position.set(0.02, 0.47 * k, z * 0.35 * k);
@@ -129,8 +150,9 @@ export function makeBird(id) {
     if (c.glam) boot(l, c, legLen);
     else if (c.track) trackLeg(l, c, legLen, z);
     else if (c.chef) chefLeg(l, c, legLen, z);
+    else if (kit?.leg) kit.leg(l, c, legLen, z);
     else l.add('tube', c.leg, [0, -legLen / 2, 0], [0.036, legLen, 0.036]);
-    if (!c.glam && !c.track && !c.chef) for (const q of [-0.5, 0, 0.5]) l.add('ball', c.leg, [0.08, -legLen + 0.022, q * 0.12], [0.11, 0.028, 0.034], [0, -q, 0]);
+    if (!c.glam && !c.track && !c.chef && !kit?.leg) for (const q of [-0.5, 0, 0.5]) l.add('ball', c.leg, [0.08, -legLen + 0.022, q * 0.12], [0.11, 0.028, 0.034], [0, -q, 0]);
     g.add(l.mesh());
     g.position.set(0, legLen, z * 0.15);
     lean.add(g);
@@ -147,6 +169,7 @@ export function makeBird(id) {
     tail(on) { tailMesh.visible = on; sore.visible = !on; },
     /** pose: idle | run | skid | teeter | air | panic | cheer */
     update(dt, t, pose, speed = 0) {
+      st.since = pose === st.pose ? (st.since ?? 0) + dt : 0; // how long in this pose, for moves that tell a little story
       st.pose = pose;
       let lean01 = 0, flap = 0, eye = 1, squash = 1, bob = 0, l0 = 0, l1 = 0, look = 0, nod = 0, roll = 0;
       if (pose === 'idle') {
@@ -185,6 +208,8 @@ export function makeBird(id) {
       const chef = c.chef ? chefMoves(pose, t) : null;
       if (chef?.bob != null) ({ bob, roll, look, flap, l0, l1, lean: lean01 } = chef);
       if (chef?.nod != null) nod = chef.nod;
+      const mv = kit?.moves?.(pose, t, st, speed);
+      if (mv) ({ bob = bob, roll = roll, look = look, flap = flap, l0 = l0, l1 = l1, lean: lean01 = lean01, nod = nod, squash = squash, eye = eye } = mv);
       const sass = flair?.(dt, pose);
       if (sass) { look += (sass.look - look) * sass.on; nod += (sass.nod - nod) * sass.on; flap += sass.arm * 0.45; }
       const f = pose === 'run' ? 30 : 18;
@@ -198,7 +223,8 @@ export function makeBird(id) {
       body.position.set(-0.05, legLen + bob, 0);
       body.scale.set(1 / Math.sqrt(st.squash), st.squash, 1 / Math.sqrt(st.squash));
       head.rotation.set(0, -st.look, ease(head.rotation.z, nod - st.lean * 0.6, 14, dt));
-      wings[0].rotation.x = ease(wings[0].rotation.x, st.flap, f, dt);
+      st.wing = ease(st.wing ?? 0, st.flap, f, dt);
+      wings[0].rotation.x = st.wing;
       wings[1].rotation.x = -wings[0].rotation.x;
       if (c.chef) { // the spoon hand goes up on its own, and the whiskers twitch with each sniff
         st.spoon = ease(st.spoon ?? 0, chef?.spoon ?? 0, 16, dt);
@@ -208,6 +234,16 @@ export function makeBird(id) {
       }
       legs[0].rotation.z = ease(legs[0].rotation.z, l0, f, dt);
       legs[1].rotation.z = ease(legs[1].rotation.z, l1, f, dt);
+      if (kit) { // what a kit adds: wings swung forward (a punch, a point, a thumbs up), legs apart, a twist and a tilt
+        const r = mv?.snap ?? 16, wz = mv?.wz ?? [0, 0];
+        for (const q of [0, 1]) { wings[q].rotation.z = ease(wings[q].rotation.z, wz[q], r, dt); wings[q].rotation.x += (q ? -1 : 1) * (mv?.wx?.[q] ?? 0); }
+        const lx = ease(legs[0].rotation.x, mv?.lx ?? 0, 14, dt);
+        legs[0].rotation.x = lx; legs[1].rotation.x = -lx;
+        st.twist = ease(st.twist ?? 0, mv?.twist ?? 0, 10, dt); body.rotation.y = st.twist;
+        st.tilt = ease(st.tilt ?? 0, mv?.tilt ?? 0, 10, dt); head.rotation.x = st.tilt;
+        swing?.update(dt, head, root.scale.x);
+      }
+      if (c.track) swing.update(dt, head, root.scale.x); // Irie's locs swing too
       st.blink -= dt;
       const shut = st.blink < 0.1 && st.eye < 1.2;
       if (st.blink < 0) st.blink = 1.6 + (t % 1) * 2.4;

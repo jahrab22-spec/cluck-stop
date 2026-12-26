@@ -1,29 +1,118 @@
-// Duel: two birds on one lane, both running at once. Let go last without falling and you win.
+// Duel: two to four birds on one ledge, a lane each, all running at once. Stop closest to the edge without falling and you win.
 import { THREE } from './gfx.js';
 import { makeBird } from './birds.js';
 import { makeRng, hashString } from './rng.js';
 import { runPath, skidPath, judge, edgeCm, ticksToReach, TICKS_PER_MS } from './physics.js';
+import { makeLedge, clashes, WORLD } from './levels.js';
+import { BIOMES } from './world.js';
 
 export const SIDES = [{ name: 'Red', color: '#ff3b3b' }, { name: 'Blue', color: '#2f7bff' }, { name: 'Green', color: '#35c04a' }, { name: 'Pink', color: '#ff62b8' }];
 export const DUO_WINS = 3;
+export const MAX_PLAYERS = 4;
+/** How long a match is: first to this many round wins. */
+export const MATCH_LENGTHS = [1, 3, 5, 7];
 const Z = 0.52;
+/** Where each bird's lane is, across the ledge. Two keep the lanes they always had. */
+export const laneZ = (k, n) => (n <= 2 ? (k ? Z : -Z) : (k - (n - 1) / 2) * (n === 3 ? 0.8 : 0.6));
+/** With more than two, the birds are a little smaller so that four fit side by side. */
+export const birdSize = (n) => (n <= 2 ? 1 : n === 3 ? 0.88 : 0.8);
 const damp = (a, b, r, dt) => a + (b - a) * (1 - Math.exp(-r * dt));
 const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(6.2832 * Math.random());
-/** Which floors turn up in a duel. Two birds can share all of these. */
-export const DUO_FLOORS = [[], ['water'], ['ice'], ['mud'], ['hill'], ['boost'], ['wind'], ['water', 'hill'], ['belt'], ['ice', 'wind'], ['mud', 'boost'], ['chili'], ['water', 'boost'], ['ice', 'hill']];
+/**
+ * What can turn up in a duel: everything that every bird can share fairly at once. Left out: what moves on its own clock
+ * (sliding or crumbling planks, gates, tides, drawbridges, carts), what throws you in the air (springs, nets, loops,
+ * portals), what hides the brink (fog, lights out), and what changes one bird but not another (the mega pill).
+ */
+export const DUEL_KINDS = ['water', 'ice', 'mud', 'hill', 'boost', 'wind', 'belt', 'chili', 'crates', 'gap'];
+const fits = (list) => list.every((x, i) => list.slice(i + 1).every((y) => !clashes(x, y)));
+const combos = (k, from = 0) => (k === 0 ? [[]] : DUEL_KINDS.slice(from).flatMap((x, i) => combos(k - 1, from + i + 1).map((rest) => [x, ...rest]))).filter(fits);
+/** Mixed deals one or two things a round; Chaos two or three. */
+export const MIX_POOL = [...combos(1), ...combos(2)];
+export const CHAOS_POOL = [...combos(2), ...combos(3)];
+/** Kept for older callers: the plain grass first round. */
+export const DUO_FLOORS = [[], ...MIX_POOL];
+export const CHAOS_FLOORS = CHAOS_POOL;
+/** Which floors a match deals. Plain: grass only, pure nerve (but the run and the plank still change). */
+export const FLOOR_MIXES = { mix: { name: 'Mixed', line: 'A new floor each round. Whoever did worst picks it.' }, chaos: { name: 'Chaos', line: 'Two or three floors at once, every round.' }, plain: { name: 'Plain', line: 'Just grass. Nothing to blame but your thumb.' } };
+const keyOf = (f) => [...f].sort().join();
+const KNOWN = new Set([[], ...MIX_POOL, ...CHAOS_POOL].map(keyOf));
+export const knownFloor = (f) => Array.isArray(f) && f.every((x) => typeof x === 'string') && KNOWN.has(keyOf(f));
 
-const FLOORS = { water: ['Water', '#3fa8f0'], ice: ['Ice', '#c9f3ff'], mud: ['Mud', '#8d5732'], hill: ['Hills', '#4fa52a'], boost: ['Boost', '#27d3ff'], wind: ['Wind', '#dfe9f5'], belt: ['Belt', '#59607c'], chili: ['Chilli', '#ff5a1f'] };
+const FLOORS = { water: ['Water', '#3fa8f0'], ice: ['Ice', '#c9f3ff'], mud: ['Mud', '#8d5732'], hill: ['Hills', '#4fa52a'], boost: ['Boost', '#27d3ff'], wind: ['Wind', '#dfe9f5'], belt: ['Belt', '#59607c'], chili: ['Chilli', '#ff5a1f'], crates: ['Crates', '#d9a05b'], gap: ['Broken plank', '#6b4424'] };
 /** What a floor is called, and its colours for the card. */
 export const floorName = (list) => (list.length ? list.map((f) => FLOORS[f][0]).join(' + ') : 'Grass');
 export const floorColors = (list) => (list.length ? list.map((f) => FLOORS[f][1]) : ['#7ed13f']);
-/** The three floors to choose from next. The same on both phones, and never the one you just had. */
-export function floorCards(seed, round, had) {
-  const rng = makeRng(hashString(`${seed}/cards${round}`)), pool = DUO_FLOORS.filter((f) => f.length && f.join() !== had.join()), out = [];
-  while (out.length < 3) out.push(...pool.splice(rng.int(0, pool.length - 1), 1));
+/** A match's own shuffled deck of floors. Cards are dealt from it in turn, so nothing comes round twice in a match. */
+function deckFor(seed, mix) {
+  const rng = makeRng(hashString(`${seed}/deck/${mix}`)), left = [...(mix === 'chaos' ? CHAOS_POOL : MIX_POOL)], out = [];
+  while (left.length) out.push(...left.splice(rng.int(0, left.length - 1), 1));
   return out;
 }
-/** The last plank when it is level pegging is a shorter one. */
-export const isDecider = (wins) => wins.every((w) => w === DUO_WINS - 1);
+/** What the first round is played on. */
+export const firstFloor = (seed, mix = 'mix') => (mix === 'plain' ? [] : deckFor(seed, mix)[0]);
+/** The three floors to choose from next. The same on every phone, never the one you just had, and new every round. */
+export function floorCards(seed, round, had, mix = 'mix') {
+  if (mix === 'plain') return [[]];
+  const deck = deckFor(seed, mix), out = [];
+  for (let k = 1 + round * 3; out.length < 3; k++) { const f = deck[k % deck.length]; if (keyOf(f) !== keyOf(had) && !out.some((o) => keyOf(o) === keyOf(f))) out.push(f); }
+  return out;
+}
+
+/**
+ * The shape of a round's ledge, apart from its floor: how far you run, how fast, how big the plank is and where in the world
+ * you are. Seeded by the match and the round, so every phone builds the same one from the plan it already shares.
+ */
+export function duoShape(seed, round, decider = false) {
+  const rng = makeRng(hashString(`${seed}/shape${round}`));
+  const level = decider ? rng.int(15, 24) : rng.int(4, Math.min(20, 11 + round * 2)); // speed and nerve
+  const length = rng.pick([7, 8, 9.5, 11, 12.5, 14, 16]) + rng.range(0, 0.9); // the run-up
+  const size = decider ? rng.pick([0.68, 0.75, 0.85]) : rng.pick([0.68, 0.8, 0.9, 1, 1, 1.15, 1.35, 1.6]); // the plank
+  const world = rng.int(0, BIOMES.length - 1);
+  return { level, length, size, world };
+}
+/** A round's ledge: the same on every phone, for the same plan. */
+export function duoLedge({ seed, round, floor, decider }) {
+  const shape = duoShape(seed, round, decider);
+  return { ...makeLedge(`${seed}/duo${round}`, shape.level, { features: floor, length: shape.length, size: shape.size }), i: round * WORLD, world: shape.world, shape };
+}
+/** A few words on what makes this round different, for the banner. */
+export function roundLine(L) {
+  const bits = [], plank = L.edge - L.cliff;
+  if (L.cliff < 9) bits.push('short run'); else if (L.cliff > 14) bits.push('long run');
+  if (plank < 1.05) bits.push('tiny plank'); else if (plank > 2.3) bits.push('big plank');
+  if (L.wind > 0) bits.push('wind behind'); else if (L.wind < 0) bits.push('headwind');
+  if (L.vmax > 7.2) bits.push('fast');
+  const text = bits.slice(0, 2).join(', ');
+  return text ? text[0].toUpperCase() + text.slice(1) : '';
+}
+/** The last plank, when it is level pegging at the top, is a shorter one. out: players who have left. */
+export function isDecider(wins, to = DUO_WINS, out = []) {
+  if (to < 2) return false;
+  const live = wins.filter((_, k) => !out[k]);
+  return Math.max(...live) === to - 1 && live.filter((w) => w === to - 1).length >= 2;
+}
+/** Who won the match, or -1. */
+export const championOf = (wins, to = DUO_WINS) => wins.findIndex((w) => w >= to);
+/**
+ * One round. cms: how far from the edge each stopped, Infinity for a fall. The closest wins it, unless it's a tie.
+ * Whoever did worst picks the next floor (a fall is the worst; then fewer wins; then the first lane). -1 when nobody can.
+ */
+export function roundResult(cms, wins, out = []) {
+  const live = cms.map((c, k) => (out[k] ? Infinity : c)), best = Math.min(...live), at = live.flatMap((c, k) => (c === best ? [k] : []));
+  const won = best === Infinity || at.length > 1 ? -1 : at[0];
+  if (won < 0) return { won, picker: -1 };
+  let picker = -1;
+  live.forEach((c, k) => {
+    if (k === won || out[k]) return;
+    if (picker < 0 || c > live[picker] || (c === live[picker] && wins[k] < wins[picker])) picker = k;
+  });
+  return { won, picker };
+}
+/** Everybody in order for the podium: most wins first. Ties share a place. Players who left come last. */
+export function standings(wins, out = []) {
+  const order = wins.map((w, k) => k).sort((a, b) => (out[a] ? 1 : 0) - (out[b] ? 1 : 0) || wins[b] - wins[a] || a - b);
+  return order.map((k) => ({ k, wins: wins[k], out: !!out[k], place: out[k] ? 0 : 1 + wins.filter((w, j) => !out[j] && w > wins[k]).length }));
+}
 
 /** A coloured ring that shows whose bird is whose. */
 export function makeRing(color) {
@@ -46,33 +135,39 @@ export function makeFlag(color) {
 }
 
 /**
- * g: { scene, cur(), sound, screech, buzz, fx, pop, banner, toast, pads, plan, cards(list, chooser, yours), chosen(i), next(floor), over(winner), react(k, i), bird, other, robot, contraptions, wins }
- * far: { me, host, send(...), here(ts), rtt } when the other player is on another phone. Each phone times its own thumb, so the
- * line can be as slow as it likes: what the other one did arrives a moment later, and their bird is eased to where it belongs.
- * Without it, the first player is the bird already in the game.
+ * g: { scene, cur(), sound, screech, buzz, fx, pop, banner, toast, pads, plan, cards(list, chooser, yours), chosen(i), next(floor, by), over(winner, wins), react(k, i),
+ *      bird, other (or others: a bird id per lane), names, n, to, out, robot, contraptions, wins }
+ * far: { me, host, send(...), here(ts), rtt } when the others are on other phones. Each phone times its own thumb, so the
+ * line can be as slow as it likes: what the others did arrives a moment later, and their birds are eased to where they belong.
+ * Every message ends with the lane it is about; the host passes each one on to the other guests.
+ * Without it, everybody is on this phone and the first player is the bird already in the game.
  */
 export function makeDuo(g) {
   const far = g.far ?? null, me = far?.me ?? 0, mine = (k) => !far || k === me;
-  const birds = [g.bird, makeBird(g.other)];
-  g.scene.add(birds[1].root);
-  if (me === 1) birds.reverse();
-  const who = (k) => (g.robot ? ['You', 'Computer'][k] : far ? (k === me ? 'You' : 'They') : SIDES[k].name), wins2 = (k) => `${who(k)} ${who(k) === 'You' || who(k) === 'They' ? 'win' : 'wins'} it!`;
-  const rings = SIDES.slice(0, 2).map((s) => { const r = makeRing(s.color); g.scene.add(r); return r; });
-  const wins = [...(g.wins ?? [0, 0])], held = [false, false], flags = [];
-  let p = [], phase = 'wait', clock = 0, wait = 1, t0 = 0, path = null, rate = 1, said = 0, aim = 0, goAt = 0, now0 = 0, won = -1, cards = [], chosen = -1, early = [], chat = 0;
-  const L = () => g.cur().ledge, round = () => g.plan().round;
+  const n = Math.max(2, Math.min(MAX_PLAYERS, g.n ?? g.wins?.length ?? 2)), to = g.to ?? DUO_WINS, ids = g.others ?? [null, g.other];
+  const birds = Array.from({ length: n }, (_, k) => (k === me ? g.bird : makeBird(ids[k] ?? 'hen')));
+  birds.forEach((b, k) => { if (k !== me) g.scene.add(b.root); b.grow?.(birdSize(n)); });
+  const z = (k) => laneZ(k, n);
+  const name = (k) => g.names?.[k] || SIDES[k].name;
+  const who = (k) => (g.robot ? ['You', 'Computer'][k] : far ? (k === me ? 'You' : n === 2 ? 'They' : name(k)) : SIDES[k].name);
+  const wins2 = (k) => `${who(k)} ${who(k) === 'You' || who(k) === 'They' ? 'win' : 'wins'} it!`;
+  const rings = SIDES.slice(0, n).map((s) => { const r = makeRing(s.color); r.scale.setScalar(n <= 2 ? 1 : n === 3 ? 0.85 : 0.64); g.scene.add(r); return r; });
+  const wins = [...(g.wins ?? Array(n).fill(0))], held = Array(n).fill(false), out = Array.from({ length: n }, (_, k) => !!g.out?.[k] && k !== me), flags = [];
+  let p = [], phase = 'wait', clock = 0, t0 = 0, path = null, rate = 1, said = 0, aim = 0, goAt = 0, now0 = 0, won = -1, picker = -1, cards = [], chosen = -1, early = [], runEarly = [], pickEarly = null, hotSaid = false;
+  const L = () => g.cur().ledge, round = () => g.plan().round, mix = () => g.plan().mix ?? 'mix';
 
   function begin() {
     path = runPath(L(), L().edge + 2);
     for (const f of flags.splice(0)) { g.scene.remove(f); f.userData.free(); }
     line();
-    if (far) { held[1 - me] = false; if (held[me]) far.send('h', round(), 1); const q = early; early = []; q.forEach(hear); }
+    if (far) { for (let k = 0; k < n; k++) if (k !== me) held[k] = false; if (held[me]) far.send('h', round(), 1, me); const q = early; early = []; q.forEach(hear); }
   }
-  /** Both birds back on the line. */
+  /** Everybody back on the line. */
   function line() {
-    p = [0, 1].map(() => ({ st: 'wait', s: 0, v: 0, n: 0, at: 0, skid: null, stop: 0, verdict: '', off: 0, fx: 0, fy: 0, vy: 0, step: 0, spin: 0 }));
-    birds.forEach((b) => { b.root.visible = true; b.root.rotation.set(0, 0, 0); });
-    phase = 'wait'; clock = 0; rate = 1; said = 0;
+    p = birds.map((_, k) => ({ st: out[k] ? 'out' : 'wait', s: 0, v: 0, n: 0, at: 0, skid: null, stop: 0, verdict: '', off: 0, fx: 0, fy: 0, vy: 0, step: 0, spin: 0, hot: false }));
+    birds.forEach((b, k) => { b.root.visible = !out[k]; b.root.rotation.set(0, 0, 0); });
+    if (g.cur().chili) g.cur().chili.visible = true;
+    phase = 'wait'; clock = 0; rate = 1; said = 0; runEarly = []; hotSaid = false;
     if (g.robot) { // it means to stop close, and is only as steady as you make it
       const want = 0.1 + Math.abs(gauss()) * 0.32, steady = 34 - 7 * Math.min(3, wins[0]);
       aim = Math.max(60, ticksToReach(L(), path, L().edge - want) + gauss() * steady * TICKS_PER_MS);
@@ -80,13 +175,24 @@ export function makeDuo(g) {
     show();
   }
   function show() {
-    [...g.pads.children].forEach((d, k) => {
-      d.hidden = g.robot && k === 1;
+    const pads = g.pads;
+    if (!pads) return;
+    while (pads.children.length < n) { const d = document.createElement('div'); d.append(document.createElement('b'), document.createElement('small')); pads.append(d); }
+    pads.dataset.n = n;
+    [...pads.children].forEach((d, k) => {
+      d.hidden = k >= n || (g.robot && k === 1);
+      if (k >= n) return;
       d.style.setProperty('--p', SIDES[k].color);
       d.classList.toggle('down', held[k]);
+      d.classList.toggle('away', out[k]);
       d.children[0].textContent = wins[k];
-      d.children[1].textContent = phase !== 'wait' ? (g.robot ? 'You' : far ? (k === me ? 'You' : 'Them') : SIDES[k].name) : held[k] ? 'Ready!' : g.robot ? 'Hold to start' : mine(k) ? 'Hold' : 'Not ready';
+      d.children[1].textContent = out[k] ? 'Away' : phase !== 'wait' ? (g.robot ? 'You' : far ? (k === me ? 'You' : n === 2 ? 'Them' : name(k)) : SIDES[k].name) : held[k] ? 'Ready!' : g.robot ? 'Hold to start' : mine(k) ? 'Hold' : n > 2 ? name(k) : 'Not ready';
       d.classList.toggle('them', !mine(k));
+      let pips = d.querySelector('.pips');
+      if (!pips) { pips = document.createElement('span'); pips.className = 'pips'; d.append(pips); }
+      if (pips.childElementCount !== to) pips.replaceChildren(...Array.from({ length: to }, () => document.createElement('i')));
+      [...pips.children].forEach((x, i) => x.classList.toggle('on', i < wins[k]));
+      pips.hidden = to < 2 || to > 7;
     });
   }
   function drop(q, k, v) {
@@ -98,105 +204,133 @@ export function makeDuo(g) {
     if (q.st !== 'run') return;
     q.n = Math.max(0, Math.min(path.s.length - 1, Math.round((ts - t0) * TICKS_PER_MS)));
     q.s = path.s[q.n];
-    if (q.s > L().edge) { q.s = L().edge; drop(q, k, path.v[q.n]); far?.send('r', round(), -1, 0, 'fall'); return; }
+    if (q.s > L().edge) { q.s = L().edge; drop(q, k, path.v[q.n]); far?.send('r', round(), -1, 0, 'fall', k); return; }
     q.skid = skidPath(L(), q.s, path.v[q.n], path.air[q.n], path.arc[q.n]);
     q.stop = q.skid.s.at(-1);
     q.verdict = judge(L(), q.stop);
     q.at = 0; q.st = 'skid';
-    far?.send('r', round(), q.n, q.stop, q.verdict);
+    far?.send('r', round(), q.n, q.stop, q.verdict, k);
   }
-  /** What the other phone says its player did. Their bird has run on a little while the news was on its way. */
-  function theyLetGo([, , n, stop, verdict]) {
-    const k = 1 - me, q = p[k];
-    if (q.st !== 'run' || !Number.isInteger(n) || n >= path.s.length) return;
-    if (n < 0 || path.s[n] > L().edge) { drop(q, k, path.v[path.s.findIndex((s) => s > L().edge)] ?? 3); return; }
-    q.n = n;
-    q.skid = skidPath(L(), path.s[n], path.v[n], path.air[n], path.arc[n]);
+  /** What another phone says its player did. Their bird has run on a little while the news was on its way. */
+  function theyLetGo([, , at, stop, verdict], k) {
+    const q = p[k];
+    if (!q || q.st !== 'run' || !Number.isInteger(at) || at >= path.s.length) return;
+    if (at < 0 || path.s[at] > L().edge) { drop(q, k, path.v[path.s.findIndex((s) => s > L().edge)] ?? 3); return; }
+    q.n = at;
+    q.skid = skidPath(L(), path.s[at], path.v[at], path.air[at], path.arc[at]);
     q.stop = q.skid.s.at(-1);
     q.verdict = judge(L(), q.stop);
     if (Number.isFinite(stop) && Math.abs(stop - q.stop) < 0.3 && ['safe', 'perfect', 'short', 'fall'].includes(verdict)) { q.stop = stop; q.verdict = verdict; } // theirs is the one that counts
-    q.at = Math.max(0, (now0 - t0) * TICKS_PER_MS - n);
+    q.at = Math.max(0, (now0 - t0) * TICKS_PER_MS - at);
     q.off = q.s - q.skid.s[Math.min(q.skid.s.length - 1, Math.floor(q.at))];
     q.st = 'skid';
   }
   function count(at) { phase = 'count'; clock = 0; goAt = at; document.getElementById('banner').style.color = ''; g.banner('Ready…'); show(); }
-  function bothReady() {
-    if (phase !== 'wait' || !held[0] || !held[1]) return;
+  function allReady() {
+    if (phase !== 'wait' || !held.every((h, k) => h || out[k])) return;
     if (!far) count(performance.now() + 900 + Math.random() * 900);
     else if (far.host) { const at = performance.now() + 1000 + Math.min(500, far.rtt || 0) + Math.random() * 900; far.send('g', round(), at); count(at); }
   }
   function falseStart(text) { line(); g.banner(''); document.getElementById('banner').className = ''; g.toast(text); }
-  /** News from the other phone: [kind, round, ...]. Anything for a later round waits until this phone gets there. */
+  /** News from another phone: [kind, round, ..., lane]. Anything for a later round waits until this phone gets there. */
   function hear(m) {
     if (!far || !Number.isInteger(m[1]) || m[1] < round()) return;
-    if (m[1] > round()) { if (early.length < 20) early.push(m); return; }
-    const them = 1 - me;
+    if (m[1] > round()) { if (early.length < 40) early.push(m); return; }
+    const lane = (i) => { const k = m[i]; return Number.isInteger(k) && k >= 0 && k < n ? k : n === 2 ? 1 - me : -1; }; // an older game says nothing: with two, it's the other one
     if (m[0] === 'h') {
-      if (m[2]) { held[them] = true; if (phase === 'wait') g.sound.cluck(0.9); bothReady(); } else { held[them] = false; if (phase === 'count' || (phase === 'run' && clock < 1.5)) falseStart('They let go before GO. Again!'); }
+      const k = lane(3);
+      if (k < 0 || k === me || out[k]) return;
+      if (m[2]) { held[k] = true; if (phase === 'wait') g.sound.cluck(0.9); allReady(); } else { held[k] = false; if (phase === 'count' || (phase === 'run' && clock < 1.5)) falseStart(`${n === 2 ? 'They' : who(k)} let go before GO. Again!`); }
     } else if (m[0] === 'g' && !far.host && Number.isFinite(m[2]) && phase === 'wait' && held[me]) count(Math.min(far.here(m[2]), performance.now() + 4000));
-    else if (m[0] === 'r') { if (phase === 'run') theyLetGo(m); else if (phase === 'count') chat = m; } else if (m[0] === 'k') choose(m[2], true);
+    else if (m[0] === 'r') { const k = lane(5); if (k < 0 || k === me) return; if (phase === 'run') theyLetGo(m, k); else if (phase === 'count' && runEarly.length < n) runEarly.push([m, k]); }
+    else if (m[0] === 'k') choose(m[2], true, lane(3));
     show();
   }
-  /** Whoever lost picks the next floor. */
+  /** Whoever did worst picks the next floor. */
   function deal() {
     phase = 'pick'; clock = 0; chosen = -1;
-    cards = floorCards(g.plan().seed, round(), g.plan().floor);
-    if (won < 0) { chosen = 0; clock = 9; return; } // nobody lost, so chance decides
-    g.cards(cards, 1 - won, g.robot ? won === 1 : mine(1 - won));
-    if (chat?.[0] === 'k') { const i = chat[2]; chat = 0; choose(i, true); }
+    cards = floorCards(g.plan().seed, round(), g.plan().floor, mix());
+    if (won < 0 || picker < 0 || mix() === 'plain') { chosen = 0; clock = 9; return; } // nobody lost, so chance decides
+    g.cards(cards, picker, g.robot ? picker === 0 : mine(picker));
+    if (pickEarly) { const [i, by] = pickEarly; pickEarly = null; choose(i, true, by); }
   }
-  function choose(i, theirs = false) {
+  function choose(i, theirs = false, by = picker) {
     if (!cards[i] || chosen >= 0) return;
-    if (phase !== 'pick') { if (theirs && phase === 'done') chat = ['k', 0, i]; return; }
-    if (theirs === mine(1 - won) && far) return;
+    if (phase !== 'pick') { if (theirs && phase === 'done') pickEarly = [i, by]; return; }
+    if (far && theirs && (by !== picker || mine(picker))) return;
     chosen = i; clock = 0;
-    if (far && !theirs) far.send('k', round(), i);
+    if (far && !theirs) far.send('k', round(), i, picker);
     g.chosen(i);
     g.sound.tap();
   }
   function score() {
-    cards = floorCards(g.plan().seed, round(), g.plan().floor);
-    const cm = p.map((q) => (q.verdict === 'safe' || q.verdict === 'perfect' ? edgeCm(L(), q.stop) : Infinity));
+    cards = floorCards(g.plan().seed, round(), g.plan().floor, mix());
+    const cm = p.map((q, k) => (!out[k] && (q.verdict === 'safe' || q.verdict === 'perfect') ? edgeCm(L(), q.stop) : Infinity));
     phase = 'done'; clock = 0;
-    won = cm[0] === cm[1] ? -1 : cm[0] < cm[1] ? 0 : 1;
+    ({ won, picker } = roundResult(cm, wins, out));
     const fmt = (c) => (c === Infinity ? '' : `${c < 10 ? c.toFixed(1) : Math.round(c)} cm`);
-    p.forEach((q, k) => { if (cm[k] < Infinity) { const f = makeFlag(SIDES[k].color); f.position.set(g.cur().x + q.stop, g.cur().y, 0); g.scene.add(f); flags.push(f); } });
-    if (won < 0) { g.banner(cm[0] === Infinity ? 'Nobody!' : 'Dead level!', '', cm[0] === Infinity ? 'No point for that' : 'Go again'); g.sound.clunk(); show(); return; }
+    p.forEach((q, k) => { if (cm[k] < Infinity && !q.flag) plant(q, k); });
+    if (won < 0) { const none = cm.every((c) => c === Infinity); g.banner(none ? 'Nobody!' : 'Dead level!', '', none ? 'No point for that' : 'Go again'); g.sound.clunk(); show(); return; }
     wins[won]++;
     p[won].won = true;
-    const gap = cm[1 - won] === Infinity ? fmt(cm[won]) : `${fmt(cm[won])} against ${fmt(cm[1 - won])}`;
+    const next = Math.min(...cm.filter((c, k) => k !== won));
+    const gap = next === Infinity ? fmt(cm[won]) : `${fmt(cm[won])} against ${fmt(next)}`;
     g.banner(wins2(won), 'go', gap);
     document.getElementById('banner').style.color = SIDES[won].color;
     if (g.robot || far ? won === me : true) { g.sound.perfect(1 + wins[won]); g.buzz('win'); } else g.sound.clunk();
     if (g.robot) g.react(1, won ? (cm[1] < 12 ? 3 : 0) : cm[0] < 12 ? 2 : 4);
-    g.fx.confetti(g.cur().x + p[won].stop, g.cur().y, won ? Z : -Z, 26);
+    g.fx.confetti(g.cur().x + p[won].stop, g.cur().y, z(won), 26);
+    show();
+  }
+  /** A flag where somebody's toes stopped. */
+  function plant(q, k) {
+    const f = makeFlag(SIDES[k].color);
+    f.position.set(g.cur().x + q.stop, g.cur().y, n > 2 ? z(k) : 0);
+    if (n > 2) f.scale.set(1, 1, 0.3);
+    g.scene.add(f); flags.push(f); q.flag = f;
+  }
+  /** Somebody's phone went quiet (on) or came back (off). Away, they sit out: no point, never waited for. */
+  function setOut(k, on) {
+    if (!Number.isInteger(k) || k < 0 || k >= n || k === me || out[k] === !!on) return;
+    out[k] = !!on;
+    const q = p[k], b = birds[k], c = g.cur();
+    if (on) {
+      held[k] = false;
+      if (q && q.st !== 'stop' && q.st !== 'fall') { if (b.root.visible) g.fx.puff(b.root.position.x, b.root.position.y + 0.4, z(k), 10, '#ffffff', 1.4); q.st = 'out'; q.verdict = ''; b.root.visible = false; }
+      allReady();
+    } else if (q && phase === 'wait' && q.st === 'out') { q.st = 'wait'; q.s = 0; b.root.visible = true; b.root.position.set(c.x - 0.2, c.y + c.height(0), z(k)); }
     show();
   }
 
   return {
-    begin, wins, birds, held, robot: g.robot, far: !!far, me, hear, choose: (i) => { if (g.robot ? won === 1 : mine(1 - won)) choose(i); },
+    begin, wins, birds, held, out, n, to, robot: g.robot, far: !!far, me, hear, setOut, who, name,
+    choose: (i) => { if (g.robot ? picker === 0 : mine(picker)) choose(i); },
     get cards() { return phase === 'pick' ? cards : null; },
     get phase() { return phase; },
-    get players() { return p.map((q) => ({ st: q.st, s: q.s, stop: q.stop, verdict: q.verdict })); },
+    get picker() { return picker; },
+    get players() { return p.map((q) => ({ st: q.st, s: q.s, stop: q.stop, verdict: q.verdict, hot: q.hot })); },
     get t0() { return t0; },
+    /** The flag in lane k, once that bird has stopped on the plank. */
+    flagOf: (k) => p[k]?.flag ?? null,
     get path() { return path; },
     /** Where the camera looks, and how near. */
     get view() {
-      const on = p.filter((q) => q.st !== 'fall'), all = on.length ? on : p, mid = all.reduce((a, q) => a + Math.min(q.s, L().edge), 0) / all.length, spread = Math.abs(p[0].s - p[1].s);
-      return phase === 'done' || phase === 'pick' ? { x: L().edge - 1, z: 0.6, ahead: 0.3 } : phase === 'run' && rate < 1 ? { x: L().edge - 1, z: 0.6 + spread * 0.08, ahead: 0.6 } : { x: mid, z: 1, ahead: phase === 'run' ? 3.6 : 4.2 };
+      const on = p.filter((q) => q.st !== 'fall' && q.st !== 'out'), all = on.length ? on : p, mid = all.reduce((a, q) => a + Math.min(q.s, L().edge), 0) / all.length;
+      const ss = all.map((q) => q.s), spread = Math.max(...ss) - Math.min(...ss), wide = n > 2 ? 1.18 : 1;
+      return phase === 'done' || phase === 'pick' ? { x: L().edge - 1, z: 0.6 * wide, ahead: 0.3 } : phase === 'run' && rate < 1 ? { x: L().edge - 1, z: (0.6 + spread * 0.08) * wide, ahead: 0.6 } : { x: mid, z: wide, ahead: phase === 'run' ? 3.6 : 4.2 };
     },
     press(k, ts) {
       if (held[k] || !mine(k)) return;
       held[k] = true;
-      if (phase === 'wait') far?.send('h', round(), 1);
+      if (phase === 'wait') far?.send('h', round(), 1, k);
       if (g.robot) held[1] = true;
-      if (phase === 'wait') { g.sound.cluck(k ? 0.9 : 1.2); bothReady(); }
+      if (phase === 'wait') { g.sound.cluck(k ? 0.9 : 1.2); allReady(); }
       show();
     },
     release(k, ts) {
       if (!held[k] || !mine(k)) return;
       held[k] = false;
-      if (phase === 'wait' || phase === 'count') far?.send('h', round(), 0);
+      if (phase === 'wait' || phase === 'count') far?.send('h', round(), 0, k);
       if (g.robot) held[1] = false;
       if (phase === 'count') { falseStart('Too early! Keep holding until it says GO'); }
       else if (phase === 'run') letGo(k, ts);
@@ -208,63 +342,80 @@ export function makeDuo(g) {
       clock += dt;
       now0 = now;
       if (phase === 'pick') {
-        if (chosen >= 0) { if (clock > 0.75) { phase = 'wait'; g.next(cards[chosen], won < 0 ? -1 : 1 - won); return 0; } }
-        else if (g.robot && won === 0) { if (clock > 1.2) choose(Math.floor(Math.random() * 3)); } else if (clock > 7 && mine(1 - won)) choose(Math.floor(Math.random() * 3));
+        if (chosen >= 0) { if (clock > 0.75) { phase = 'wait'; g.next(cards[chosen], won < 0 || picker < 0 ? -1 : picker); return 0; } }
+        else if (g.robot && picker === 1) { if (clock > 1.2) choose(Math.floor(Math.random() * 3)); } else if (clock > 7 && (mine(picker) || (far?.host && out[picker]))) choose(Math.floor(Math.random() * cards.length)); // the host picks for somebody who went quiet
       }
-      if (phase === 'count' && now >= goAt) { phase = 'run'; clock = 0; t0 = goAt; p.forEach((q) => { q.st = 'run'; }); document.getElementById('banner').style.color = ''; g.banner('GO!', 'go'); g.sound.go(); g.buzz('heavy'); show(); if (chat?.[0] === 'r') { const m = chat; chat = 0; theyLetGo(m); } }
+      if (phase === 'count' && now >= goAt) {
+        phase = 'run'; clock = 0; t0 = goAt; p.forEach((q) => { if (q.st !== 'out') q.st = 'run'; });
+        document.getElementById('banner').style.color = ''; g.banner('GO!', 'go'); g.sound.go(); g.buzz('heavy'); show();
+        const q = runEarly; runEarly = []; for (const [m, k] of q) theyLetGo(m, k);
+      }
       if (phase === 'run') {
         if (g.robot && p[1].st === 'run' && (now - t0) * TICKS_PER_MS >= aim) letGo(1, t0 + aim / TICKS_PER_MS);
         const running = p.some((q) => q.st === 'run'), close = p.some((q) => q.st === 'skid' && q.v < 3.4 && Math.min(q.stop, led.edge) - q.s < 0.9 && q.stop > led.cliff);
-        rate = running || !close ? 1 : 0.36; // never while somebody still has to time it
-        if (rate < 1) { said -= dt; if (said <= 0) { g.sound.tension(1); said = 0.3; } }
+        rate = running ? 1 : Math.min(close ? 0.36 : 1, g.pace?.() ?? 1); // never while somebody still has to time it
+        if (rate < 1 && !g.beating?.()) { said -= dt; if (said <= 0) { g.sound.tension(1); said = 0.3; } }
       } else rate = 1;
       let lead = null, rub = 0;
       p.forEach((q, k) => {
-        const b = birds[k], z = k ? Z : -Z;
+        const b = birds[k], zk = z(k);
         let pose = 'idle';
+        if (q.st === 'out') { b.root.visible = false; rings[k].visible = false; return; }
         if (q.st === 'run') {
-          const n = Math.min(path.s.length - 1, Math.max(0, Math.floor((now - t0) * TICKS_PER_MS)));
-          q.step += path.s[n] - q.s; q.s = path.s[n]; q.v = path.v[n]; pose = 'run';
-          if (q.step > 0.75) { q.step = 0; g.sound.step(q.v, q.s > led.cliff); g.fx.dust(c.x + q.s - 0.3, c.y + c.height(q.s), z, 1, c.biome.top[0], 0.8); }
-          if (q.s > led.edge) { if (mine(k)) { drop(q, k, q.v); far?.send('r', round(), -1, 0, 'fall'); } else { q.s = led.edge; q.v = 0.6; pose = 'teeter'; } } // is it over? Their phone knows
+          const at = Math.min(path.s.length - 1, Math.max(0, Math.floor((now - t0) * TICKS_PER_MS)));
+          q.step += path.s[at] - q.s; q.s = path.s[at]; q.v = path.v[at]; pose = 'run';
+          if (q.step > 0.75) { q.step = 0; g.sound.step(q.v, q.s > led.cliff); g.fx.dust(c.x + q.s - 0.3, c.y + c.height(q.s), zk, 1, c.biome.top[0], 0.8); }
+          if (q.s > led.edge) { if (mine(k)) { drop(q, k, q.v); far?.send('r', round(), -1, 0, 'fall', k); } else { q.s = led.edge; q.v = 0.6; pose = 'teeter'; } } // is it over? Their phone knows
         } else if (q.st === 'skid') {
           q.at += dt * rate * 480;
-          const n = Math.min(q.skid.s.length - 1, Math.floor(q.at));
+          const at = Math.min(q.skid.s.length - 1, Math.floor(q.at));
           q.off *= Math.exp(-dt * 8);
-          q.s = q.skid.s[n] + (q.verdict === 'fall' ? 0 : q.off); q.v = q.skid.v[n]; pose = 'skid'; rub = Math.max(rub, q.v);
-          if (Math.random() < dt * 40 * rate && q.v > 0.6) g.fx.dust(c.x + q.s, c.y + c.height(q.s), z, 1, c.biome.top[0], 0.7);
+          q.s = q.skid.s[at] + (q.verdict === 'fall' ? 0 : q.off); q.v = q.skid.v[at]; pose = 'skid'; rub = Math.max(rub, q.v);
+          if (Math.random() < dt * 40 * rate && q.v > 0.6) g.fx.dust(c.x + q.s, c.y + c.height(q.s), zk, 1, c.biome.top[0], 0.7);
           if (q.verdict === 'fall' && q.s > led.edge) drop(q, k, Math.max(0.8, q.v));
-          else if (n >= q.skid.s.length - 1 && Math.abs(q.off) < 0.02) { q.st = 'stop'; q.v = 0; q.s = q.stop; if (q.verdict === 'short') g.sound.cluck(0.7); else g.sound.safe(); }
+          else if (q.verdict === 'fall' && led.gap && at >= q.skid.s.length - 1 && q.s > led.gap.a && q.s < led.gap.b) drop(q, k, 0.6); // straight down the hole
+          else if (at >= q.skid.s.length - 1 && Math.abs(q.off) < 0.02) { q.st = 'stop'; q.v = 0; q.s = q.stop; if (q.verdict === 'short') g.sound.cluck(0.7); else { g.sound.safe(); if (!out[k] && q.verdict !== 'fall') plant(q, k); } }
         }
+        // The chilli: whoever runs through it gets the turbo the physics already gave them, and you can see and hear it.
+        if (led.chili != null && !q.hot && (q.st === 'run' || q.st === 'skid') && q.s >= led.chili) {
+          q.hot = true;
+          if (c.chili) c.chili.visible = false;
+          if (!hotSaid || mine(k)) g.sound.chili?.();
+          if (mine(k)) g.buzz('heavy');
+          if (!hotSaid) { hotSaid = true; g.pop?.('Chilli!', '', 'bad'); }
+        }
+        if (q.hot && (q.st === 'run' || (q.st === 'skid' && q.v > 1.5))) g.fx.flame(c.x + q.s - 0.4, c.y + c.height(Math.min(q.s, led.edge)) + 0.1, zk);
         if (q.st === 'stop') pose = phase === 'done' || phase === 'pick' ? (q.won ? 'cheer' : 'scared') : q.stop > led.cliff ? 'teeter' : 'idle';
         if (q.st === 'fall') {
           q.vy -= 22 * dt; q.fy += q.vy * dt; q.fx += q.v * dt;
-          b.root.position.set(c.x + q.fx - 0.2, c.y + q.fy, z);
+          b.root.position.set(c.x + q.fx - 0.2, c.y + q.fy, zk);
           b.root.rotation.z -= dt * 5;
-          if (q.fy < -10 && b.root.visible) { b.root.visible = false; g.sound.poof(); g.fx.puff(c.x + q.fx, c.y - 9.5, z, 12, '#ffffff', 2); }
+          if (q.fy < -10 && b.root.visible) { b.root.visible = false; g.sound.poof(); g.fx.puff(c.x + q.fx, c.y - 9.5, zk, 12, '#ffffff', 2); }
           b.update(dt, time, 'panic', 0);
         } else {
-          b.root.position.set(c.x + q.s - 0.2, c.y + c.height(q.s), z);
+          const hop = led.gap && (q.st === 'run' || q.st === 'skid') && q.s > led.gap.a && q.s < led.gap.b ? Math.sin((Math.PI * (q.s - led.gap.a)) / (led.gap.b - led.gap.a)) * 0.32 : 0; // a hop over the hole
+          b.root.position.set(c.x + q.s - 0.2, c.y + c.height(q.s) + hop, zk);
           b.root.rotation.z = damp(b.root.rotation.z, q.s < led.cliff ? Math.atan((c.height(q.s + 0.05) - c.height(q.s - 0.05)) / 0.1) : 0, 20, dt);
           b.update(dt, time, pose, q.v);
           if (!lead || q.s > lead.s) lead = q;
         }
         rings[k].visible = q.st !== 'fall';
-        rings[k].position.set(c.x + q.s - 0.2, c.y + c.height(Math.min(q.s, led.edge)) + 0.03, z);
+        rings[k].position.set(c.x + q.s - 0.2, c.y + c.height(Math.min(q.s, led.edge)) + 0.03, zk);
       });
       g.screech(rub * 0.8);
       if (lead && phase === 'run') g.contraptions(lead.s, lead.v, dt * rate);
-      if (phase === 'run' && p.every((q) => q.st === 'stop' || (q.st === 'fall' && q.fy < -2.5))) score();
-      if (phase === 'done' && clock > 2.3) { const champion = wins.findIndex((w) => w >= DUO_WINS); if (champion >= 0) { phase = 'over'; g.over(champion, wins); } else deal(); }
+      if (phase === 'run' && p.every((q) => q.st === 'stop' || q.st === 'out' || (q.st === 'fall' && q.fy < -2.5))) score();
+      if (phase === 'done' && clock > 2.3) { const champion = championOf(wins, to); if (champion >= 0) { phase = 'over'; g.over(champion, wins); } else deal(); }
       return lead?.s ?? 0;
     },
     dispose() {
-      const other = birds[1 - me];
-      g.scene.remove(other.root, ...rings);
-      other.dispose();
+      birds.forEach((b, k) => { if (k === me) return; g.scene.remove(b.root); b.dispose(); });
+      g.scene.remove(...rings);
       for (const r of rings) { r.geometry.dispose(); r.material.dispose(); }
       for (const f of flags) { g.scene.remove(f); f.userData.free(); }
       g.bird.root.position.z = 0;
+      g.bird.root.visible = true;
+      g.bird.grow?.(1);
     },
   };
 }

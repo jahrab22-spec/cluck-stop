@@ -2,6 +2,7 @@
 // physics is solved backwards to find how long the safe plank has to be.
 import { hashString, makeRng } from './rng.js';
 import { runPath, stopPoint, ticksToReach, targetSpeed, TICK, AIR_TICKS, TICKS_PER_MS, BOOST } from './physics.js';
+import { BUBBLE_SLOW, setCart } from './twists.js';
 
 export const DAILY_LEDGES = 5;
 export const WORLD = 10; // ledges in each world
@@ -22,10 +23,10 @@ const snap = (x) => Math.round(x * 2) / 2;
 // Every mechanic debuts alone, so the game teaches itself. Water and mud always come first. After
 // that each run deals its own hand: a tier has more in it than there are turns for it, and whatever
 // is left over goes back in with the next one. So two runs in a row show you different things.
-export const TIERS = [['water'], ['mud'], ['spring', 'slide', 'hill', 'belt', 'crates', 'seesaw', 'chicks', 'pins'],
-  ['ice', 'crumble', 'giant', 'chili', 'net', 'boost', 'portal', 'loop', 'gap', 'elastic'], ['gate', 'fog', 'wind', 'dark']];
+export const TIERS = [['water'], ['mud'], ['spring', 'slide', 'hill', 'belt', 'crates', 'seesaw', 'chicks', 'pins', 'bubble'],
+  ['ice', 'crumble', 'giant', 'chili', 'net', 'boost', 'portal', 'loop', 'gap', 'elastic', 'tide', 'cart', 'bridge'], ['gate', 'fog', 'wind', 'dark']];
 const DEALT = [1, 1, 4, 7, Infinity]; // how many of each tier (and the leftovers) before the next joins in
-const DEBUT_AT = [2, 4, 6, 7, 9, 11, 12, 14, 15, 17, 18, 21, 22, 24, 26, 27, 29, 32, 34, 36, 38, 41, 43, 45];
+const DEBUT_AT = [2, 4, 6, 7, 9, 11, 12, 14, 15, 17, 18, 21, 22, 24, 26, 27, 29, 32, 34, 36, 38, 41, 43, 45, 47, 49, 51, 53];
 const FLOORS = ['water', 'ice', 'mud'];
 /** All that may greet you in a new world: nothing hidden, nothing timed. */
 export const GENTLE = ['water', 'mud', 'hill', 'belt', 'crates', 'chicks', 'pins'];
@@ -47,7 +48,15 @@ const CLASHES = [['slide', 'crumble'], ['slide', 'fog'], ['crumble', 'fog'], ['c
   // in the dark you only have your memory, so nothing may move or need watching
   ...['fog', 'gate', 'net', 'loop', 'crumble', 'slide', 'portal', 'seesaw', 'gap'].map((f) => ['dark', f]),
   // the band on a loop is painted for one plank, and a mega bird won't fit in it
-  ...['spring', 'net', 'water', 'ice', 'mud', 'hill', 'slide', 'crumble', 'seesaw', 'gap', 'giant', 'wind'].map((f) => ['loop', f])];
+  ...['spring', 'net', 'water', 'ice', 'mud', 'hill', 'slide', 'crumble', 'seesaw', 'gap', 'giant', 'wind'].map((f) => ['loop', f]),
+  // the tide owns the ground at the brink, and one thing that moves with time is enough to watch
+  // (and on a hill, letting go later could stop you a hair shorter as it goes out)
+  ...['water', 'ice', 'mud', 'hill', 'belt', 'boost', 'crates', 'portal', 'spring', 'net', 'loop', 'elastic', 'fog', 'dark', 'slide', 'crumble', 'gate', 'bubble', 'cart', 'bridge'].map((f) => ['tide', f]),
+  // the drawbridge and the cart are planks of their own
+  ...['seesaw', 'gap', 'slide', 'crumble', 'fog', 'dark', 'spring', 'net', 'loop', 'elastic', 'pins', 'chicks', 'bubble'].map((f) => ['cart', f]), ['cart', 'bridge'],
+  ...['seesaw', 'gap', 'slide', 'crumble', 'fog', 'dark', 'spring', 'net', 'loop', 'elastic', 'pins', 'bubble'].map((f) => ['bridge', f]),
+  // slow motion stretches the moment you decide in, so nothing else may keep its own time there
+  ...['fog', 'dark', 'slide', 'crumble', 'gate', 'net', 'spring', 'loop', 'portal', 'gap'].map((f) => ['bubble', f])];
 export const clashes = (a, b) => CLASHES.some((p) => p.includes(a) && p.includes(b));
 
 export function debutsFor(seed) {
@@ -88,6 +97,7 @@ function featuresUpTo(seed, i, debuts) {
 }
 export const featuresFor = (seed, i) => featuresUpTo(seed, i, debutsFor(seed))[i];
 
+/** opts: { level, features, length (run-up to the brink), size (plank, 1 normal) }, all optional. */
 export function makeLedge(seed, i, opts = {}) {
   const rng = makeRng(hashString(`${seed}/${i}`));
   const level = opts.level ?? i;
@@ -123,9 +133,10 @@ export function makeLedge(seed, i, opts = {}) {
     after: type === 'mud' ? 0 : rng.range(0.2, 0.6),
   }));
   spans.unshift(...contraptions(has, rng, d.vmax ** 2 / 15.2));
+  const tide = has('tide') ? { lo: rng.range(0.3, 0.45), hi: rng.range(2.3, 2.8), period: rng.range(3.5, 4.3), phase: rng.range(0, 6.28), locked: false } : null;
   const pad = has('spring') ? rng.range(0.9, 1.5) : 0; // the trampoline sits just before the brink
-  const need = start + (pad ? pad + 0.9 : 0) + spans.reduce((sum, p) => sum + p.w + p.after, 0) + (has('portal') ? 1.8 : 0); // a portal cuts the run short
-  let cliff = Math.max(level < 2 ? 8.5 + level : rng.range(7.5, 12), need) + rng.range(0, 0.49);
+  const need = start + (pad ? pad + 0.9 : 0) + spans.reduce((sum, p) => sum + p.w + p.after, 0) + (has('portal') ? 1.8 : 0) + (tide ? tide.hi + 0.4 : 0); // a portal cuts the run short
+  let cliff = Math.max(opts.length ?? (level < 2 ? 8.5 + level : rng.range(7.5, 12)), need) + rng.range(0, 0.49); // opts.length: a run-up chosen elsewhere (the duel)
   const spring = pad ? cliff - pad : null;
   let to = pad ? spring - 0.6 : cliff;
   const gear = { belt: null, boosts: null, crates: null, portal: null, loop: null, seesaw: null, gap: null, elastic: null };
@@ -142,7 +153,11 @@ export function makeLedge(seed, i, opts = {}) {
   const giant = has('giant') ? snap(rng.range(2.5, 4)) + (gate ? 2 : 0) : null;
   const wind = has('wind') ? (debuts[level] === 'wind' || rng.chance(0.5) ? 1 : -1) * rng.range(1.8, 2.8) : 0;
 
-  const ledge = { i, level, cliff, patches, hills, chili, giant, wind, gate, spring, net: null, fog: has('fog'), slide: null, crumble: null, ...gear, vmax: d.vmax, features };
+  if (tide) { // sized with the water half way in. It floods right up to the brink
+    tide.w = (tide.lo + tide.hi) / 2;
+    patches.push({ a: cliff - tide.w, b: cliff, type: 'water', tide: true });
+  }
+  const ledge = { i, level, cliff, patches, hills, tide, chili, giant, wind, gate, spring, net: null, fog: has('fog'), slide: null, crumble: null, ...gear, vmax: d.vmax, features };
   // Crates cost a share of the speed you arrive with, so a full run always gets through and a slow skid never does.
   if (ledge.crates) ledge.crates.cost = 0.42 * targetSpeed(ledge, ledge.crates.at) ** 2;
 
@@ -175,22 +190,47 @@ export function makeLedge(seed, i, opts = {}) {
 
   // Plank lengths vary around the curve. A tiny plank pays extra.
   const debut = !!debuts[level];
-  let size = level < 3 || debut || has('fog') || has('dark') ? 1 : rng.pick([0.68, 0.85, 1, 1, 1.15, 1.35]);
+  let size = opts.size ?? (level < 3 || debut || has('fog') || has('dark') ? 1 : rng.pick([0.68, 0.85, 1, 1, 1.15, 1.35])); // opts.size: a plank size chosen elsewhere (the duel)
   if (welcome || ledge.seesaw || has('gap')) size = Math.max(welcome ? 1 : 0.85, size);
-  const safeMs = Math.max(58, d.safeMs * size * (debut || welcome ? 1.15 : 1) * (ledge.fog || has('dark') ? 1.2 : 1) * (ledge.net && !debut ? 0.85 : 1));
+  const slowK = has('bubble') ? BUBBLE_SLOW : 1; // in slow motion a plank half as long takes as long to land on
+  const safeMs = Math.max(58, d.safeMs * size * (debut || welcome ? 1.15 : 1) * (ledge.fog || has('dark') ? 1.2 : 1) * (ledge.net && !debut ? 0.85 : 1)) * slowK;
   const path = runPath(ledge, cliff + 9);
   const first = ticksToReach(ledge, path, cliff);
   let safe = Math.round(safeMs * TICKS_PER_MS);
   while (stopPoint(ledge, path, first + safe) - from < (ledge.seesaw ? 0.55 : MIN_PLANK)) safe++; // there is more see-saw either side
   // A full-speed launch must always be too much, or you could let go in the air and be fine.
   if (spring) safe = Math.min(safe, path.s.findIndex((s) => s >= spring - 0.35) - first);
-  const gold = Math.round(Math.min(d.goldMs, safeMs * 0.42) * TICKS_PER_MS);
+  const gold = Math.round(Math.min(d.goldMs * slowK, safeMs * 0.42) * TICKS_PER_MS);
   ledge.edge = ledge.edge0 = stopPoint(ledge, path, first + safe);
   ledge.gold = ledge.gold0 = Math.min(stopPoint(ledge, path, first + safe - gold), ledge.edge - MIN_GOLD);
   if (Object.values(gear).some(Boolean) || ledge.loop) ledge.gold = ledge.gold0 = Math.max(ledge.gold, from + (ledge.seesaw ? 0.3 : 0.35)); // always some plain wood to aim past
   ledge.safeTicks = [first, first + safe];
   ledge.goldTicks = [ticksToReach(ledge, path, ledge.gold), first + safe];
   ledge.tiny = size < 0.8;
+  if (has('bubble')) ledge.bubble = { slow: BUBBLE_SLOW, a: Math.max(0.5, path.s[first] - 1.4) }; // you are well inside before the moment comes
+  if (has('cart')) {
+    // The gold rides a cart up and down the plank, beyond the fox's reach. It is a little longer than a gold tip, as it moves.
+    const len = Math.max(0.3, (ledge.edge0 - ledge.gold0) * 1.15), lo = cliff + 0.6;
+    ledge.edge = ledge.edge0 = Math.max(ledge.edge0, lo + len + rng.range(0.85, 1.2));
+    ledge.gold = ledge.gold0 = ledge.edge0 - len;
+    ledge.cart = { lo, hi: ledge.edge0, len, period: rng.range(2.2, 2.9), phase: rng.range(0, 6.28), locked: false };
+    setCart(ledge, 0);
+    Object.assign(ledge.cart, { a: ledge.gold0, b: ledge.edge0 }); // judged at the far end until it is played
+    ledge.safeTicks = [first, ticksToReach(ledge, path, ledge.edge0) - 1];
+    ledge.goldTicks = [ticksToReach(ledge, path, ledge.gold0), ledge.safeTicks[1]];
+    ledge.tiny = false;
+  }
+  if (has('bridge')) {
+    // The far part of the plank is a drawbridge with the gold at its end. What is left is still a plank you can stop on.
+    const plank = ledge.edge0 - cliff, tip = ledge.edge0 - ledge.gold0, leaf = Math.max(tip + 0.25, Math.min(0.95, Math.max(0.6, plank * 0.5)) * rng.range(0.92, 1)), at = cliff + Math.max(0.8, plank - leaf);
+    ledge.edge = ledge.edge0 = at + leaf;
+    ledge.gold = ledge.gold0 = ledge.edge0 - tip;
+    ledge.bridge = { at, period: rng.range(2.7, 3.4), share: 0.44, phase: rng.range(0, 3.4), k: 0, up: false, locked: false };
+    ledge.wall = null;
+    ledge.safeTicks = [first, ticksToReach(ledge, path, ledge.edge0) - 1];
+    ledge.goldTicks = [ticksToReach(ledge, path, ledge.gold0), ledge.safeTicks[1]];
+    ledge.tiny = false;
+  }
 
   if (has('gap')) {
     // A plank with a hole in it. The near part is the safe stop, and the gold is on the far side.

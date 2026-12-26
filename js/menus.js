@@ -1,5 +1,5 @@
 // The course picker, the course maker and the party menu. They only show things and call back into the game.
-import { COURSES, TILES, WORLDS, PLANKS, PLANK_KINDS, SPEEDS, WEATHER, STARS, STAR_PAY, starsFor, courseKey, fits, problem, cleanName, MAX_TILES } from './courses.js';
+import { COURSES, PACKS, TILES, WORLDS, PLANKS, PLANK_KINDS, SPEEDS, WEATHER, STARS, STAR_PAY, starsFor, courseKey, fits, problem, cleanName, MAX_TILES } from './courses.js';
 import { store, save } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,16 +19,33 @@ function strip(c) {
 }
 const stars = (n) => { const s = el('span', 'stars'); for (let k = 0; k < 3; k++) s.append(el('i', k < n ? 'on' : '', '★')); s.setAttribute('aria-label', `${n} of 3 stars`); return s; };
 
+/** How many stars you have on the built-in courses. */
+export const courseStars = () => COURSES.reduce((a, c) => a + starsFor(store.courses.best[courseKey(c)]), 0);
+
+const heading = (name, line, tally, cls = '') => {
+  const h = el('div', `pack ${cls}`.trim()), words = el('span');
+  words.append(el('b', '', name), el('small', '', line));
+  h.append(words, el('em', '', tally));
+  return h;
+};
+
 /** do: { play(course), build(course or null), share(course) } */
 export function fillCourses(go) {
   const list = $('c-list');
   list.replaceChildren();
+  const got = courseStars(), bestOf = (c) => store.courses.best[courseKey(c)];
+  // A course you have already landed (from a friend's link, say) is never locked away again.
+  const open = (c) => got >= PACKS.find((p) => p.id === c.pack).need || bestOf(c) != null;
+  const inOrder = PACKS.flatMap((p) => COURSES.filter((c) => c.pack === p.id)).filter(open);
+  const next = inOrder.find((c) => bestOf(c) == null) ?? inOrder.find((c) => starsFor(bestOf(c)) < 3);
   const add = (c, mine) => {
-    const row = el('div', 'course'), b = el('button', 'go'), best = store.courses.best[courseKey(c)];
-    const words = el('span', 'words');
-    words.append(el('b', '', c.name), el('small', '', best == null ? 'Not landed yet' : `Best ${fmt(best)} cm`));
+    const row = el('div', 'course'), b = el('button', 'go'), best = bestOf(c);
+    const words = el('span', 'words'), title = el('b', '', c.name);
+    if (c.added && best == null) title.append(el('span', 'tag', 'New'));
+    words.append(title, el('small', '', c === next ? (best == null ? 'Play this next' : 'Go for 3 stars') : best == null ? 'Not landed yet' : `Best ${fmt(best)} cm`));
     b.append(strip(c), words, stars(starsFor(best)));
     b.onclick = () => go.play(c);
+    if (c === next) row.classList.add('next');
     row.append(b);
     if (mine) {
       const edit = el('button', 'mini', 'Edit');
@@ -37,11 +54,34 @@ export function fillCourses(go) {
     }
     list.append(row);
   };
+  if (store.courses.mine.length) list.append(heading('Yours', 'Courses you built', ''));
   for (const c of store.courses.mine) add(c, true);
-  for (const c of COURSES) add(c, false);
-  const got = COURSES.reduce((a, c) => a + starsFor(store.courses.best[courseKey(c)]), 0);
+  for (const p of PACKS) {
+    const all = COURSES.filter((c) => c.pack === p.id), shown = all.filter(open);
+    const tally = `${all.reduce((a, c) => a + starsFor(bestOf(c)), 0)}/${all.length * 3} ★`;
+    if (got >= p.need) list.append(heading(p.name, p.line, tally));
+    else {
+      const h = heading(p.name, `Locked. ${p.need - got} more ★ opens ${all.length} courses`, `${got}/${p.need} ★`, 'locked');
+      h.style.setProperty('--done', `${Math.round((got / p.need) * 100)}%`);
+      list.append(h);
+    }
+    for (const c of shown) add(c, false);
+  }
   $('c-stars').textContent = `${got}/${COURSES.length * 3}`;
   $('c-line').textContent = `Stop as close to the edge as you dare. Stars at ${STARS.join(', ')} cm, and each one pays corn.`;
+}
+
+/** Brings the course to play next into view. Call once the list is on screen. */
+export function showNext() {
+  const list = $('c-list'), row = list.querySelector('.course.next');
+  list.scrollTop = 0;
+  if (!row) return;
+  const low = row.getBoundingClientRect().bottom - list.getBoundingClientRect().top;
+  if (low <= list.clientHeight) return;
+  let top = row; // show its chapter's heading too, if both fit
+  while (top.previousElementSibling && !top.classList.contains('pack')) top = top.previousElementSibling;
+  const from = (e) => e.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  list.scrollTop = low - from(top) <= list.clientHeight ? from(top) : from(row) - list.clientHeight / 3;
 }
 
 /** The maker. `on.change(course)` redraws the 3D view, `on.test(course)` plays it, `on.leave()` goes back. */

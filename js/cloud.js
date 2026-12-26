@@ -19,6 +19,13 @@ export function readFriendCode(text) {
 const loginOf = (code) => `${code.toLowerCase()}@players.cluck-stop.invalid`;
 export const PASSWORD_MIN = 6;
 /** The best score in each mode from both: a new phone starts at zero and must not wipe what you did before. */
+/**
+ * Bests on a profile. easy/hard/rush/nest were points, and older games still write them, so they stay as they are.
+ * Bests in jumps go beside them as j_easy and so on: the leaderboard only ever compares jumps with jumps.
+ * `best` is a map the Firestore rules don't look inside, so no rules change is needed.
+ */
+export const jumpBests = (bests = {}) => Object.fromEntries(Object.entries(bests).filter(([, n]) => typeof n === 'number').map(([m, n]) => [`j_${m}`, n]));
+export const jumpBest = (best, mode) => (typeof best?.[`j_${mode}`] === 'number' ? best[`j_${mode}`] : null);
 const bestOf = (a = {}, b = {}) => { const r = { ...a }; for (const [k, v] of Object.entries(b ?? {})) if (typeof v === 'number' && !(r[k] >= v)) r[k] = v; return r; };
 const newCode = () => Array.from(crypto.getRandomValues(new Uint32Array(FRIEND_CODE)), (x) => LETTERS[x % LETTERS.length]).join('');
 

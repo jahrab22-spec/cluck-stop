@@ -1,24 +1,24 @@
 // The friends screen: your name and code, your friends and whether they're in the game, dares in and out, and who's top.
 // It only draws and asks; main.js plays the dares. g: { cloud, store, save, toast, tap, screen, home, play(dare), live(friend),
-// share(text), link(hash), modes, courseName(dare), last() }
-import { isOnline, cleanName, randomName, readFriendCode, friendHash } from './cloud.js';
+// share(text), link(hash), modes, courseName(dare), last(), dareBack(dare), open() (the friends screen) }
+import { isOnline, cleanName, randomName, readFriendCode, friendHash, jumpBests, jumpBest } from './cloud.js';
+import { groupDares, historyText, levelName, needCount, finished, scoreText, unreadIds } from './dares.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const btn = (text, cls, fn) => { const b = el('button', `btn ${cls ?? ''}`, text); b.onclick = (e) => { e.stopPropagation(); fn(); }; return b; };
-const LIVE_FOR = 3 * 60000; // a "play now" invite is good for this long
+const KEEP_IN_THREAD = 6; // dares kept in one card's history: older ones are tidied away
 
 export function makeFriends(g) {
-  let tab = 'list', topMode = 'rush', open = null, inbox = [], seenNow = new Set();
-  const mine = (d) => d.from === g.cloud.me?.uid;
-  const live = (d) => d.kind === 'live' && Date.now() - d.at < LIVE_FOR;
-  const what = (d) => d.kind === 'course' ? `${g.courseName(d)}: ${d.target} cm` : d.kind === 'live' ? g.raceName(d.mode) : `${d.target} on ${g.modes[d.style]?.name ?? 'Easy'}`;
-  /** Needs you: a dare to play, a live invite, or how your dare went that you haven't looked at. */
-  const waiting = (d) => mine(d) ? d.state === 'played' && !g.store.dareSeen.includes(d.id) : d.kind === 'live' ? live(d) : d.state !== 'played';
+  let tab = 'list', topMode = 'rush', open = null, inbox = [], seenNow = new Set(), clearing = null;
+  const me = () => g.cloud.me?.uid;
+  const mine = (d) => d.from === me();
   const name = (uid) => g.cloud.friend(uid)?.name ?? 'A friend';
+  const level = (d) => levelName(d, { modeName: (s) => g.modes[s]?.name ?? 'Easy', courseName: g.courseName });
+  const grouped = () => groupDares(inbox, me(), { seen: new Set(g.store.dareSeen) });
 
   function count() {
-    const n = inbox.filter(waiting).length;
+    const n = me() ? needCount(grouped(), me()) : 0;
     for (const b of document.querySelectorAll('.fr-badge')) { b.textContent = n || ''; b.hidden = !n; }
     return n;
   }
@@ -67,34 +67,86 @@ export function makeFriends(g) {
       return row;
     });
   }
+  /** One card per friend and level: its name, who holds it with what, the back-and-forth, and one thing to do. */
   function dareRows() {
-    const rows = inbox.filter((d) => d.kind !== 'live' || live(d));
-    if (!rows.length) return [el('p', 'fr-empty', 'No dares. Finish a run and tap “Dare a friend”, or open a friend and tap Dare.')];
-    return rows.map((d) => {
-      const row = el('div', `fr-row dare${waiting(d) ? ' new' : ''}`), them = mine(d) ? name(d.to) : d.fromName || name(d.from);
-      let line, acts = [];
-      if (d.kind === 'live') { line = `${them} wants a ${g.raceName(d.mode)}, now!`; if (!mine(d)) acts = [btn('Join', 'hot', () => g.play(d))]; else line = `You asked ${them} for a ${g.raceName(d.mode)}`; }
-      else if (!mine(d) && d.state !== 'played') { line = `${them} dares you: beat ${what(d)}`; acts = [btn('Play', 'hot', () => g.play(d))]; }
-      else if (!mine(d)) { line = d.won ? `You beat ${them}’s ${d.target} with ${d.got}` : `${them}’s ${d.target} held. You got ${d.got}`; acts = [btn(d.won ? 'Dare back' : 'Try again', d.won ? '' : 'hot', () => g.dareBack(d))]; }
-      else if (d.state === 'played') { line = d.won ? `${them} beat your ${d.target} with ${d.got}!` : `${them} couldn’t beat your ${d.target} (${d.got})`; acts = [btn(d.won ? 'Get it back' : 'Again', d.won ? 'hot' : '', () => g.play(d))]; }
-      else { line = `Sent to ${them}: beat ${what(d)}`; row.classList.add('sent'); }
-      if (d.kind === 'course' && !mine(d) && d.state !== 'played') line = `${them} dares you: ${what(d)}`;
-      row.append(el('b', '', line), el('small', '', ago(d.playedAt ?? d.at)));
-      const x = el('div', 'acts');
-      x.append(...acts, btn('✕', 'quiet icon', () => g.cloud.dismiss(d.id)));
-      row.append(x);
-      if (mine(d) && d.state === 'played') seenNow.add(d.id);
-      return row;
+    const { cards, live } = grouped();
+    if (!cards.length && !live.length) return [el('p', 'fr-empty', 'No dares yet. Finish a run and tap “Dare a friend”, or open a friend and tap Dare.')];
+    const out = live.map(liveRow), done = cards.filter(finished);
+    for (const c of cards) out.push(cardRow(c));
+    if (done.length > 1) out.push(btn(`Clear ${done.length} finished`, 'quiet fr-clear', () => clearCards(done)));
+    tidy(cards);
+    return out;
+  }
+  function liveRow(d) {
+    const row = el('div', 'fr-row dare live new'), them = mine(d) ? name(d.to) : d.fromName || name(d.from);
+    const head = el('div', 'dt-head');
+    head.append(el('span', 'dt-kind', 'Live now'), el('span', 'dt-when', ago(d.at)));
+    row.append(head, el('b', 'dt-level', mine(d) ? `You asked ${them} for a ${g.raceName(d.mode)}` : `${them} wants a ${g.raceName(d.mode)}, now!`));
+    const x = el('div', 'acts');
+    if (!mine(d)) x.append(btn('Join', 'hot', () => g.play(d)));
+    const no = btn('✕', 'quiet icon', () => g.cloud.dismiss(d.id));
+    no.setAttribute('aria-label', 'Clear');
+    x.append(no);
+    row.append(x);
+    return row;
+  }
+  function cardRow(c) {
+    const d = c.latest, them = mine(d) ? name(d.to) : d.fromName || name(d.from), s = (n) => scoreText(d, n);
+    const row = el('div', `fr-row dare${c.needs ? ' new' : ''}${c.unread ? ' unread' : ''}${c.needs ? '' : ' sent'}`);
+    const head = el('div', 'dt-head');
+    head.append(el('span', 'dt-kind', c.kind === 'course' ? 'Close Call' : `vs ${them}`), el('span', 'dt-when', ago(c.at)));
+    if (c.kind === 'course') head.firstChild.textContent = `Close Call · vs ${them}`;
+    if (c.unread) head.append(el('i', 'dt-new', 'New'));
+    const line = {
+      play: `${them} dares you to beat ${s(c.toBeat)}`,
+      waiting: `Sent. ${them} has to beat ${s(c.toBeat)}`,
+      won: `You beat ${them}! Yours now: ${s(c.toBeat)}`,
+      lost: `${them}’s ${s(c.toBeat)} held. You got ${s(d.got)}`,
+      beaten: `${them} beat yours with ${s(c.toBeat)}!`,
+      held: `${them} couldn’t beat your ${s(c.toBeat)} (got ${s(d.got)})`,
+    }[c.status];
+    row.append(head, el('b', 'dt-level', level(d)), el('p', 'dt-line', line));
+    if (c.steps.length > 1) row.append(el('small', 'dt-hist', historyText(c, them)));
+    const act = {
+      play: ['Play', 'hot', () => g.play(d)],
+      won: ['Dare back', 'hot', () => g.dareBack(d)],
+      lost: ['Try again', 'hot', () => g.dareBack(d)],
+      beaten: ['Get it back', 'hot', () => g.play(d)],
+      held: ['Raise the bar', '', () => g.play({ ...d, got: d.target })], // play it again, and a better score goes to them
+    }[c.status];
+    const x = el('div', 'acts');
+    x.append(act ? btn(...act) : el('span', 'dt-wait', 'Their turn'));
+    const sure = clearing === c.key;
+    const clear = btn(sure ? 'Clear?' : '✕', `quiet${sure ? '' : ' icon'}`, () => {
+      if (!sure && c.status === 'play') { clearing = c.key; show(); setTimeout(() => { if (clearing === c.key) { clearing = null; show(); } }, 3500); return; }
+      clearing = null; clearCards([c]);
     });
+    clear.setAttribute('aria-label', `Clear ${level(d)} with ${them}`);
+    x.append(clear);
+    row.append(x);
+    for (const k of c.dares) for (const id of unreadIds(k, me())) seenNow.add(id);
+    return row;
+  }
+  async function clearCards(cards) {
+    g.tap();
+    for (const c of cards) for (const d of c.dares) await g.cloud.dismiss(d.id).catch(() => {});
+    g.toast(cards.length > 1 ? `Cleared ${cards.length} dares` : 'Cleared');
+  }
+  /** A long back-and-forth keeps its last few dares; older ones are cleared on this side (and deleted once both have). */
+  const tidied = new Set();
+  function tidy(cards) {
+    for (const c of cards) for (const d of c.dares.slice(0, -KEEP_IN_THREAD)) if (!tidied.has(d.id)) { tidied.add(d.id); g.cloud.dismiss(d.id).catch(() => {}); }
   }
   function topRows() {
     const chips = el('div', 'fr-chips');
     for (const m of Object.keys(g.modes)) { const b = el('button', m === topMode ? 'on' : '', g.modes[m].name); b.onclick = () => { g.tap(); topMode = m; show(); }; chips.append(b); }
-    const people = [{ name: `${g.cloud.me.name} (you)`, best: g.store.bests, me: true }, ...g.cloud.friends()].map((p) => ({ ...p, n: p.best?.[topMode] ?? 0 })).sort((a, b) => b.n - a.n);
+    // Jumps only: a friend whose game still counts points has no jump best yet, so they show – until they update and play.
+    const people = [{ name: `${g.cloud.me.name} (you)`, n: g.store.bests[topMode] ?? 0, me: true }, ...g.cloud.friends().map((p) => ({ ...p, n: jumpBest(p.best, topMode) ?? 0 }))].sort((a, b) => b.n - a.n);
     const rows = people.map((p, k) => { const r = el('div', `fr-row top${p.me ? ' me' : ''}`); r.append(el('span', 'place', `${k + 1}`), el('b', '', p.name), el('span', 'rec', p.n ? String(p.n) : '–')); return r; });
     const lead = people[0], you = people.findIndex((p) => p.me);
-    const hint = el('p', 'fr-empty', people.length < 2 ? 'Add friends to see who’s top.' : you === 0 ? 'You’re on top. For now.' : `${lead.name} leads with ${lead.n}. Beat it!`);
-    return [chips, ...rows, hint];
+    const hint = el('p', 'fr-empty', people.length < 2 ? 'Add friends to see who’s top.' : you === 0 ? 'You’re on top. For now.' : `${lead.name} leads with ${lead.n} ${lead.n === 1 ? 'jump' : 'jumps'}. Beat it!`);
+    const unit = el('p', 'fr-empty', 'Most jumps in one run');
+    return [chips, unit, ...rows, hint];
   }
   const seen = (t) => !t ? '' : `Seen ${ago(t)}`;
   function ago(t) {
@@ -138,7 +190,7 @@ export function makeFriends(g) {
     const n = cleanName($('fr-name-in').value);
     if (!n) { g.toast('Pick a name with 2 to 16 letters'); return; }
     g.store.name = n; g.save();
-    try { await g.cloud.profile({ name: n, bird: g.store.bird, best: g.store.bests }); } catch { g.toast('Couldn’t save it. Check the internet'); }
+    try { await g.cloud.profile({ name: n, bird: g.store.bird, best: jumpBests(g.store.bests) }); } catch { g.toast('Couldn’t save it. Check the internet'); }
     show();
   };
   $('fr-name-ok').onclick = () => { g.tap(); setName(); };
@@ -203,7 +255,7 @@ export function makeFriends(g) {
   function pick(dare, external) {
     const list = g.cloud.ready ? g.cloud.friends() : [];
     if (!list.length) { external(); return false; }
-    $('sd-line').textContent = `Beat ${dare.kind === 'course' ? `${dare.target} cm on ${g.courseName(dare)}` : `${dare.target} on ${g.modes[dare.style]?.name ?? 'Easy'}`}`;
+    $('sd-line').textContent = `Beat ${scoreText(dare, dare.target)} on ${level(dare)}`;
     $('sd-list').replaceChildren(...list.map((f) => { const b = el('button', 'fr-row'); b.append(el('i', `dot${isOnline(f) ? ' on' : ''}`), el('b', '', f.name), el('span', 'rec', '›')); b.onclick = () => { g.tap(); send(f, dare); $('send').classList.remove('show'); }; return b; }));
     $('sd-link').onclick = () => { g.tap(); $('send').classList.remove('show'); external(); };
     $('send').classList.add('show');
@@ -211,11 +263,54 @@ export function makeFriends(g) {
   }
   $('sd-close').onclick = () => { g.tap(); $('send').classList.remove('show'); };
 
+  /**
+   * Your friends on the Play online screen, online first, each a tap from a live invite, and your code to share.
+   * Its own block (#n-friends) so the online screen around it can change freely.
+   */
+  function online() {
+    const box = $('n-friends');
+    if (!box) return;
+    const c = g.cloud, start = $('n-start');
+    box.hidden = document.body.dataset.screen !== 'online' || !!start?.hidden;
+    if (box.hidden) return;
+    const list = el('div', 'nf-list'), head = el('div', 'nf-head');
+    head.append(el('h3', '', 'Friends'));
+    if (c.ready && c.me.name) {
+      const code = el('span', 'nf-code');
+      code.append('Your code ', el('b', '', c.me.code));
+      head.append(code, btn('Share', 'nf-share', () => { g.tap(); $('fr-share').click(); }));
+    }
+    const friends = c.ready ? c.friends() : [];
+    if (!c.ready || !c.me.name) {
+      list.append(el('p', 'fr-empty', c.ready || g.store.cloud ? 'Pick your name in Friends, then invite them here in one tap.' : 'Add friends to invite them here in one tap, and see when they’re on.'));
+      list.append(btn(c.ready || g.store.cloud ? 'Open Friends' : 'Add friends', 'nf-more', () => g.open()));
+    } else if (!friends.length) {
+      list.append(el('p', 'fr-empty', 'No friends yet. Share your code above, or type theirs in Friends.'));
+      list.append(btn('Add a friend', 'nf-more', () => g.open('list')));
+    } else {
+      const most = 4, inviting = g.inviting?.();
+      for (const f of friends.slice(0, most)) {
+        const on = isOnline(f), row = el('div', `fr-row nf-row${inviting === f.uid ? ' me' : ''}`);
+        row.append(el('i', `dot${on ? ' on' : ''}`), el('b', '', f.name), el('small', '', on ? 'In the game now' : seen(f.seen) || 'Not on right now'));
+        const go = btn(on ? 'Play now' : 'Invite', on ? 'hot' : '', () => { g.tap(); g.live(f); $('n-invite').click(); });
+        go.setAttribute('aria-label', `${on ? 'Play now with' : 'Invite'} ${f.name}`);
+        row.append(go);
+        list.append(row);
+      }
+      if (friends.length > most) list.append(btn(`All ${friends.length} friends`, 'nf-more', () => g.open('list')));
+    }
+    box.replaceChildren(head, list);
+  }
+
   return {
-    show() { tab = count() && tab === 'list' && inbox.some((d) => !mine(d) && waiting(d)) ? 'inbox' : tab; g.screen('friends'); show(); },
-    refresh() { if (document.body.dataset.screen === 'friends') show(); else count(); },
+    show(to) {
+      const c = me() ? grouped() : null;
+      tab = to ?? (c && tab === 'list' && (c.cards.some((k) => k.status === 'play' || k.unread) || c.live.some((d) => !mine(d))) ? 'inbox' : tab);
+      g.screen('friends'); show();
+    },
+    refresh() { if (document.body.dataset.screen === 'friends') show(); else count(); online(); },
     dares(list) { inbox = list; this.refresh(); },
     leave() { markSeen(); },
-    pick, count, add,
+    pick, count, add, online, level,
   };
 }

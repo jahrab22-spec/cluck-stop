@@ -14,6 +14,7 @@ svg{display:block}
 #hud{position:fixed;top:calc(var(--top) + 18px);left:0;right:0;text-align:center;pointer-events:none;transition:opacity .2s}
 #score{font-size:78px;color:#fff;text-shadow:var(--line),0 6px 0 var(--ink)}
 #score.bump{animation:bump .28s}
+#score[data-unit]::after{content:attr(data-unit);display:block;margin-top:3px;font:400 15px/1 "Titan One",sans-serif;letter-spacing:.14em;text-transform:uppercase;text-shadow:var(--line)}#score[data-unit]+#under{margin-top:6px}
 #under{height:26px;margin-top:10px;font-size:18px;color:#fff;text-shadow:var(--line)}
 #trip{display:flex;justify-content:center;align-items:center;gap:5px;height:14px;margin-top:5px}
 #trip i{width:8px;height:8px;border-radius:50%;border:2px solid var(--ink);background:rgb(255 255 255/.45);transition:background .3s,transform .3s}
@@ -29,6 +30,7 @@ body:not([data-screen=play]) #hud{opacity:0}
 #left{position:fixed;left:14px;top:calc(var(--top) + 22px);display:flex;flex-direction:column;align-items:flex-start;gap:9px;pointer-events:none}
 #purse{display:flex;align-items:center;gap:5px;font:400 27px/1 "Titan One",sans-serif;color:var(--corn);text-shadow:var(--line);font-variant-numeric:tabular-nums}
 #purse svg{width:29px;height:29px}#purse b{font-weight:400}#purse.bump{animation:bump .22s}
+#purse.nest::after{content:'in the nest';align-self:flex-end;margin:0 0 2px 1px;font:700 13px/1 "Baloo 2",sans-serif;color:#fff;text-shadow:var(--line)}
 #kit{display:flex;flex-wrap:wrap;gap:4px;max-width:112px}#kit svg{width:25px;height:25px}#clock:empty,#kit:empty{display:none}
 #kit .live{display:flex;align-items:center;gap:3px;padding:3px 9px 3px 4px;border-radius:13px;background:var(--ink);color:#fff;font:400 19px/1 "Titan One",sans-serif;animation:live .4s cubic-bezier(.3,1.7,.5,1)}
 #kit .live b{font-weight:400}#kit .live svg{width:28px;height:28px}
@@ -116,7 +118,7 @@ h1 i{grid-area:1/1;z-index:1;font-style:normal;font-weight:400;color:#fff;font-s
 #o-why{text-align:center;font-size:17px;margin-top:8px;text-wrap:balance}
 #o-main{display:flex;align-items:center;justify-content:center;gap:16px;margin:12px 0 14px}
 #o-nums{flex:1;text-align:center}
-#o-nums .num{font-size:82px}
+#o-nums .num{font-size:82px}#o-nums .unit{margin-top:-2px;font:400 15px/1 "Titan One",sans-serif;letter-spacing:.14em;text-transform:uppercase}
 #o-nums p{font-size:17px}
 #o-nums .new{display:inline-block;background:var(--corn);border-radius:9px;padding:1px 11px;margin-top:4px}
 #o-photo{width:43%;max-width:168px;transform:rotate(4deg);border-radius:5px;box-shadow:0 3px 0 rgb(42 26 58/.35),0 0 0 2px var(--ink)}
@@ -130,7 +132,7 @@ h1 i{grid-area:1/1;z-index:1;font-style:normal;font-weight:400;color:#fff;font-s
 #o-goal p.done{background:var(--corn);border-radius:10px;padding:3px 10px;margin-bottom:5px}
 #o-goal .steps{display:flex;gap:4px;margin-top:5px}#o-goal .steps i{flex:1;height:11px;border-radius:6px;background:#e6eaf1;border:2px solid var(--ink)}#o-goal .steps i.on{background:#58bf3f}
 #o-next{margin-bottom:16px;font-size:16px;text-align:center}#o-next:empty{display:none}
-#o-next p{display:flex;align-items:center;justify-content:center;gap:5px}#o-next svg{width:22px;height:22px;flex:none}
+#o-next p{display:flex;align-items:center;justify-content:center;gap:5px}#o-next svg{width:22px;height:22px;flex:none}#o-next .split{display:block;margin-top:2px;font-size:13.5px;opacity:.75;text-wrap:balance}
 #o-next .bar{height:15px;border-radius:9px;background:#e6eaf1;margin-top:5px;overflow:hidden;border:2px solid var(--ink)}
 #o-next .bar i{display:block;height:100%;width:var(--w);background:var(--corn);animation:fill .8s .25s cubic-bezier(.2,.8,.3,1) both}
 #o-next .btn{width:100%;margin-top:4px}
@@ -162,6 +164,10 @@ h1 i{grid-area:1/1;z-index:1;font-style:normal;font-weight:400;color:#fff;font-s
 #c-line{font-size:15px;margin:9px 0 10px;text-wrap:balance}
 #c-new{flex:none;min-height:52px}
 #c-list{overflow-y:auto;touch-action:pan-y;min-height:0;margin-top:12px;padding:0 2px 8px;display:grid;gap:9px;grid-auto-rows:max-content}
+.pack{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;padding:7px 3px 0;line-height:1.15}.pack b{display:block;font:400 20px/1.1 "Titan One",sans-serif}.pack small{display:block;font-size:14px}.pack em{flex:none;font:400 16px/1 "Titan One",sans-serif;font-style:normal;white-space:nowrap}
+.pack.locked{border:3px dashed rgb(42 26 58/.35);border-radius:16px;padding:9px 12px 10px;background:linear-gradient(var(--corn),var(--corn)) left bottom/var(--done) 6px no-repeat,#eef1f6;overflow:hidden}
+.tag{display:inline-block;margin-left:6px;padding:1px 6px 2px;border-radius:7px;background:#ff3d6e;color:#fff;font:400 11px/1.3 "Titan One",sans-serif;vertical-align:2px;text-transform:uppercase}
+.course.next .go{background:#fff3c4;box-shadow:0 0 0 3px var(--corn)}.course.next small{font-weight:700}
 .course{display:flex;gap:7px}.course .go{flex:1;display:grid;grid-template-columns:1fr auto;gap:0 8px;align-items:center;text-align:left;border:3px solid var(--ink);border-radius:16px;overflow:hidden;background:#fff;padding-bottom:7px}
 .strip{grid-column:1/-1;display:flex;height:25px;padding:9px 0 0;border-bottom:3px solid var(--ink);margin-bottom:6px}.strip i{border-right:1px solid rgb(42 26 58/.25)}
 .strip .plank{background:linear-gradient(90deg,#d99a55 70%,var(--corn) 0);align-self:start;height:9px;margin-right:12px;border:0}.strip .plank.h{background:linear-gradient(90deg,#d99a55 40%,transparent 0 62%,var(--corn) 0)}.strip .plank.e{border-left:5px solid #ff3d9a}
@@ -276,4 +282,46 @@ body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
 #fr-keep{margin-top:12px;padding:8px 10px 2px;border:3px dashed rgb(42 26 58/.22);border-radius:15px;text-align:center}#fr-keep p{font-size:14px;line-height:1.25;text-wrap:balance}#fr-keep.nudge{background:#fff6cf;border:3px solid var(--ink)}
 #fr-keep .row{margin-top:4px;gap:6px}#fr-keep .row .fr-link{flex:1;margin-top:0}#fr-keep-set .fr-in{flex:1;min-width:0;margin-top:0}#fr-keep-set .btn{min-height:52px}
 #send{position:fixed;inset:0;z-index:7;display:none;align-items:flex-end;justify-content:center;padding:12px 12px calc(var(--bot) + 14px);background:rgb(42 26 58/.45)}#send.show{display:flex}#send header{display:flex;align-items:center;justify-content:space-between}#send h2{font-size:30px}#sd-line{margin-top:6px}#sd-link{width:100%;margin-top:12px}
-#invite{position:fixed;left:50%;top:calc(var(--top) + 64px);z-index:8;width:min(92vw,400px);transform:translate(-50%,-160%);transition:transform .35s cubic-bezier(.25,1.4,.5,1);background:#fff;border:3px solid var(--ink);border-radius:20px;box-shadow:0 6px 0 var(--ink);padding:12px 14px 14px;text-align:center;pointer-events:auto}#invite.show{transform:translate(-50%,0)}#invite b{font:400 20px/1.15 "Titan One",sans-serif}#invite .row{margin-top:10px}#invite .btn{flex:1;min-height:46px;box-shadow:0 4px 0 var(--ink)}
+#invite{position:fixed;left:50%;top:calc(var(--top) + 64px);z-index:8;width:min(92vw,400px);transform:translate(-50%,calc(-100% - var(--top) - 90px));visibility:hidden;transition:transform .35s cubic-bezier(.25,1.4,.5,1),visibility 0s .35s;background:#fff;border:3px solid var(--ink);border-radius:20px;box-shadow:0 6px 0 var(--ink);padding:12px 14px 14px;text-align:center;pointer-events:auto}#invite.show{transform:translate(-50%,0);visibility:visible;transition:transform .35s cubic-bezier(.25,1.4,.5,1)}#invite b{font:400 20px/1.15 "Titan One",sans-serif}#invite .row{margin-top:10px}#invite .btn{flex:1;min-height:46px;box-shadow:0 4px 0 var(--ink)}
+/* Dare cards: one per friend and level */
+.fr-row.dare{row-gap:2px}.dt-head{display:flex;align-items:center;gap:8px;font-size:13px}.dt-kind{flex:1;text-transform:uppercase;letter-spacing:.5px;opacity:.6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dt-when{opacity:.6;white-space:nowrap}
+.dt-new{font:400 12px/1 "Titan One",sans-serif;font-style:normal;color:#fff;background:var(--red);border:2px solid var(--ink);border-radius:9px;padding:3px 6px 2px}
+.fr-row.dare .dt-level{font-size:20px;color:var(--red)}.dt-line{font-size:16px;line-height:1.2}.fr-row.dare .dt-hist{font-size:13px;opacity:.7;margin-top:2px;overflow-wrap:anywhere}
+.dt-wait{flex:1;display:grid;place-items:center;font-size:15px;opacity:.6}.fr-row.unread{box-shadow:inset 6px 0 0 var(--red)}.fr-row.live{background:#dff6ff}
+.fr-clear{width:100%;min-height:44px;font-size:15px;background:#eef1f6;box-shadow:0 3px 0 var(--ink)}
+.fr-row .acts .btn,.fr-row .acts .btn.icon{min-height:44px}.fr-row .acts .btn.icon{width:44px}
+/* Play online: your friends, a tap away */
+#n-friends{margin-top:16px;padding-top:12px;border-top:3px dashed rgb(42 26 58/.18)}#online #n-start[hidden]~#n-friends{display:none}
+.nf-head{display:flex;align-items:center;gap:8px}.nf-head h3{flex:1;font:400 20px/1 "Titan One",sans-serif}.nf-code{font-size:13px;line-height:1.1;text-align:right}.nf-code b{display:block;font:400 18px/1 "Titan One",sans-serif;letter-spacing:2px;user-select:text;-webkit-user-select:text}
+.nf-head .btn{min-height:44px;padding:0 14px;font-size:16px;box-shadow:0 3px 0 var(--ink)}
+.nf-list{display:grid;gap:7px;margin-top:9px;max-height:32vh;overflow-y:auto;touch-action:pan-y;padding:2px}
+.nf-row{grid-template-columns:auto 1fr auto;padding:7px 8px 7px 12px}.nf-row .btn{grid-column:3;grid-row:1/3;min-height:44px;min-width:96px;padding:0 12px;font-size:16px;box-shadow:0 3px 0 var(--ink)}.nf-row.me{background:#fff6cf}
+.nf-more{width:100%;min-height:44px;font-size:16px;box-shadow:0 3px 0 var(--ink)}
+/* Small phones: sheets that grow (Play online with friends, Friends) scroll instead of clipping */
+#online .card,#friends .card{overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
+#fr-tabs button{min-height:44px}.fr-chips button{min-height:40px}
+#b-party.live small::before{content:"";display:inline-block;width:8px;height:8px;margin-right:4px;border-radius:50%;background:#58d63f;border:1.5px solid var(--ink);vertical-align:1px}
+@media (max-height:700px){#n-line{margin-top:6px;font-size:15px}#online .btn.big{margin-top:10px;min-height:52px}#n-start p{margin-top:10px}#n-friends{margin-top:12px;padding-top:9px}#n-input{height:48px}.fr-row.dare{padding:7px 10px}.fr-row.dare .acts{margin-top:5px}}
+/* Duel setup (match length, floors, players), the online lobby, the podium for 3-4, and pads for 3-4 */
+.setup{display:grid;gap:7px;margin-top:12px}.setup>div{display:flex;align-items:center;gap:8px}.setup span{width:70px;flex:none;font:700 15px/1.05 "Baloo 2",system-ui,sans-serif;text-align:left}
+.seg{flex:1;display:flex;gap:5px}.seg button{flex:1;min-width:0;min-height:40px;border:3px solid var(--ink);border-radius:12px;background:#fff;font:400 15px/1 "Titan One",sans-serif;color:var(--ink);box-shadow:0 3px 0 var(--ink);padding:0 2px}.seg button.on{background:var(--corn)}.seg button:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}.seg button:focus-visible{outline:4px solid var(--sky)}
+#p-setup-line{font-size:14px;text-align:center;opacity:.75}#online .card{overflow-y:auto;touch-action:pan-y}#n-duel[hidden],#n-lobby[hidden],#n-go[hidden]{display:none}
+#n-players{list-style:none;display:grid;gap:6px;margin-top:14px;padding:0}#n-players li{display:flex;align-items:center;gap:10px;border:3px solid var(--ink);border-radius:14px;padding:7px 12px;background:#fff;font:700 17px/1.1 "Baloo 2",system-ui,sans-serif}
+#n-players i{width:18px;height:18px;border-radius:50%;background:var(--p);border:3px solid var(--ink);flex:none}#n-players span{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#n-players small{font-size:14px;opacity:.7}
+#n-players .empty{border-style:dashed;background:transparent;opacity:.5}#n-players .empty i{background:transparent;border-style:dashed}#n-players .away{opacity:.6}#n-rules{margin-top:10px;font-size:15px;text-align:center}
+.podium{list-style:none;display:grid;gap:6px;max-width:310px;margin:2px auto 0;padding:0}.podium li{display:flex;align-items:center;gap:10px;border:3px solid var(--ink);border-radius:14px;padding:5px 12px;background:color-mix(in srgb,var(--p) 24%,#fff);font:700 18px/1.1 "Baloo 2",system-ui,sans-serif}
+.podium li:first-child{background:var(--corn);transform:scale(1.04)}.podium b{font:400 26px/1 "Titan One",sans-serif;width:24px;color:var(--p);-webkit-text-stroke:1.5px var(--ink)}.podium span{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.podium i{font:400 24px/1 "Titan One",sans-serif;font-style:normal}.podium .me{box-shadow:0 0 0 3px var(--p)}
+#pads .pips{display:flex;gap:4px;justify-content:center;margin-top:5px}#pads .pips[hidden]{display:none}#pads .pips i{width:10px;height:10px;border-radius:50%;border:2px solid #fff;background:rgb(0 0 0/.18);box-shadow:0 0 0 1px var(--ink)}#pads .pips i.on{background:#fff}
+#pads div{min-width:0}#pads[data-n="3"] div,#pads[data-n="4"] div{margin:0 3px calc(var(--bot) + 8px);border-radius:18px}#pads[data-n="3"] small,#pads[data-n="4"] small{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px}
+#pads div.away{opacity:.4;filter:grayscale(.8)}body.far #pads[data-n="4"] b,body.far #pads[data-n="3"] b{font-size:32px}#pads[data-n="4"] .pips i{width:8px;height:8px}
+.tag{position:fixed;pointer-events:none;transform:translate(-50%,-100%);display:none;font:700 13px/1 "Baloo 2",system-ui,sans-serif;color:#fff;text-shadow:0 1px 0 var(--ink);background:var(--p);border:2px solid var(--ink);border-radius:9px;padding:3px 7px 2px;white-space:nowrap}.tag.show{display:block}body.paused .tag,body.picking .tag{display:none}
+#reel .row .btn.icon{flex:none;width:58px}
+body[data-play=duo] #banner small{white-space:normal;padding:0 16px;text-wrap:balance}
+body[data-play=duo] #banner{white-space:normal;text-wrap:balance;padding:0 10px;font-size:clamp(32px,10vw,44px)}
+/* Photo finishes: the bracket between two stops, drawn over the game, and the print that drops in after a close one. */
+#finish{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}body:not([data-screen=play]) #finish,body.film #finish,body.paused #finish{display:none}
+#pf{position:fixed;left:50%;top:33%;width:min(76vw,330px);padding:9px 9px 10px;background:#fff;border:3px solid var(--ink);border-radius:14px;box-shadow:0 10px 0 rgb(42 26 58/.35);text-align:center;pointer-events:none;opacity:0;transform:translate(-50%,-50%) translateY(-120vh) rotate(14deg)}
+#pf.on{animation:print 2.4s cubic-bezier(.3,1.35,.5,1) forwards}#pf b{display:block;font:400 22px/1 "Titan One",sans-serif;color:var(--ink);letter-spacing:.5px;margin-bottom:6px}#pf canvas{display:block;width:100%;border-radius:6px}
+#pf p{font:400 21px/1.1 "Titan One",sans-serif;margin-top:7px;text-shadow:0 2px 0 var(--ink),0 -1px 0 var(--ink),1px 0 0 var(--ink),-1px 0 0 var(--ink)}#pf small{display:block;font:700 15px/1.1 "Baloo 2",sans-serif;color:var(--ink);margin-top:3px}body:not([data-screen=play]) #pf,body.picking #pf,body.paused #pf{display:none}
+@keyframes print{0%{opacity:1;transform:translate(-50%,-50%) translateY(-110vh) rotate(14deg)}22%{opacity:1;transform:translate(-50%,-50%) rotate(-4deg)}86%{opacity:1;transform:translate(-50%,-50%) rotate(-4deg)}100%{opacity:0;transform:translate(-50%,-50%) translateY(8px) rotate(-4deg) scale(.96)}}
+body[data-play=duo] #pf{top:52%;width:min(60vw,240px)}

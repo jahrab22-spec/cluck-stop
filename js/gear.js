@@ -2,6 +2,7 @@
 // Models and movement only. How each one plays is in physics.js.
 import { THREE, Builder, SHAPES, paint, paintInstanced } from './gfx.js';
 import { LOOP_R, LOOP_LENGTH, runPath, stopPoint } from './physics.js';
+import { makeTwistGear } from './twistgear.js';
 
 const LANE = 1.22;
 const RUBBER = ['#474d70', '#3f4565'];
@@ -385,12 +386,13 @@ export function makeGear(ledge, group, b, y, biome) {
   if (ledge.elastic) all.elastic = elastic(ledge, b);
   if (ledge.pins) all.pins = pins(ledge);
   if (ledge.chicks) all.chicks = chicks(ledge, y);
+  Object.assign(all, makeTwistGear(ledge, b)); // the tide, the drawbridge, the gold cart and the slow-mo bubble
   const list = Object.values(all);
   for (const g of list) group.add(...g.meshes);
   return {
     ...all,
     reset() { for (const g of list) g.reset?.(); },
-    update(dt, t) { for (const g of list) g.update(dt, t); },
-    dispose() { for (const g of list) for (const m of g.meshes) if (m.isInstancedMesh) m.dispose(); else m.geometry.dispose(); },
+    update(dt, t, plank) { for (const g of list) g.update(dt, t, plank); },
+    dispose() { for (const g of list) if (g.dispose) g.dispose(); else for (const m of g.meshes) if (m.isInstancedMesh) m.dispose(); else m.geometry.dispose(); },
   };
 }

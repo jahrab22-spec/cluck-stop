@@ -28,19 +28,66 @@ export const MAX_TILES = 7, MAX_LENGTH = 23;
 const PLANK = Object.keys(PLANKS);
 
 const make = (id, name, world, tiles, o = {}) => ({ id, name, world, tiles, plank: 'n', speed: 1, weather: 0, ...o });
+/** Chapters of the picker, in the order they are shown. `need`: stars it takes to open one. */
+export const PACKS = [
+  { id: 'start', name: 'Learner Lane', line: 'One new trick at a time', need: 0 },
+  { id: 'classic', name: 'Farm Classics', line: 'The originals', need: 0 },
+  { id: 'mix', name: 'Mix-Ups', line: 'Two tricks at once', need: 10 },
+  { id: 'dare', name: 'Daredevil', line: 'Smaller windows, nerves of steel', need: 28 },
+  { id: 'expert', name: 'Expert Coop', line: 'For roosters who fear nothing', need: 55 },
+];
+
+// Progress is saved by what a course is made of (courseKey), so changing a course that is out forgets its stars.
+const classic = (...a) => ({ ...make(...a), pack: 'classic' });
+const added = (pack) => (id, name, world, tiles, o) => ({ ...make(id, name, world, tiles, o), pack, added: true });
+const start = added('start'), mix = added('mix'), dare = added('dare'), expert = added('expert');
 export const COURSES = [
-  make('first', 'First Steps', 0, 'g'),
-  make('pond', 'Duck Pond', 3, 'gw'),
-  make('rink', 'The Rink', 4, 'ggi'),
-  make('mud', 'Mud Bath', 0, 'gwm', { speed: 2 }),
-  make('band', 'Snapback', 1, 'gg', { plank: 'e' }),
-  make('hills', 'Up and Over', 3, 'hg', { weather: 1 }),
-  make('works', 'The Works', 1, 'gzf'),
-  make('loop', 'Loop the Coop', 2, 'go', { speed: 2 }),
-  make('hole', 'Mind the Gap', 6, 'gwg', { plank: 'h' }),
-  make('night', 'Lights Out', 5, 'ggw', { weather: 3 }),
-  make('drift', 'High Tide', 2, 'gig', { plank: 'v' }),
-  make('gale', 'The Big One', 6, 'gzci', { speed: 2, weather: 1, plank: 's' }),
+  classic('first', 'First Steps', 0, 'g'),
+  classic('pond', 'Duck Pond', 3, 'gw'),
+  classic('rink', 'The Rink', 4, 'ggi'),
+  classic('mud', 'Mud Bath', 0, 'gwm', { speed: 2 }),
+  classic('band', 'Snapback', 1, 'gg', { plank: 'e' }),
+  classic('hills', 'Up and Over', 3, 'hg', { weather: 1 }),
+  classic('works', 'The Works', 1, 'gzf'),
+  classic('loop', 'Loop the Coop', 2, 'go', { speed: 2 }),
+  classic('hole', 'Mind the Gap', 6, 'gwg', { plank: 'h' }),
+  classic('night', 'Lights Out', 5, 'ggw', { weather: 3 }),
+  classic('drift', 'High Tide', 2, 'gig', { plank: 'v' }),
+  classic('gale', 'The Big One', 6, 'gzci', { speed: 2, weather: 1, plank: 's' }),
+
+  start('splash', 'Puddle Jump', 0, 'wg', { speed: 0 }),
+  start('squelch', 'Squelch Stop', 0, 'gm', { speed: 0 }),
+  start('tail', 'Fan Club', 0, 'ggg', { plank: 'l', weather: 1 }),
+  start('down', 'Downhill Dash', 1, 'gd', { plank: 'l', speed: 0 }),
+  start('slip', 'Slippy Finish', 4, 'gi'),
+  start('tread', 'Treadmill', 1, 'gbg'),
+  start('boing', 'Boing!', 3, 'gtg'),
+  start('hocus', 'Hocus Pocus', 5, 'gpg'),
+
+  mix('jelly', 'Jelly Legs', 0, 'wmw'),
+  mix('rubber', 'Rubber Chicken', 1, 'hbg', { plank: 'e' }),
+  mix('boxed', 'Box Clever', 1, 'cg', { plank: 's', weather: 2 }),
+  mix('bigbird', 'Big Bird', 6, 'agim', { speed: 2 }),
+  mix('slider', 'Slide Rule', 2, 'gg', { plank: 'v' }),
+  mix('coaster', 'Rollercoaster', 3, 'dhg'),
+  mix('skater', 'Dizzy Skater', 5, 'ogi'),
+  mix('tunnel', 'Blind Bridge', 2, 'pzg', { plank: 'h', weather: 3 }),
+
+  dare('snowball', 'Snowball Run', 4, 'igm'),
+  dare('lanes', 'Lava Lanes', 6, 'bim'),
+  dare('pier', 'Pier Pressure', 2, 'gwm', { plank: 'v', speed: 0 }),
+  dare('cream', 'Ice Cream Hills', 3, 'hdh'),
+  dare('soup', 'Loop Soup', 2, 'obw', { speed: 2 }),
+  dare('toad', 'Toad in the Hole', 6, 'mhdm', { plank: 's', speed: 2, weather: 2 }),
+  dare('train', 'Night Train', 5, 'pdh', { speed: 1, weather: 3 }),
+  dare('zigzap', 'Zig Zap', 2, 'zim', { plank: 's' }),
+
+  expert('nugget', 'Spicy Nugget', 6, 'kgg'),
+  expert('frost', 'Frostbite Sprint', 4, 'kihg', { speed: 2, weather: 1 }),
+  expert('typhoon', 'Typhoon', 2, 'fkg', { plank: 'v', speed: 2, weather: 1 }),
+  expert('circus', 'Midnight Circus', 5, 'ozfg', { plank: 'h', speed: 2, weather: 3 }),
+  expert('leap', 'Lava Leap', 6, 'gzcg', { plank: 'h', speed: 2, weather: 1 }),
+  expert('dragon', 'Dragon Tail', 6, 'kcgh', { plank: 'v', speed: 2, weather: 2 }),
 ];
 
 /** A tile it still has room for? */

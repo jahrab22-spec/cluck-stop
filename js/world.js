@@ -259,12 +259,13 @@ export function buildLedge(ledge, seed) {
   const group = new THREE.Group();
   const b = new Builder();
   const y = (x) => heightAt(ledge, x);
-  const patchAt = (x) => ledge.patches.find((p) => x > p.a && x < p.b);
+  const floors = ledge.patches.filter((p) => !p.tide); // the tide comes and goes, so it is drawn on its own (gear.js)
+  const patchAt = (x) => floors.find((p) => x > p.a && x < p.b);
 
   // Top surface, mown in one-metre stripes so distance can be read at a glance.
   const cuts = new Set([BACK, ledge.cliff, ...gearCuts(ledge)]);
   for (let x = Math.ceil(BACK * 2) / 2; x < ledge.cliff; x += 0.5) cuts.add(x);
-  for (const p of ledge.patches) { cuts.add(p.a); cuts.add(p.b); }
+  for (const p of floors) { cuts.add(p.a); cuts.add(p.b); }
   for (const h of ledge.hills) for (let x = h.a; x < h.b; x += 0.25) cuts.add(x);
   const xs = [...cuts].sort((p, q) => p - q).filter((x, k, a) => !k || x - a[k - 1] > 0.02);
   for (let k = 0; k < xs.length - 1; k++) {
@@ -280,7 +281,7 @@ export function buildLedge(ledge, seed) {
   }
 
   // Every floor has its own look, so you can read the slide before you run.
-  for (const p of ledge.patches) {
+  for (const p of floors) {
     const w = p.b - p.a;
     const spot = (m) => [r.range(p.a + m, p.b - m), r.range(-0.9, 0.9)];
     if (p.type === 'water') {
@@ -408,8 +409,10 @@ export function buildLedge(ledge, seed) {
   if (cr) lay(ledge.cliff, ledge.edge0, wood); // the gold tip moves back as boards drop
   else {
     if (see) lay(ledge.cliff, see.hold, ['#ef4a3c', '#ffffff'], true); // neither end of a see-saw will hold you
-    lay(see?.hold ?? ledge.cliff, ledge.gap?.a ?? ledge.gold0, wood);
-    lay(ledge.gold0, ledge.edge0, GOLD);
+    // A drawbridge's far part, and a gold cart, are drawn on their own (gear.js)
+    const end = ledge.bridge?.at ?? ledge.edge0, from = ledge.cart ? end : Math.min(ledge.gold0, end);
+    lay(see?.hold ?? ledge.cliff, ledge.gap?.a ?? from, wood);
+    if (from < end) lay(from, end, GOLD);
     if (see) lay(ledge.edge0, ledge.edge0 + see.far, ['#ef4a3c', '#ffffff'], true);
     if (ledge.gap) { snapOff(ledge.gap.a, 1, wood); snapOff(ledge.gap.b, -1, GOLD); }
   }
@@ -539,6 +542,7 @@ export function buildLedge(ledge, seed) {
     get painted() { return painted; },
     /** Gold paint: the gold tip doubles. It grows by whole boards, so what you see is exactly what counts. False if there is nothing left to paint. */
     paint() {
+      if (ledge.cart || ledge.bridge) return false; // their gold is not on the boards
       const near = ledge.gap?.b ?? see?.hold ?? ledge.cliff; // gold only goes where it counts
       const wood = boards.filter((bd) => !bd.far && bd.x > near && bd.x < ledge.gold0), tip = ledge.edge0 - ledge.gold0;
       let n = Math.min(Math.max(1, Math.round(tip / (wood[0]?.w ?? 1))), Math.max(1, Math.floor(wood.length * 0.6)), wood.length);
@@ -569,7 +573,7 @@ export function buildLedge(ledge, seed) {
           dress();
         }
       }
-      gear.update(dt, t);
+      gear.update(dt, t, self);
       if (see) {
         const at = self.rider, want = at == null ? lean + Math.sin(t * 2.2) * 0.035 : at > ledge.edge ? -0.75 : lean * clamp01((ledge.edge - at) / (ledge.edge - see.hold));
         tipV += ((want - tip) * (want < 0 ? 30 : 160) - tipV * (want < 0 ? 5 : 15)) * dt;

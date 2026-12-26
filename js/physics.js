@@ -250,6 +250,7 @@ function slide(ledge, s0, v0, fly, turn, out) {
         if (c < 0 && x <= ledge.belt.a) { x = ledge.belt.a; u = 0; log(); break; } // dragged all the way back
       }
     }
+    if (ledge.wall != null && x >= ledge.wall) { x = ledge.wall; u = 0; log(); break; } // a raised drawbridge: thud, and there you stay
     log();
   }
   if (ledge.elastic && x > ledge.elastic.at) {
@@ -351,6 +352,7 @@ export function judge(ledge, stop) {
   if (stop > ledge.edge) return 'fall';
   if (ledge.gap && stop > ledge.gap.a && stop < ledge.gap.b) return 'fall'; // a broken plank: straight down the hole
   if (stop < ledge.cliff) return 'short';
+  if (ledge.cart) return stop >= ledge.cart.a && stop <= ledge.cart.b ? 'perfect' : 'safe'; // the gold is wherever the cart is
   return stop >= Math.max(ledge.gold, ledge.gap?.b ?? 0) ? 'perfect' : 'safe'; // a longer gold tip never reaches back over the hole
 }
 

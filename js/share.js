@@ -5,11 +5,15 @@ import { MODES, modeByTag } from './rules.js';
 const bridge = (plugin, method, options = {}) => window.Capacitor?.nativePromise?.(plugin, method, options);
 export const isNative = () => !!window.Capacitor?.isNativePlatform?.();
 
+/**
+ * A dare link: the same ledges and the number to beat. #jumps-… links count jumps. #duel-… links are from before,
+ * when the number was points, and are still played for points so nobody's old link becomes impossible.
+ */
 export function parseDare(hash) {
-  const m = /^#duel-([a-z0-9]{1,10})-(\d{1,5})(?:-([hrn]))?$/.exec(hash ?? '');
-  return m ? { seed: m[1], target: Number(m[2]), style: modeByTag(m[3]) } : null;
+  const m = /^#(duel|jumps)-([a-z0-9]{1,10})-(\d{1,5})(?:-([hrn]))?$/.exec(hash ?? '');
+  return m ? { seed: m[2], target: Number(m[3]), style: modeByTag(m[4]), unit: m[1] === 'jumps' ? 'jumps' : 'points' } : null;
 }
-export function dareHash(seed, score, style = 'easy') { return `#duel-${seed}-${score}${MODES[style].tag ? `-${MODES[style].tag}` : ''}`; }
+export function dareHash(seed, jumps, style = 'easy') { return `#jumps-${seed}-${jumps}${MODES[style].tag ? `-${MODES[style].tag}` : ''}`; }
 
 export function gameUrl(hash = '') {
   // On a site of its own (or your home network) the link should lead back there.

@@ -67,7 +67,7 @@
   <p id="mode-line"></p>
   <div id="more">
     <button id="b-close-call" class="btn"><svg viewBox="0 0 24 24"><rect x="2.500" y="6.500" width="19" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="2.600"/><path d="M8 6.500 9.500 3.500h5L16 6.500" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.400" fill="none" stroke="currentColor" stroke-width="2.600"/></svg><span>Close Call<small id="close-tag"></small></span></button>
-    <button id="b-party" class="btn"><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="3.600" fill="currentColor"/><circle cx="16.500" cy="9" r="3" fill="currentColor"/><path d="M1.500 20c0-4.500 3-7 6.500-7s6.500 2.500 6.500 7ZM16 20h6.500c0-4-2.200-6.500-6-6.500" fill="currentColor"/></svg><span>Together<small>Online or 1 phone</small></span></button>
+    <button id="b-party" class="btn"><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="3.600" fill="currentColor"/><circle cx="16.500" cy="9" r="3" fill="currentColor"/><path d="M1.500 20c0-4.500 3-7 6.500-7s6.500 2.500 6.500 7ZM16 20h6.500c0-4-2.200-6.500-6-6.500" fill="currentColor"/></svg><span>Together<small id="party-tag">Online or 1 phone</small></span></button>
     <button id="b-friends" class="btn"><svg viewBox="0 0 24 24"><path d="M12 21s-8-5-8-11a4.500 4.500 0 0 1 8-2.800A4.500 4.500 0 0 1 20 10c0 6-8 11-8 11Z" fill="currentColor"/></svg><span>Friends<small id="friends-tag">Dare them</small></span><i class="fr-badge" hidden></i></button>
   </div>
   <nav>
@@ -129,8 +129,14 @@
 <section id="party" class="sheet">
   <div class="card">
     <header><h2>Play together</h2><button class="btn icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="3.400" stroke-linecap="round"/></svg></button></header>
+    <!-- duel setup: how long a match is and which floors, for every kind of duel -->
+    <div id="p-setup" class="setup">
+      <div><span>First to</span><div class="seg" data-set="to"><button data-v="1">1</button><button data-v="3">3</button><button data-v="5">5</button><button data-v="7">7</button></div></div>
+      <div><span>Floors</span><div class="seg" data-set="mix"><button data-v="mix">Mixed</button><button data-v="chaos">Chaos</button><button data-v="plain">Plain</button></div></div>
+      <p id="p-setup-line"></p>
+    </div>
     <div id="p-list">
-      <button data-play="online"><b>Duel online</b><small>A phone each, wherever you are. Both birds on both screens, live.</small></button>
+      <button data-play="online"><b>Duel online</b><small>A phone each, wherever you are. Up to 4 of you, every bird on every screen, live.</small></button>
       <button data-play="duel"><b>Duel on this phone</b><small>Two thumbs, one screen. You both run at once. Closest to the edge wins.</small></button>
       <button data-play="robot"><b>Duel the computer</b><small>Nobody around? It gets better as you do.</small></button>
       <div><b>Pass the phone</b><small>Same course, one go each, 3 rounds. How many of you?</small><span class="row"><button data-play="2" class="btn">2</button><button data-play="3" class="btn">3</button><button data-play="4" class="btn">4</button></span></div>
@@ -144,12 +150,22 @@
     <p id="n-line"></p>
     <div id="n-start">
       <div id="n-modes" role="radiogroup" aria-label="Game"><button data-kind="duel" role="radio">Duel</button><button data-kind="rush" role="radio">Rush race</button><button data-kind="last" role="radio">Last bird</button></div>
+      <!-- online duel setup: how many phones, how long, which floors -->
+      <div id="n-duel" class="setup">
+        <div><span>Players</span><div class="seg" data-set="seats"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div></div>
+        <div><span>First to</span><div class="seg" data-set="to"><button data-v="1">1</button><button data-v="3">3</button><button data-v="5">5</button><button data-v="7">7</button></div></div>
+        <div><span>Floors</span><div class="seg" data-set="mix"><button data-v="mix">Mixed</button><button data-v="chaos">Chaos</button><button data-v="plain">Plain</button></div></div>
+      </div>
       <button id="n-invite" class="btn big">Invite a friend</button>
       <p>Got a code?</p>
       <div class="row"><input id="n-input" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC234" aria-label="Code"><button id="n-join" class="btn">Join</button></div>
     </div>
+    <!-- Your friends, a tap from a live invite: drawn by friends.js (online()), kept apart from the game picker above -->
+    <div id="n-friends" hidden></div>
     <div id="n-code"><b></b><button id="n-send" class="btn big">Send the link</button></div>
     <p id="n-wait"><i></i>Waiting for them…</p>
+    <!-- online duel lobby: who is in the room, and the host's start button -->
+    <div id="n-lobby"><ol id="n-players"></ol><p id="n-rules"></p><button id="n-go" class="btn big hot">Start</button></div>
     <button id="n-again" class="btn big">Try again</button>
   </div>
 </section>
@@ -193,7 +209,7 @@
     <div id="r-film"><video id="r-video" muted loop playsinline autoplay></video><img id="r-photo" alt="Photo finish"></div>
     <div class="row"><button id="r-share" class="btn hot">Share video</button><button id="r-dare" class="btn">Challenge</button></div>
     <button id="r-again" class="btn big">Go again</button>
-    <div class="row"><button id="r-list" class="btn">Courses</button><button id="r-save" class="btn">Save</button></div>
+    <div class="row"><button id="r-list" class="btn">Courses</button><button id="r-save" class="btn">Save</button><button id="r-home" class="btn icon" aria-label="Home"><svg viewBox="0 0 24 24"><path d="M3 11.500 12 4l9 7.500V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1Z" fill="currentColor"/></svg></button></div>
   </div>
 </section>
 <canvas id="film"></canvas>
