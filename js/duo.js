@@ -2,7 +2,7 @@
 import { THREE } from './gfx.js';
 import { makeBird } from './birds.js';
 import { makeRng, hashString } from './rng.js';
-import { runPath, skidPath, judge, edgeCm, ticksToReach, TICKS_PER_MS } from './physics.js';
+import { runPath, skidPath, judge, edgeCm, ticksToReach, TICKS_PER_MS, CM_PER_UNIT } from './physics.js';
 import { makeLedge, clashes, WORLD } from './levels.js';
 import { BIOMES } from './world.js';
 
@@ -108,10 +108,93 @@ export function roundResult(cms, wins, out = []) {
   });
   return { won, picker };
 }
+/** How close a round has to be for its slow-motion replay, cm: the top two this near each other, or a toenail over the edge. */
+export const FILM_CM = 3, FILM_OVER_CM = 1;
+/**
+ * Is this round worth the slow-motion replay? cms: how far from the edge each one stopped (Infinity for no stop on the plank);
+ * over: how far past the edge each one that went over would have stopped, cm (Infinity for everybody else).
+ * Returns who to film: a, the closest (or the one a toenail over), b, who they were up against (-1: nobody), or null.
+ */
+export function filmOf(cms, over = []) {
+  const order = cms.map((c, k) => [c, k]).filter(([c]) => Number.isFinite(c)).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  if (order.length > 1 && order[1][0] - order[0][0] <= FILM_CM) return { a: order[0][1], b: order[1][1], by: order[1][0] - order[0][0], level: order[1][0] - order[0][0] < 0.005, over: false };
+  const near = over.map((c, k) => [c, k]).filter(([c]) => c <= FILM_OVER_CM).sort((x, y) => x[0] - y[0])[0];
+  if (near) return { a: near[1], b: order[0]?.[1] ?? -1, by: near[0], level: false, over: true };
+  return null;
+}
 /** Everybody in order for the podium: most wins first. Ties share a place. Players who left come last. */
 export function standings(wins, out = []) {
   const order = wins.map((w, k) => k).sort((a, b) => (out[a] ? 1 : 0) - (out[b] ? 1 : 0) || wins[b] - wins[a] || a - b);
   return order.map((k) => ({ k, wins: wins[k], out: !!out[k], place: out[k] ? 0 : 1 + wins.filter((w, j) => !out[j] && w > wins[k]).length }));
+}
+
+/* ---------- the other games: Bullseye and Knockout. Classic is everything above, unchanged ---------- */
+
+/**
+ * What a duel is played for. Each one changes when you let go: Classic, as close to the edge as you dare; Bullseye, on a gold
+ * line that moves every round, so the same nerve is no use twice; Knockout, just don't be the worst, every round.
+ */
+export const GAMES = {
+  classic: { name: 'Classic', line: 'Closest to the edge wins the round.' },
+  bullseye: { name: 'Bullseye', line: 'A gold line on the plank, somewhere new each round. Closest to it wins, short or long.' },
+  knockout: { name: 'Knockout', line: 'Worst bird each round is out. Last bird standing wins.' },
+};
+/** A game that this version knows, or Classic. */
+export const gameOf = (g) => (Object.hasOwn(GAMES, g) ? g : 'classic');
+/**
+ * Bullseye: where the gold line is this round, as a stop at the toes, along the ledge. Somewhere from a fifth of the way along
+ * the plank to most of the way, the same on every phone. Always on plain wood: never on the gold tip (so the two golds are
+ * never muddled), and with a broken plank, on the near part, before the hole (past it is all gold).
+ */
+export function bullseyeAt(seed, round, L) {
+  const rng = makeRng(hashString(`${seed}/bull${round}`)), end = L.gap ? L.gap.a : L.edge, wood = L.gap ? L.gap.a - 0.08 : L.gold - 0.06;
+  return Math.max(L.cliff + 0.06, Math.min(wood, L.cliff + (end - L.cliff) * rng.range(0.2, 0.85)));
+}
+/** How far a stop is from the gold line, cm, either side. */
+export const lineCm = (target, stop) => Math.abs(stop - target) * CM_PER_UNIT;
+/**
+ * Knockout: who goes out after a round. cms: how well each did (smaller is better, Infinity for a fall or short). The worst
+ * of those still in goes; if several tie for worst, nobody does. -1 for nobody.
+ */
+export function knockedOut(cms, out = []) {
+  const live = cms.flatMap((c, k) => (out[k] ? [] : [k]));
+  if (live.length < 2) return -1;
+  const worst = Math.max(...live.map((k) => cms[k])), at = live.filter((k) => cms[k] === worst);
+  return at.length === 1 ? at[0] : -1;
+}
+/** The last bird left, or -1 while two or more are still in. */
+export const lastStanding = (out) => { const live = out.flatMap((o, k) => (o ? [] : [k])); return live.length === 1 ? live[0] : -1; };
+/**
+ * The Knockout podium: the last bird standing, then whoever went out last, and so on back to the first out. ko: who went out
+ * and when, in order ([{ k, round }]). Anybody else (they left, or lost the line) comes last without a place.
+ */
+export function koStandings(champion, ko, n) {
+  const gone = [...ko].reverse(), seen = new Set([champion, ...gone.map((o) => o.k)]);
+  const rows = [{ k: champion, out: false, place: 1, round: -1 }, ...gone.map((o, i) => ({ k: o.k, out: false, place: i + 2, round: o.round }))];
+  for (let k = 0; k < n; k++) if (!seen.has(k)) rows.push({ k, out: true, place: 0, round: -1 });
+  return rows.filter((r) => r.k >= 0);
+}
+/** A knock-out list from another phone, checked: [[lane, round], …], each lane once. */
+export function knownKo(list, n = 4) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const e of list) if (Array.isArray(e) && Number.isInteger(e[0]) && e[0] >= 0 && e[0] < n && Number.isInteger(e[1]) && e[1] >= 0 && e[1] <= 500 && !out.some((o) => o.k === e[0])) out.push({ k: e[0], round: e[1] });
+  return out.length < n ? out : [];
+}
+/** How good a computer bird is, by lane: a little different each, so three of them never move as one. Smaller is steadier. */
+export const BOT_SKILL = [1, 1, 1.3, 0.8];
+/** A gold line across the plank, for Bullseye. Gold, wider and brighter than anybody's flag, with a target on a post at the far side. */
+export function makeTarget() {
+  const g = new THREE.Group(), gold = new THREE.MeshBasicMaterial({ color: '#ffd21f' }), ink = new THREE.MeshBasicMaterial({ color: '#2a1a3a' });
+  const line = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.016, 2.2), gold), edge = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.008, 2.24), ink);
+  line.position.y = 0.01; edge.position.y = 0.004;
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.62, 8), ink), board = new THREE.Group();
+  const rings = [[0.2, ink], [0.17, gold], [0.11, ink], [0.08, gold], [0.03, ink]].map(([r, m], i) => { const d = new THREE.Mesh(new THREE.CircleGeometry(r, 28), m); d.position.z = i * 0.002; return d; });
+  board.add(...rings);
+  post.position.set(0, 0.31, -1.16); board.position.set(0, 0.74, -1.16); board.rotation.y = Math.PI / 2 - 0.5; // turned a little towards the camera
+  g.add(line, edge, post, board);
+  g.userData.free = () => { for (const o of [line, edge, post, ...rings]) o.geometry.dispose(); gold.dispose(); ink.dispose(); };
+  return g;
 }
 
 /** A coloured ring that shows whose bird is whose. */
@@ -151,15 +234,26 @@ export function makeDuo(g) {
   birds.forEach((b, k) => { if (k !== me) g.scene.add(b.root); b.grow?.(birdSize(n)); });
   const z = (k) => laneZ(k, n);
   const name = (k) => g.names?.[k] || SIDES[k].name;
-  const who = (k) => (g.robot ? ['You', 'Computer'][k] : far ? (k === me ? 'You' : n === 2 ? 'They' : name(k)) : SIDES[k].name);
+  const who = (k) => (g.robot ? (n === 2 ? ['You', 'Computer'][k] : k ? SIDES[k].name : 'You') : far ? (k === me ? 'You' : n === 2 ? 'They' : name(k)) : SIDES[k].name);
   const wins2 = (k) => `${who(k)} ${who(k) === 'You' || who(k) === 'They' ? 'win' : 'wins'} it!`;
   const rings = SIDES.slice(0, n).map((s) => { const r = makeRing(s.color); r.scale.setScalar(n <= 2 ? 1 : n === 3 ? 0.85 : 0.64); g.scene.add(r); return r; });
   const wins = [...(g.wins ?? Array(n).fill(0))], held = Array(n).fill(false), out = Array.from({ length: n }, (_, k) => !!g.out?.[k] && k !== me), flags = [];
+  let film = null; // a close round, played again in slow motion before the next one (filmOf)
   let p = [], phase = 'wait', clock = 0, t0 = 0, path = null, rate = 1, said = 0, aim = 0, goAt = 0, now0 = 0, won = -1, picker = -1, cards = [], chosen = -1, early = [], runEarly = [], pickEarly = null, hotSaid = false;
   const L = () => g.cur().ledge, round = () => g.plan().round, mix = () => g.plan().mix ?? 'mix';
+  // The game. Bullseye: a gold line to stop on (target: a stop at the toes). Knockout: the worst goes out (koList, in order),
+  // you too, after which you watch. Against the computer every lane but yours is a computer bird (bots).
+  const game = gameOf(g.game), bull = game === 'bullseye', isKo = game === 'knockout', koList = (g.ko ?? []).filter((o) => o.k >= 0 && o.k < n);
+  const bots = g.robot ? Array.from({ length: n - 1 }, (_, i) => i + 1) : [], koed = (k) => koList.some((o) => o.k === k);
+  for (const o of koList) out[o.k] = true;
+  const heel = () => Math.min(...birds.map((b) => b.heelBack?.() ?? 0)); // one length for every lane, as the photo finish has it
+  const tgt = bull ? makeTarget() : null;
+  if (tgt) g.scene.add(tgt);
+  let target = 0, leaving = -1;
 
   function begin() {
     path = runPath(L(), L().edge + 2);
+    if (bull) target = bullseyeAt(g.plan().seed, round(), L());
     for (const f of flags.splice(0)) { g.scene.remove(f); f.userData.free(); }
     line();
     if (far) { for (let k = 0; k < n; k++) if (k !== me) held[k] = false; if (held[me]) far.send('h', round(), 1, me); const q = early; early = []; q.forEach(hear); }
@@ -170,10 +264,10 @@ export function makeDuo(g) {
     birds.forEach((b, k) => { b.root.visible = !out[k]; b.root.rotation.set(0, 0, 0); });
     if (g.cur().chili) g.cur().chili.visible = true;
     phase = 'wait'; clock = 0; rate = 1; said = 0; runEarly = []; hotSaid = false;
-    if (g.robot) { // it means to stop close, and is only as steady as you make it
+    if (g.robot) { aim = []; for (const b of bots) { // it means to stop close (or on the line), and is only as steady as you make it
       const want = 0.1 + Math.abs(gauss()) * 0.32, steady = 34 - 7 * Math.min(3, wins[0]);
-      aim = Math.max(60, ticksToReach(L(), path, L().edge - want) + gauss() * steady * TICKS_PER_MS);
-    }
+      aim[b] = Math.max(60, ticksToReach(L(), path, bull ? target + gauss() * 0.03 : L().edge - want) + gauss() * steady * BOT_SKILL[b] * TICKS_PER_MS);
+    } }
     show();
   }
   function show() {
@@ -182,19 +276,19 @@ export function makeDuo(g) {
     while (pads.children.length < n) { const d = document.createElement('div'); d.append(document.createElement('b'), document.createElement('small')); pads.append(d); }
     pads.dataset.n = n;
     [...pads.children].forEach((d, k) => {
-      d.hidden = k >= n || (g.robot && k === 1);
+      d.hidden = k >= n || (g.robot && k !== 0);
       if (k >= n) return;
       d.style.setProperty('--p', SIDES[k].color);
       d.classList.toggle('down', held[k]);
       d.classList.toggle('away', out[k]);
-      d.children[0].textContent = wins[k];
-      d.children[1].textContent = out[k] ? 'Away' : phase !== 'wait' ? (g.robot ? 'You' : far ? (k === me ? 'You' : n === 2 ? 'Them' : name(k)) : SIDES[k].name) : held[k] ? 'Ready!' : g.robot ? 'Hold to start' : mine(k) ? 'Hold' : n > 2 ? name(k) : 'Not ready';
+      d.children[0].textContent = isKo ? (out[k] ? 'OUT' : 'IN') : wins[k];
+      d.children[1].textContent = out[k] ? (koed(k) ? 'Out' : 'Away') : phase !== 'wait' ? (g.robot ? 'You' : far ? (k === me ? 'You' : n === 2 ? 'Them' : name(k)) : SIDES[k].name) : held[k] ? 'Ready!' : g.robot ? 'Hold to start' : mine(k) ? 'Hold' : n > 2 ? name(k) : 'Not ready';
       d.classList.toggle('them', !mine(k));
       let pips = d.querySelector('.pips');
       if (!pips) { pips = document.createElement('span'); pips.className = 'pips'; d.append(pips); }
       if (pips.childElementCount !== to) pips.replaceChildren(...Array.from({ length: to }, () => document.createElement('i')));
       [...pips.children].forEach((x, i) => x.classList.toggle('on', i < wins[k]));
-      pips.hidden = to < 2 || to > 7;
+      pips.hidden = to < 2 || to > 7 || isKo;
     });
   }
   function drop(q, k, v) {
@@ -243,7 +337,7 @@ export function makeDuo(g) {
       const k = lane(3);
       if (k < 0 || k === me || out[k]) return;
       if (m[2]) { held[k] = true; if (phase === 'wait') g.sound.cluck(0.9); allReady(); } else { held[k] = false; if (phase === 'count' || (phase === 'run' && clock < 1.5)) falseStart(`${n === 2 ? 'They' : who(k)} let go before GO. Again!`); }
-    } else if (m[0] === 'g' && !far.host && Number.isFinite(m[2]) && phase === 'wait' && held[me]) count(Math.min(far.here(m[2]), performance.now() + 4000));
+    } else if (m[0] === 'g' && !far.host && Number.isFinite(m[2]) && phase === 'wait' && (held[me] || out[me])) count(Math.min(far.here(m[2]), performance.now() + 4000));
     else if (m[0] === 'r') { const k = lane(5); if (k < 0 || k === me) return; if (phase === 'run') theyLetGo(m, k); else if (phase === 'count' && runEarly.length < n) runEarly.push([m, k]); }
     else if (m[0] === 'k') choose(m[2], true, lane(3));
     show();
@@ -267,33 +361,132 @@ export function makeDuo(g) {
   }
   function score() {
     cards = floorCards(g.plan().seed, round(), g.plan().floor, mix());
-    const cm = p.map((q, k) => (!out[k] && (q.verdict === 'safe' || q.verdict === 'perfect') ? edgeCm(L(), q.stop) : Infinity));
+    const cm = p.map((q, k) => (!out[k] && (q.verdict === 'safe' || q.verdict === 'perfect') ? (bull ? lineCm(target, q.stop) : edgeCm(L(), q.stop)) : Infinity));
     phase = 'done'; clock = 0;
     ({ won, picker } = roundResult(cm, wins, out));
+    if (isKo) { film = null; koScore(cm); return; }
     const fmt = (c) => (c === Infinity ? '' : `${c < 10 ? c.toFixed(1) : Math.round(c)} cm`);
     p.forEach((q, k) => { if (cm[k] < Infinity && !q.flag) plant(q, k); });
+    queueFilm(cm);
     if (won < 0) { const none = cm.every((c) => c === Infinity); g.banner(none ? 'Nobody!' : 'Dead level!', '', none ? 'No point for that' : 'Go again'); g.sound.clunk(); show(); return; }
     wins[won]++;
     p[won].won = true;
     const next = Math.min(...cm.filter((c, k) => k !== won));
-    const gap = next === Infinity ? fmt(cm[won]) : `${fmt(cm[won])} against ${fmt(next)}`;
+    const gap = bull ? `${fmt(cm[won])} from the line${next === Infinity ? '' : `, against ${fmt(next)}`}` : next === Infinity ? fmt(cm[won]) : `${fmt(cm[won])} against ${fmt(next)}`;
     g.banner(wins2(won), 'go', gap);
     document.getElementById('banner').style.color = SIDES[won].color;
     if (g.robot || far ? won === me : true) { g.sound.perfect(1 + wins[won]); g.buzz('win'); } else g.sound.clunk();
-    if (g.robot) g.react(1, won ? (cm[1] < 12 ? 3 : 0) : cm[0] < 12 ? 2 : 4);
+    if (g.robot && n === 2) g.react(1, won ? (cm[1] < 12 ? 3 : 0) : cm[0] < 12 ? 2 : 4);
     g.fx.confetti(g.cur().x + p[won].stop, g.cur().y, z(won), 26);
     show();
   }
+  /**
+   * Knockout: the round is about the worst, not the best. Whoever did worst is out, on every phone alike (each works it out
+   * from the same stops). Nobody gets a point: the match is won by being the last bird left.
+   */
+  function koScore(cm) {
+    const fmt = (c) => `${c < 10 ? c.toFixed(1) : Math.round(c)} cm`, gone = knockedOut(cm, out);
+    p.forEach((q, k) => { if (cm[k] < Infinity && !q.flag) plant(q, k); });
+    if (won >= 0) { p[won].won = true; g.fx.confetti(g.cur().x + p[won].stop, g.cur().y, z(won), 16); }
+    const best = won >= 0 ? `${who(won)} closest, ${fmt(cm[won])}` : '';
+    if (gone < 0) {
+      const none = cm.every((c, k) => out[k] || c === Infinity);
+      g.banner(won >= 0 ? wins2(won) : none ? 'Nobody!' : 'Dead level!', '', none ? 'Everybody fell: nobody is out' : `${best ? `${best} · ` : ''}Level at the bottom: nobody is out`);
+      g.sound.clunk(); show(); return;
+    }
+    out[gone] = true; held[gone] = false;
+    koList.push({ k: gone, round: round() });
+    leaving = gone;
+    const left = out.filter((o) => !o).length, you = who(gone) === 'You' || who(gone) === 'They';
+    g.banner(who(gone) === 'You' ? 'You\u2019re out!' : `${who(gone)} ${you ? 'are' : 'is'} out!`, '', left === 1 ? 'Last bird standing!' : `${best ? `${best} · ` : ''}${left} left`);
+    document.getElementById('banner').style.color = SIDES[gone].color;
+    if (mine(gone) && (g.robot || far)) { g.sound.gasp(); g.buzz('lose'); } else if (g.robot || far) { g.sound.safe(); g.buzz('light'); } else g.sound.clunk();
+    show();
+  }
+  /** Knockout, every frame: the bird that went out goes in a puff, and once you are out the computer birds play on without you. */
+  function koStep() {
+    if (phase === 'done' && leaving >= 0 && clock > 0.9) {
+      const k = leaving, b = birds[k], q = p[k];
+      leaving = -1;
+      if (b.root.visible) { g.fx.puff(b.root.position.x, b.root.position.y + 0.4, z(k), 14, SIDES[k].color, 1.6); g.sound.poof(); }
+      q.st = 'out'; b.root.visible = false; rings[k].visible = false;
+      show();
+    }
+    // (still holding from the round you went out in, or not: either way they start it, once, and the count takes it from there)
+    if (bots.length && out[me] && phase === 'wait' && clock > 1.4) { for (const b of bots) held[b] = true; g.sound.cluck(0.9); allReady(); show(); }
+  }
+  /**
+   * A close round gets its replay: the last moments of every slide again, in slow motion, filmed down by the toes. It plays
+   * from the paths everybody already has (each bird's run and skid, tick by tick), so it is the same on every phone.
+   */
+  function queueFilm(cm) {
+    film = null;
+    if (g.films === false) return;
+    const over = p.map((q, k) => (!out[k] && q.verdict === 'fall' && q.skid && q.stop > L().edge ? (q.stop - L().edge) * CM_PER_UNIT : Infinity));
+    const pick = filmOf(cm, over);
+    if (!pick || !p[pick.a].skid) return;
+    const ends = [pick.a, pick.b].filter((k) => k >= 0 && p[k].skid).map((k) => p[k].n + p[k].skid.s.length - 1);
+    const T1 = Math.max(...ends);
+    film = { ...pick, T0: Math.max(0, T1 - 620), T: Math.max(0, T1 - 620), T1, pace: 0.7, end: 0, wait: 1.25, started: false, time: 0, s: p.map((q) => q.s), from: p.map((q) => (q.skid ? q.n : Infinity)), cms: cm, overCm: over[pick.a] };
+  }
+  /** Where a bird was at tick T of this round, by the paths: running, then skidding. */
+  const filmAt = (q, T) => {
+    if (!q.skid || T < q.n) { const i = Math.min(path.s.length - 1, Math.max(0, Math.floor(T))); return { s: path.s[i], v: path.v[i], pose: 'run' }; }
+    const i = Math.min(q.skid.s.length - 1, Math.floor(T - q.n));
+    return { s: q.skid.s[i], v: q.skid.v[i], pose: i < q.skid.s.length - 1 ? 'skid' : 'teeter' };
+  };
+  function rollFilm(dt, time) {
+    const f = film, c = g.cur(), led = c.ledge;
+    if (!f.started) { f.started = true; flags.forEach((x) => { x.visible = false; }); if (tgt) tgt.visible = false; g.filmStart?.(f); } // the film draws its own lines, at the toes
+    const left = (f.T1 - f.T) / 480;
+    f.pace = f.T < f.T1 ? Math.max(0.09, Math.min(0.75, 0.09 + 0.55 * left)) : 1;
+    if (f.T < f.T1) f.T = Math.min(f.T1, f.T + dt * 480 * f.pace); else f.end += dt;
+    f.time += dt;
+    const slowly = dt * (f.T < f.T1 ? Math.max(0.2, f.pace) : 0.6); // the birds move in slow motion too
+    let lead = 0;
+    p.forEach((q, k) => {
+      const b = birds[k], zk = z(k);
+      if (out[k] || q.st === 'out') { b.root.visible = false; rings[k].visible = false; return; }
+      let { s, v, pose } = filmAt(q, f.T), drop = 0;
+      if (s > led.edge) { // over the edge: a toenail over teeters, then goes; anybody further is long gone
+        if (q.verdict !== 'fall' || k !== f.a) { b.root.visible = false; rings[k].visible = false; f.s[k] = s; return; }
+        s = led.edge; pose = 'teeter'; v = 0;
+        if (f.end > 0.95) drop = f.end - 0.95;
+      }
+      b.root.visible = true;
+      b.root.position.set(c.x + s - 0.2 + drop * 0.8, c.y + c.height(Math.min(s, led.edge)) - (c.sag?.(s) ?? 0) - 11 * drop * drop, zk);
+      b.root.rotation.set(0, 0, drop ? -Math.min(1.6, drop * 5) : 0);
+      b.update(slowly, time, drop ? 'panic' : pose, v);
+      rings[k].visible = !drop;
+      rings[k].position.set(c.x + s - 0.2, c.y + c.height(Math.min(s, led.edge)) - (c.sag?.(Math.min(s, led.edge)) ?? 0) + 0.03, zk);
+      f.s[k] = q.verdict === 'fall' && k === f.a ? Math.min(filmAt(q, f.T).s, led.edge + (f.overCm ?? 0) / CM_PER_UNIT) : s;
+      lead = Math.max(lead, s);
+    });
+    g.screech(0);
+    if (f.end > 2.7) endFilm(false);
+    return lead;
+  }
+  /** The replay is over (or skipped): everybody back where they really are, and on to the next round. */
+  function endFilm(skipped) {
+    const f = film;
+    if (!f) return;
+    film = null;
+    flags.forEach((x) => { x.visible = true; });
+    if (tgt) tgt.visible = true;
+    p.forEach((q, k) => { const b = birds[k]; b.root.rotation.set(0, 0, 0); if (q.st === 'fall' || q.st === 'out') b.root.visible = false; });
+    if (f.started) g.filmEnd?.(skipped);
+    clock = Math.max(clock, 1.9);
+  }
   /** A flag where somebody stopped. The photo finish stands it under their heels, on the boards, every frame after. */
   function plant(q, k) {
-    const f = makeFlag(SIDES[k].color), c = g.cur(), at = q.stop - (birds[k].heelBack?.() ?? 0);
+    const f = makeFlag(SIDES[k].color), c = g.cur(), at = q.stop - (bull ? heel() : birds[k].heelBack?.() ?? 0);
     f.position.set(c.x + at, c.y + (c.top?.(at) ?? 0), n > 2 ? z(k) : 0);
     if (n > 2) f.scale.set(1, 1, 0.3);
     g.scene.add(f); flags.push(f); q.flag = f;
   }
   /** Somebody's phone went quiet (on) or came back (off). Away, they sit out: no point, never waited for. */
   function setOut(k, on) {
-    if (!Number.isInteger(k) || k < 0 || k >= n || k === me || out[k] === !!on) return;
+    if (!Number.isInteger(k) || k < 0 || k >= n || k === me || out[k] === !!on || koed(k)) return;
     out[k] = !!on;
     const q = p[k], b = birds[k], c = g.cur();
     if (on) {
@@ -305,10 +498,17 @@ export function makeDuo(g) {
   }
 
   return {
-    begin, wins, birds, held, out, n, to, robot: g.robot, far: !!far, me, hear, setOut, who, name,
+    begin, wins, birds, held, out, n, to, robot: g.robot, far: !!far, me, hear, setOut, who, name, game, ko: koList, bots,
+    /** Bullseye: the gold line, as a stop at the toes, along the ledge. */
+    get target() { return bull ? target : null; },
+    /** Knockout: down to the last two, for the final. */
+    get final() { return isKo && n > 2 && out.filter((o) => !o).length === 2; },
     choose: (i) => { if (g.robot ? picker === 0 : mine(picker)) choose(i); },
     get cards() { return phase === 'pick' ? cards : null; },
     get phase() { return phase; },
+    /** The slow-motion replay of a close round, while it plays: who (a, b), where everybody is (s), the tick (T of T0 to T1). */
+    get film() { return film?.started ? film : null; },
+    skipFilm() { if (film?.started && film.time > 0.4) endFilm(true); },
     get picker() { return picker; },
     get players() { return p.map((q) => ({ st: q.st, s: q.s, stop: q.stop, verdict: q.verdict, hot: q.hot })); },
     get t0() { return t0; },
@@ -322,10 +522,11 @@ export function makeDuo(g) {
       return phase === 'done' || phase === 'pick' ? { x: L().edge - 1, z: 0.6 * wide, ahead: 0.3 } : phase === 'run' && rate < 1 ? { x: L().edge - 1, z: (0.6 + spread * 0.08) * wide, ahead: 0.6 } : { x: mid, z: wide, ahead: phase === 'run' ? 3.6 : 4.2 };
     },
     press(k, ts) {
-      if (held[k] || !mine(k)) return;
+      if (film?.started) { this.skipFilm(); return; } // a tap skips the replay
+      if (held[k] || !mine(k) || out[k]) return;
       held[k] = true;
       if (phase === 'wait') far?.send('h', round(), 1, k);
-      if (g.robot) held[1] = true;
+      for (const b of bots) held[b] = true;
       if (phase === 'wait') { g.sound.cluck(k ? 0.9 : 1.2); allReady(); }
       show();
     },
@@ -333,7 +534,7 @@ export function makeDuo(g) {
       if (!held[k] || !mine(k)) return;
       held[k] = false;
       if (phase === 'wait' || phase === 'count') far?.send('h', round(), 0, k);
-      if (g.robot) held[1] = false;
+      for (const b of bots) held[b] = false;
       if (phase === 'count') { falseStart('Too early! Keep holding until it says GO'); }
       else if (phase === 'run') letGo(k, ts);
       show();
@@ -345,7 +546,7 @@ export function makeDuo(g) {
       now0 = now;
       if (phase === 'pick') {
         if (chosen >= 0) { if (clock > 0.75) { phase = 'wait'; g.next(cards[chosen], won < 0 || picker < 0 ? -1 : picker); return 0; } }
-        else if (g.robot && picker === 1) { if (clock > 1.2) choose(Math.floor(Math.random() * 3)); } else if (clock > 7 && (mine(picker) || (far?.host && out[picker]))) choose(Math.floor(Math.random() * cards.length)); // the host picks for somebody who went quiet
+        else if (bots.includes(picker)) { if (clock > 1.2) choose(Math.floor(Math.random() * 3)); } else if (clock > 7 && (mine(picker) || (far?.host && out[picker]))) choose(Math.floor(Math.random() * cards.length)); // the host picks for somebody who went quiet
       }
       if (phase === 'count' && now >= goAt) {
         phase = 'run'; clock = 0; t0 = goAt; p.forEach((q) => { if (q.st !== 'out') q.st = 'run'; });
@@ -353,11 +554,13 @@ export function makeDuo(g) {
         const q = runEarly; runEarly = []; for (const [m, k] of q) theyLetGo(m, k);
       }
       if (phase === 'run') {
-        if (g.robot && p[1].st === 'run' && (now - t0) * TICKS_PER_MS >= aim) letGo(1, t0 + aim / TICKS_PER_MS);
+        for (const b of bots) if (p[b].st === 'run' && (now - t0) * TICKS_PER_MS >= aim[b]) letGo(b, t0 + aim[b] / TICKS_PER_MS);
         const running = p.some((q) => q.st === 'run'), close = p.some((q) => q.st === 'skid' && q.v < 3.4 && Math.min(q.stop, led.edge) - q.s < 0.9 && q.stop > led.cliff);
         rate = running ? 1 : Math.min(close ? 0.36 : 1, g.pace?.() ?? 1); // never while somebody still has to time it
+        if (bull && !running && p.some((q) => q.st === 'skid' && q.v < 3.4 && q.verdict !== 'fall' && Math.abs(q.stop - target) < 0.3 && Math.abs(q.stop - q.s) < 0.9)) rate = Math.min(rate, 0.36); // sliding onto the line
         if (rate < 1 && !g.beating?.()) { said -= dt; if (said <= 0) { g.sound.tension(1); said = 0.3; } }
       } else rate = 1;
+      if (film && phase === 'done' && clock > film.wait) return rollFilm(dt, time);
       let lead = null, rub = 0;
       p.forEach((q, k) => {
         const b = birds[k], zk = z(k);
@@ -407,14 +610,19 @@ export function makeDuo(g) {
       g.screech(rub * 0.8);
       if (lead && phase === 'run') g.contraptions(lead.s, lead.v, dt * rate);
       if (phase === 'run' && p.every((q) => q.st === 'stop' || q.st === 'out' || (q.st === 'fall' && q.fy < -2.5))) score();
-      if (phase === 'done' && clock > 2.3) { const champion = championOf(wins, to); if (champion >= 0) { phase = 'over'; g.over(champion, wins); } else deal(); }
+      if (tgt) { const at = target - heel(); tgt.position.set(c.x + at, c.y + (c.top?.(at) ?? 0), 0); tgt.rotation.z = c.tilt?.(at) ?? 0; } // on the boards as they bend
+      if (isKo) koStep();
+      if (phase === 'done' && clock > 2.3 && !film) { const champion = isKo ? lastStanding(out) : championOf(wins, to); if (champion >= 0) { phase = 'over'; g.over(champion, wins); } else deal(); }
       return lead?.s ?? 0;
     },
     dispose() {
+      if (film?.started) g.filmEnd?.(true);
+      film = null;
       birds.forEach((b, k) => { if (k === me) return; g.scene.remove(b.root); b.dispose(); });
       g.scene.remove(...rings);
       for (const r of rings) { r.geometry.dispose(); r.material.dispose(); }
       for (const f of flags) { g.scene.remove(f); f.userData.free(); }
+      if (tgt) { g.scene.remove(tgt); tgt.userData.free(); }
       g.bird.root.position.z = 0;
       g.bird.root.visible = true;
       g.bird.grow?.(1);

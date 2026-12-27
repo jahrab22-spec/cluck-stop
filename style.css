@@ -261,6 +261,7 @@ body.paused #pause{display:flex}body.paused #hud,body.paused #left,body.paused #
 /* Friends */
 #more .btn{position:relative;flex-direction:column;gap:3px;padding:8px 4px 9px;font-size:16px;text-align:center}#more .btn span{text-align:center}#more .btn small{font-size:12px}
 .fr-badge{position:absolute;top:-8px;right:-6px;min-width:24px;height:24px;padding:0 6px;border:3px solid var(--ink);border-radius:12px;background:var(--red);color:#fff;font:400 14px/18px "Titan One",sans-serif;font-style:normal;text-align:center}.fr-badge[hidden]{display:none}
+#b-dares,#r-list{position:relative}.fr-badge.mute{display:none}#r-dare[hidden],#b-dares[hidden]{display:none}body.film #pads,body.film #reacts,body.film .bubble,body.film .tag,body.film #picks,body.film #banner{visibility:hidden}
 body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
 #fr-why{margin-top:12px;text-align:center;text-wrap:balance}#fr-name p{margin-top:10px}#fr-name .row{margin-top:10px}#fr-name .btn.big{margin-top:14px}
 #fr-name-in,#fr-add-in{flex:1;min-width:0;font:400 22px/1 "Titan One",sans-serif;color:var(--ink);border:3px solid var(--ink);border-radius:14px;background:#f4f6fa;height:52px;padding:0 12px;user-select:text;-webkit-user-select:text}#fr-add-in{text-transform:uppercase;letter-spacing:2px;text-align:center}#fr-add-in::placeholder{letter-spacing:0;text-transform:none;font-size:17px;color:rgb(42 26 58/.35)}
@@ -314,6 +315,8 @@ body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
 #pads .pips{display:flex;gap:4px;justify-content:center;margin-top:5px}#pads .pips[hidden]{display:none}#pads .pips i{width:10px;height:10px;border-radius:50%;border:2px solid #fff;background:rgb(0 0 0/.18);box-shadow:0 0 0 1px var(--ink)}#pads .pips i.on{background:#fff}
 #pads div{min-width:0}#pads[data-n="3"] div,#pads[data-n="4"] div{margin:0 3px calc(var(--bot) + 8px);border-radius:18px}#pads[data-n="3"] small,#pads[data-n="4"] small{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px}
 #pads div.away{opacity:.4;filter:grayscale(.8)}body.far #pads[data-n="4"] b,body.far #pads[data-n="3"] b{font-size:32px}#pads[data-n="4"] .pips i{width:8px;height:8px}
+/* Duel games: no "first to" in a knockout, and the knockout podium says when each one went out */
+.setup>div.off{opacity:.42}.podium small{font:700 14px/1 "Baloo 2",system-ui,sans-serif;opacity:.8;white-space:nowrap}
 .tag{position:fixed;pointer-events:none;transform:translate(-50%,-100%);display:none;font:700 13px/1 "Baloo 2",system-ui,sans-serif;color:#fff;text-shadow:0 1px 0 var(--ink);background:var(--p);border:2px solid var(--ink);border-radius:9px;padding:3px 7px 2px;white-space:nowrap}.tag.show{display:block}body.paused .tag,body.picking .tag{display:none}
 #reel .row .btn.icon{flex:none;width:58px}
 body[data-play=duo] #banner small{white-space:normal;padding:0 16px;text-wrap:balance}

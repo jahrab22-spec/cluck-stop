@@ -18,6 +18,8 @@ import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STA
 import { fillCourses, openMaker, keepCourse, markCourse, courseStars, showNext } from './menus.js';
 import { makeDuo, makeFlag, laneZ, SIDES, DUO_FLOORS, DUO_WINS, floorName, floorColors, isDecider, floorCards, firstFloor, duoLedge as duoLedgeOf, roundLine, championOf, knownFloor, MATCH_LENGTHS, FLOOR_MIXES, MAX_PLAYERS } from './duo.js';
 import { setupOf, bindSetup, describe, podiumHtml, lobbyHtml } from './lobby.js';
+import { gameOf, knownKo, koStandings, lastStanding } from './duo.js';
+import { gameLine } from './lobby.js';
 import { makeRoom, warmUp, readCode, parseJoin, joinHash } from './net.js';
 import { makeCloud, cleanName, parseFriend, isOnline, beats, jumpBests } from './cloud.js';
 import { makeFriends } from './friends.js';
@@ -1889,7 +1891,7 @@ function timeUp() {
 /* ---------- photo finish ---------- */
 
 const photoCam = new THREE.PerspectiveCamera(30, 1, 0.1, 80);
-function takePhoto(cm) {
+function takePhoto(cm, over = false) {
   bird.root.rotation.y = 0;
   poseBird(0, 'teeter');
   if (cur.prize) cur.prize.root.visible = false; // it would hang right over your face
@@ -1919,8 +1921,8 @@ function takePhoto(cm) {
   g.strokeStyle = '#ef2f2a'; g.lineWidth = 6; g.lineCap = 'round';
   g.beginPath(); g.moveTo(ax, ay + 12); g.lineTo(ax, ay + 40); g.moveTo(bx, by + 12); g.lineTo(bx, by + 40); g.moveTo(ax, ay + 26); g.lineTo(bx, by + 26); g.stroke();
   g.fillStyle = '#2a1a3a'; g.textAlign = 'center';
-  g.font = '64px "Titan One", sans-serif'; g.fillText(`${fmt(cm)} cm`, 300, 652);
-  g.font = '700 27px "Baloo 2", sans-serif'; g.fillText('from the edge  ·  Cluck Stop', 300, 702);
+  g.font = '64px "Titan One", sans-serif'; g.fillText(`${fmt(cm)} cm${over ? ' over' : ''}`, 300, 652);
+  g.font = '700 27px "Baloo 2", sans-serif'; g.fillText(over ? 'the edge. So close!  ·  Cluck Stop' : 'from the edge  ·  Cluck Stop', 300, 702);
   return out;
 }
 
@@ -1970,6 +1972,9 @@ function overCard({ title, why, nums, days = [], share, again: label, corn, spli
   if (run?.photo) photo.src = run.photo.toDataURL('image/jpeg', 0.88); else photo.removeAttribute('src');
   $('b-share').textContent = share;
   $('b-again').textContent = label;
+  // Straight on to the next dare: after one, or whenever friends have dared you, without going home and back into Friends.
+  $('b-dares').hidden = !(run?.friendDare || (cloud.ready && friendsUI.count() > 0));
+  if (!$('b-dares').hidden) friendsUI.count();
   goalCard();
 
   const box = $('o-next');
@@ -2198,7 +2203,7 @@ for (const [id, key] of [['b-sfx', 'sfx'], ['b-music', 'music']]) {
 }
 click('b-share', async () => {
   if (run.answered?.won && cloud.ready) { const { d, got } = run.answered; run.answered = null; $('b-share').textContent = 'Dare a friend'; dareBack({ ...d, got, won: true }); return; }
-  if (run.rematch) { const t = await shareText(`🐔 ${$('o-title').textContent} ${$('o-why').textContent} Cluck Stop ${gameUrl()}`.trim()); if (t === 'copied') toast('Copied. Paste it to a friend'); return; }
+  if (run.rematch) { const t = await shareText(`🐔 ${$('o-title').textContent} ${$('o-why').textContent} Cluck Stop ${gameUrl()}`.trim(), run.clip ?? undefined); if (t === 'copied') toast('Copied. Paste it to a friend'); return; }
   if (run.mode !== 'daily' && store.lastRun?.seed === run.seed && friendsUI.pick(store.lastRun, shareRun)) return;
   shareRun();
 });
@@ -2216,6 +2221,8 @@ let take = null; // how your last go went: when you let go, and where a moving p
 let replay = null;
 let duo = null;
 const PASS_ROUNDS = 3, MISS_CM = 100;
+/** Over the edge by this much or less, cm: so close that it gets the slow-motion replay a good stop gets. */
+const NEAR_OVER_CM = 1;
 const reel = makeReel($('film'));
 const marks = []; // flags where toes have stopped
 
@@ -2227,7 +2234,8 @@ function mark(color, cm, name = '', goal = false) {
   marks.push(m);
   return m;
 }
-function moveMarks() { const back = heelCm(); for (const m of marks) { onPlank(m.g, m.cm + back); m.g.visible = !(replay && replay.shut); } }
+function moveMarks() { const back = replay ? 0 : heelCm(); // the film is close enough to see the toes, so there the flags stand at the toes, where a stop is measured
+  for (const m of marks) { onPlank(m.g, m.cm + back); m.g.visible = !(replay && replay.shut); } }
 /** How far behind the toes (where a stop is measured) your bird's heels are, cm. Every line is drawn that far back, under the heels. */
 const heelCm = () => bird.heelBack() * CM_PER_UNIT;
 const _lay = [0, 0, 0];
@@ -2272,11 +2280,16 @@ const LIVE = new Set(['skid', 'settle', 'totter', 'midair', 'lunge', 'falling', 
 const safely = (v) => v === 'safe' || v === 'perfect';
 function finishFrame(dt) {
   const on = document.body.dataset.screen === 'play' && run && !replay;
+  if (on && duo && duo.game === 'bullseye') { // the photo finish counts to the edge; here the gold line is the mark, so it just keeps the flags on the boards
+    const L = cur.ledge, marks = duo.players.flatMap((q, k) => (q.st === 'stop' && safely(q.verdict) && duo.flagOf(k) ? [{ id: k, cm: (L.edge - q.stop) * CM_PER_UNIT, color: SIDES[k].color, name: duo.who(k), z: laneZ(k, duo.n), lane: duo.n > 2, g: duo.flagOf(k) }] : []));
+    finish.update(dt, { marks, at: finAt, time, heel: Math.min(...duo.birds.map((b) => b.heelBack())) * CM_PER_UNIT });
+    return;
+  }
   if (on && duo) {
     const L = cur.ledge, n = duo.n, runners = [], rivals = [], heel = Math.min(...duo.birds.map((b) => b.heelBack())) * CM_PER_UNIT; // one length for every lane, so the gaps are true
     duo.players.forEach((q, k) => {
       if (q.st === 'out' || q.st === 'wait') return;
-      const z = laneZ(k, n), color = SIDES[k].color, name = duo.robot ? ['you', 'the computer'][k] : duo.far && k === duo.me ? 'you' : duo.name(k), lane = n > 2;
+      const z = laneZ(k, n), color = SIDES[k].color, name = duo.robot ? (!k ? 'you' : n > 2 ? duo.name(k) : 'the computer') : duo.far && k === duo.me ? 'you' : duo.name(k), lane = n > 2;
       const final = safely(q.verdict) ? (L.edge - q.stop) * CM_PER_UNIT : null;
       if (q.st === 'stop' && final != null) rivals.push({ id: k, cm: final, color, name, z, lane, g: duo.flagOf(k) });
       runners.push({ id: k, cm: (L.edge - q.s) * CM_PER_UNIT, final, moving: q.st === 'skid', done: q.st === 'stop', fell: q.st === 'fall', color, name, z, lane, heel });
@@ -2294,14 +2307,14 @@ function finishFrame(dt) {
   if (state === 'settle' && run.alone && finish.busy > 0) settled = Math.max(settled, clock + finish.busy); // let the photo finish be seen
 }
 /** A picture side on, of two stops and the plank between them, for the photo-finish print. */
-function finishPhoto(a, b) {
+function finishPhoto(a, b, lift = null) {
   const L = cur.ledge, y = cur.y, xa = wx(L.edge) - a.cm / CM_PER_UNIT, xb = wx(L.edge) - b.cm / CM_PER_UNIT, cx = (xa + xb) / 2, z = (a.z + b.z) / 2;
   const W = canvas.width, H = canvas.height, sw = Math.min(W, (H * 560) / 520), sh = (sw * 520) / 560, sx = (W - sw) / 2, sy = (H - sh) / 2;
   const span = Math.max(2.6, Math.abs(xa - xb) + 2), aspect = W / H;
   photoCam.aspect = aspect;
   photoCam.fov = 24;
   const d = span / (2 * Math.tan((12 * Math.PI) / 180) * aspect * (sw / W));
-  photoCam.position.set(cx + 0.1 * d, y + 0.2 + (a.z !== b.z ? 0.6 : 0.42) * d, z + 0.9 * d);
+  photoCam.position.set(cx + 0.1 * d, y + 0.2 + (lift ?? (a.z !== b.z ? 0.6 : 0.42)) * d, z + 0.9 * d);
   photoCam.lookAt(cx, y + 0.12, z);
   photoCam.updateProjectionMatrix();
   photoCam.updateMatrixWorld();
@@ -2377,10 +2390,12 @@ function afterClose() {
 function missed(kind) {
   run.tries++;
   const cm = kind === 'fall' ? fall?.over ?? 0 : (cur.ledge.cliff - stop) * CM_PER_UNIT;
-  if (take) take = { ...take, cm, kind };
-  if (run.pass) { passed(null); verdict = 'short'; nextTurn(); return; }
+  const near = kind === 'fall' && !!take?.photo && run.cause !== 'held' && cm <= NEAR_OVER_CM; // a toenail over: worth the slow-mo
+  if (take) take = { ...take, cm, kind, near, rivals: near ? finRivals?.map((m) => ({ cm: m.cm, color: m.color, name: m.name, goal: m.goal })) ?? [] : take.rivals };
+  if (run.pass) { passed(null); verdict = 'short'; if (near) { run.cause = ''; startReplay(); return; } nextTurn(); return; }
   if (kind === 'short') sound.cluck(0.7);
   const by = `${fmt(Math.max(0.1, cm))} cm`;
+  if (near) { $('t-replay').hidden = false; run.cause = ''; startReplay(); pop('So close!', `Over by ${by}`, 'bad'); return; }
   $('t-replay').hidden = !take || kind === 'short';
   retry();
   pop(run.cause === 'held' && kind === 'fall' ? 'Let go!' : kind === 'fall' ? (cm < 12 ? 'So close!' : 'Too far!') : 'Too soon!', run.cause === 'held' && kind === 'fall' ? '' : kind === 'fall' ? `Over by ${by}` : `${by} short of the plank`, 'bad');
@@ -2423,7 +2438,7 @@ function rollReplay(dt) {
     if (near < 1.1 && !r.taped) { r.taped = true; sound.tape(false); }
     beatAt -= real;
     if (near < 0.9 && beatAt <= 0) { sound.tension(1); beatAt = 0.42; }
-  } else r.pace = state === 'midair' || state === 'totter' ? 0.55 : 1;
+  } else r.pace = state === 'totter' && r.near ? 0.3 : state === 'midair' || state === 'totter' ? 0.55 : state === 'falling' && r.near ? 0.7 : 1; // a toenail over: hang there long enough to see it
 }
 const filmAt = new THREE.Vector3(), filmTo = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
 function filmCamera(dt) {
@@ -2455,22 +2470,25 @@ function filmCamera(dt) {
 /** Draws one frame of the film over the screen, and into the video. */
 function film(dt) {
   const r = replay, real = dt / Math.max(0.05, r.pace), L = cur.ledge;
-  const done = state === 'settle';
-  if (done) r.big += real;
-  if (done && r.big > 0.5 && !r.snapped) { r.snapped = true; r.flash = 1; sound.snap(); }
-  if (done && r.big > 1) { r.out += real; r.shut = true; }
+  const done = state === 'settle', hanging = r.near && (state === 'totter' || state === 'falling'); // a toenail over the edge
+  if (done || hanging) r.big += real;
+  if ((done && r.big > 0.5 || hanging) && !r.snapped) { r.snapped = true; r.flash = 1; sound.snap(); }
+  if (done && r.big > 1 || hanging && state === 'falling' && clock > 0.45) { r.out += real; r.shut = true; }
   r.flash = Math.max(0, r.flash - real * 3);
   camera.updateMatrixWorld();
-  const live = (state === 'skid' || done) && r.kind === 'safe' && birdS > L.cliff && r.close > 0.8 && !r.out;
+  const live = (state === 'skid' || done || (r.near && state === 'totter')) && (r.kind === 'safe' || r.near) && birdS > L.cliff && r.close > 0.8 && !r.out;
   const put = (s, to) => to.set(wx(s), cur.y + 0.02, 0.98).project(camera);
   const stars = starsFor(r.cm), now = (L.edge - birdS) * CM_PER_UNIT, ch = live && r.rivals?.length ? chaseMark(r.rivals, now) : null;
-  const back = bird.heelBack(); // the lines are drawn under the heels, so the film's are too: the same gap, where the flags are
-  const rival = ch && Math.abs(ch.gap) < 80 ? { at: put(L.edge - ch.mark.cm / CM_PER_UNIT - back, _c), from: put(birdS - back, _d), color: ch.mark.color, name: ch.mark.name, ahead: ch.gap < 0, gap: `${ch.gap < 0 ? '+' : ''}${fmtGap(ch.gap)} cm` } : null;
+  // A stop is measured at the toes, and the film is close enough to see them: so here every line is at the toes, the
+  // ruler, the mark to beat and the flags on the plank (moveMarks), and the toes you see are the ones that count.
+  const rival = ch && Math.abs(ch.gap) < 80 ? { at: put(L.edge - ch.mark.cm / CM_PER_UNIT, _c), from: put(birdS, _d), color: ch.mark.color, name: ch.mark.name, ahead: ch.gap < 0, gap: `${ch.gap < 0 ? '+' : ''}${fmtGap(ch.gap)} cm` } : null;
+  const over = r.near && (state === 'totter' || birdS > L.edge);
   reel.draw(canvas, {
-    rival,
-    time: r.time, title: run.course.name, slow: r.pace < 0.4 && !done, cm: live ? fmt(Math.max(0, (L.edge - birdS) * CM_PER_UNIT)) : null,
-    toes: live ? put(birdS, _a) : null, tip: live ? put(L.edge, _b) : null,
-    big: r.kind === 'safe' && !r.out ? r.big : 0, line: r.kind !== 'safe' ? '' : r.vs?.kind === 'beat' ? r.vs.text : r.beat ? 'Beat that!' : stars ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : 'from the edge',
+    rival: over ? null : rival,
+    time: r.time, title: run.course.name, slow: r.pace < 0.4 && !done, cm: live ? fmt(over ? r.cm : Math.max(0, (L.edge - birdS) * CM_PER_UNIT)) : null, over,
+    toes: live ? put(over ? L.edge + r.cm / CM_PER_UNIT : birdS, _a) : null, tip: live ? put(L.edge, _b) : null,
+    big: (r.kind === 'safe' || r.near) && !r.out ? r.big : 0, word: r.near ? `${fmt(r.cm)} cm over` : null, hot: r.near,
+    line: r.near ? 'So close!' : r.kind !== 'safe' ? '' : r.vs?.kind === 'beat' ? r.vs.text : r.beat ? 'Beat that!' : stars ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : 'from the edge',
     flash: r.flash, photo: r.out > 0 ? r.photo : null, out: r.out,
   });
 }
@@ -2485,7 +2503,8 @@ async function endReplay(skipped = false) {
   if (fov !== 30) { fov = 30; camera.fov = 30; camera.updateProjectionMatrix(); }
   VIEW.copy(VIEW_PLAY);
   focus.set(wx(4), cur.y + 0.55, 0);
-  if (r.kind !== 'safe') { retry(); return; }
+  if (r.kind !== 'safe' && !(r.near && r.photo)) { retry(); return; }
+  if (r.kind !== 'safe' && run.pass) { verdict = 'fall'; nextTurn(); return; } // pass the phone on: the next player's turn
   startS = 0;
   go('ready'); // she waits behind the card
   prepareLedge();
@@ -2495,6 +2514,96 @@ async function endReplay(skipped = false) {
   const blob = await video;
   if (filmComing === video) filmComing = null;
   if (run === over && document.body.dataset.screen === 'reel') showReel(r, blob);
+}
+/* ---------- a close duel round, played again: the same film, with everybody in it ---------- */
+
+let duelClip = null; // the latest close round's video, to share at the end of the match
+const whoWins = (k) => { const w = duo.who(k); return `${w} ${w === 'You' || w === 'They' ? 'win' : 'wins'}`; };
+function startDuelFilm(f) {
+  document.body.classList.add('film');
+  $('banner').className = '';
+  $('pops').replaceChildren();
+  f.title = `Round ${duoPlan.round + 1}`;
+  if (f.over) { f.word = `${fmt(f.overCm)} cm over`; f.line = `${duo.who(f.a)}: so close!`; }
+  else if (f.level) { f.word = 'Dead level!'; f.line = 'Not a feather between them'; }
+  else { f.word = `${whoWins(f.a)} by ${fmtGap(f.by)} cm`; f.line = f.by < 2 ? 'Photo finish!' : 'Close one!'; }
+  f.flash = 0.9; f.out = 0; f.cam = false;
+  reel.start();
+  sound.tape(true);
+}
+function endDuelFilm(skipped) {
+  document.body.classList.remove('film');
+  if (fov !== 30) { fov = 30; camera.fov = 30; camera.updateProjectionMatrix(); }
+  reel.stop(!skipped).then((blob) => { if (blob) duelClip = blob; });
+}
+/** Side on and down low, framing the toes of the two that matter and the edge. Higher with two lanes between them. */
+function duelCamera(dt) {
+  const f = duo.film, L = cur.ledge, n = duo.n, a = f.a, b = f.b >= 0 ? f.b : f.a;
+  const edge = wx(duo.target ?? L.edge), xa = wx(Math.min(f.s[a], L.edge)), xb = wx(Math.min(f.s[b], L.edge)); // Bullseye: the gold line is the mark
+  const left = Math.min(xa, xb) - 0.55, right = Math.max(edge + 0.25, xa + 0.6, xb + 0.6);
+  const za = laneZ(a, n), zb = laneZ(b, n), mz = (za + zb) / 2, dz = Math.abs(za - zb);
+  const span = Math.max(1.8, right - left), view = Math.min(camera.aspect, 9 / 16), far = span / view / 0.4617 + dz * 1.4;
+  filmTo.set((left + right) / 2, cur.y + 0.3, mz);
+  filmAt.set(0.12 + dz * 0.3, 0.45 + dz * 1.6, 1).normalize().multiplyScalar(far).add(filmTo); // two lanes apart: from high enough that the near bird never hides the far one's feet
+  if (!f.cam) { f.cam = true; eye.copy(camera.position); }
+  eye.lerp(filmAt, 1 - Math.exp(-5 * dt));
+  focus.lerp(filmTo, 1 - Math.exp(-6 * dt));
+  camera.position.copy(eye);
+  if (Math.abs(fov - 26) > 0.01) { fov = damp(fov, 26, 4, dt); camera.fov = fov; camera.updateProjectionMatrix(); }
+  camera.lookAt(focus);
+  sun.position.set(focus.x - 6, cur.y + 15, focus.z - 5);
+  sun.target.position.set(focus.x, cur.y, focus.z);
+}
+/** One frame of the duel's film, over the screen and into the video: a ruler from the toes to the edge, the other bird's line, the gap. */
+function duelFilm(dt) {
+  const f = duo?.film;
+  if (!f) return;
+  const L = cur.ledge, n = duo.n, a = f.a, b = f.b, ended = f.T >= f.T1;
+  if (!f.taped && f.T1 - f.T < 380) { f.taped = true; sound.tape(false); }
+  if (ended && f.end > 0.35 && !f.snapped) { f.snapped = true; f.flash = 1; sound.snap(); f.photo = duelPrint(f); }
+  if (ended && f.end > 1.15) f.out += dt;
+  f.flash = Math.max(0, f.flash - dt * 3);
+  camera.updateMatrixWorld();
+  const put = (s, k, to) => to.set(wx(s), cur.y + 0.02, laneZ(k, n) + (n > 2 ? 0.22 : 0.4)).project(camera); // the near side of the lane
+  const mark = duo.target ?? L.edge, off = (s) => (duo.target != null ? Math.abs(mark - s) : mark - s) * CM_PER_UNIT; // Bullseye: either side of the line
+  const over = f.over && f.s[a] >= L.edge - 1e-4, here = off(f.s[a]);
+  const cmB = b >= 0 ? off(Math.min(f.s[b], L.edge)) : null, gap = cmB == null ? null : here - cmB, show = !f.out;
+  reel.draw(canvas, {
+    time: f.time, title: f.title, slow: f.pace < 0.4 && !ended, over, quiet: true,
+    cm: show ? fmt(over ? f.overCm : Math.max(0, here)) : null,
+    toes: show ? put(over ? L.edge + f.overCm / CM_PER_UNIT : f.s[a], a, _a) : null, tip: show ? put(over ? L.edge : mark, a, _b) : null,
+    rival: show && !ended && !over && b >= 0 && f.T >= f.from[a] && Math.abs(gap) < 80 ? { at: put(Math.min(f.s[b], L.edge), b, _c), from: put(f.s[a], a, _d), color: SIDES[b].color, name: duo.who(b), ahead: gap < 0, gap: `${gap < 0 ? '+' : ''}${fmtGap(gap)} cm` } : null,
+    big: ended && f.end > 0.35 && !f.out ? f.end - 0.35 : 0, word: f.word, hot: f.over, line: f.line,
+    flash: f.flash, photo: f.out > 0 ? f.photo : null, out: f.out,
+  });
+}
+/** The print at the end of a duel's film: both stops side on, a line at each one's toes, and the gap. */
+function duelPrint(f) {
+  const n = duo.n, b = f.b >= 0 ? f.b : f.a, bull = duo.target != null, L = cur.ledge;
+  const cmOf = (k) => (f.over && k === f.a ? -f.overCm : bull ? (L.edge - f.s[k]) * CM_PER_UNIT : f.cms[k]);
+  const A = { cm: cmOf(f.a), z: laneZ(f.a, n) }, B = { cm: cmOf(b), z: laneZ(b, n) }, shot = finishPhoto(A, B, A.z !== B.z ? 1.25 : null);
+  const out = document.createElement('canvas');
+  out.width = 600; out.height = 740;
+  const q = out.getContext('2d');
+  q.fillStyle = '#fff'; q.fillRect(0, 0, 600, 740);
+  q.drawImage(shot.img, 20, 20, 560, 520);
+  const lines = [[f.a, A], ...(f.b >= 0 ? [[f.b, B]] : [])].map(([k, m]) => [...shot.at(m.cm, m.z + (n > 2 ? 0.22 : 0.4)), SIDES[k].color]);
+  q.lineCap = 'round';
+  if (bull) { // the gold line they were all aiming at
+    const [gx] = shot.at((L.edge - duo.target) * CM_PER_UNIT, (A.z + B.z) / 2);
+    q.setLineDash([14, 10]);
+    for (const [s, lw] of [['#2a1a3a', 8], ['#ffd23a', 4]]) { q.strokeStyle = s; q.lineWidth = lw; q.beginPath(); q.moveTo(gx, 30); q.lineTo(gx, 530); q.stroke(); }
+    q.setLineDash([]);
+  }
+  for (const [x, y, col] of lines) for (const [s, lw] of [['#2a1a3a', 9], [col, 5]]) { q.strokeStyle = s; q.lineWidth = lw; q.beginPath(); q.moveTo(x, 40); q.lineTo(x, Math.min(520, y + 50)); q.stroke(); }
+  if (lines.length > 1) {
+    const [[ax, ay], [bx, by]] = lines, yb = Math.min(500, Math.max(ay, by) + 40);
+    for (const [s, lw] of [['#2a1a3a', 11], [f.over ? '#ff8a7a' : '#58e05a', 6]]) { q.strokeStyle = s; q.lineWidth = lw; q.beginPath(); q.moveTo(ax, yb); q.lineTo(bx, yb); q.stroke(); }
+  }
+  q.fillStyle = '#2a1a3a'; q.textAlign = 'center';
+  q.font = '50px "Titan One", sans-serif'; q.fillText(f.over ? 'SO CLOSE' : bull ? 'BULLSEYE' : 'PHOTO FINISH', 300, 618);
+  q.font = '700 30px "Baloo 2", sans-serif'; q.fillText(`${f.word}  ·  Cluck Stop`, 300, 684);
+  return out;
 }
 let filmComing = null; // the video, while it is being finished
 let filmUrl = '', filmBlob = null, shown = null;
@@ -2509,16 +2618,21 @@ function showReel(r, blob) {
   p.hidden = !!blob;
   v.onerror = () => { v.hidden = true; p.hidden = false; }; // the photo always works
   if (blob) { v.src = filmUrl; v.play().catch(() => {}); } else v.removeAttribute('src');
-  $('r-title').textContent = r.beat ? 'You beat them!' : `${fmt(r.cm)} cm`;
-  $('r-line').textContent = `${run.course.name}  ${'★'.repeat(n)}${'☆'.repeat(3 - n)}${r.r?.pay ? `  +${r.r.pay} corn` : ''}`;
+  const over = r.kind !== 'safe'; // a toenail over the edge: the film is just as worth sharing
+  $('r-title').textContent = over ? `${fmt(r.cm)} cm over!` : r.beat ? 'You beat them!' : `${fmt(r.cm)} cm`;
+  $('r-line').textContent = over ? `${run.course.name}  ·  So close. Once more?` : `${run.course.name}  ${'★'.repeat(n)}${'☆'.repeat(3 - n)}${r.r?.pay ? `  +${r.r.pay} corn` : ''}`;
+  $('r-dare').hidden = over;
   $('r-share').textContent = blob ? 'Share video' : 'Share photo';
-  $('r-list').textContent = run.test ? 'Edit course' : 'Courses';
+  $('r-list').firstChild.textContent = run.test ? 'Edit course' : run.friendDare ? 'Dares' : 'Courses'; // a dare goes back to the dares
+  $('r-list').querySelector('.fr-badge').classList.toggle('mute', !run.friendDare);
+  if (run.friendDare) friendsUI.count();
   screen('reel');
 }
 const picture = async () => filmBlob ?? await filmComing ?? await new Promise((ok) => shown.photo.toBlob(ok, 'image/png'));
 click('r-share', async () => {
-  const link = gameUrl(courseHash(run.course, shown.cm));
-  const r = await shareText(`🐔 ${fmt(shown.cm)} cm from the edge on ${run.course.name}. ${link ? `Your turn: ${link}` : 'Beat that.'}`, await picture());
+  const over = shown.kind !== 'safe', best = store.courses.best[courseKey(run.course)];
+  const link = gameUrl(courseHash(run.course, over ? best ?? null : shown.cm));
+  const r = await shareText(over ? `🐔 ${fmt(shown.cm)} cm over the edge on ${run.course.name}. So close! ${link ? `Can you stay on? ${link}` : ''}`.trim() : `🐔 ${fmt(shown.cm)} cm from the edge on ${run.course.name}. ${link ? `Your turn: ${link}` : 'Beat that.'}`, await picture());
   if (r === 'copied') toast('Link copied. Use Save for the video');
   if (r === 'failed') toast('Couldn’t share from here');
 });
@@ -2543,8 +2657,10 @@ click('t-replay', () => { if (['ready', 'drop', 'settle'].includes(state)) start
 function leaveCourse() {
   if (run.test) { build(run.course); return; }
   if (run.pass) { showParty(); return; }
+  if (run.friendDare && cloud.ready) { goHome(); openFriends('inbox'); return; } // from a dare, back to the dares
   showCourses();
 }
+click('b-dares', () => { sound.tap(); goHome(); openFriends('inbox'); });
 function showCourses() {
   wakeCamera();
   goHome();
@@ -2583,8 +2699,10 @@ for (const b of document.querySelectorAll('#p-list [data-play]')) {
 /** Other birds for the other players: yours if you have them. */
 const crew = (n) => { const all = [store.bird]; for (const id of ['hen', 'penguin', 'duck', 'flamingo', 'hen', 'penguin']) if (all.length < 4 && !(all.length === 1 && id === 'hen') && !all.includes(id)) all.push(id); return all.slice(0, n); };
 /** How long a match is and which floors, chosen on the Together and Play online screens, kept for next time. */
-const paintSetup = bindSetup(document.body, store, save, () => { sound.tap(); if (!$('n-start').hidden) $('n-line').textContent = kindLine(onlineKind); $('p-setup-line').textContent = describe(setupOf(store)); });
-$('p-setup-line').textContent = describe(setupOf(store));
+const paintSetup = bindSetup(document.body, store, save, () => { sound.tap(); if (!$('n-start').hidden) $('n-line').textContent = kindLine(onlineKind); $('p-setup-line').textContent = setupLine(setupOf(store)); });
+/** The setup in a few words, and what a new game is about, so nobody has to guess. */
+function setupLine(s) { const more = gameLine(s); return more ? `${describe(s)} ${more}` : describe(s); }
+$('p-setup-line').textContent = setupLine(setupOf(store));
 
 /** Every round its own run, plank, speed, world and floor, the same on every phone (duo.js). */
 const duoLedge = () => duoLedgeOf(duoPlan);
@@ -2593,8 +2711,11 @@ let duoPlan = null; // { seed, round, floor, decider, to, mix }: the same on eve
 function startDuo(robot, far = null, seats = 2) { // seats: more birds on this one phone (tests)
   duoRobot = robot;
   finish.forget();
+  if (!far || !duoPlan?.round) duelClip = null; // a new match: no replay of the last one
   duck(1);
   if (!far) { const s = setupOf(store), seed = newSeed(); duoPlan = { round: 0, floor: firstFloor(seed, s.mix), seed, decider: false, to: s.to, mix: s.mix }; }
+  duoPlan.game = gameOf(far ? duoPlan.game : setupOf(store).game);
+  if (robot && !far && duoPlan.game === 'knockout') seats = 4; // a knockout against the computer: you and three computer birds
   const { seed } = duoPlan, to = duoPlan.to ?? DUO_WINS;
   document.body.classList.remove('picking');
   $('banner').className = '';
@@ -2604,22 +2725,28 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
   duo = makeDuo({
     scene, cur: () => cur, sound, screech, buzz, fx, pop, banner, toast, pads: $('pads'), bird, robot, contraptions, pace: () => finish.pace, beating: () => finish.beating,
     others: far ? far.birds : [null, ...crew(seats).slice(1)], names: far?.names, n: far?.n ?? seats, to, out: far?.out,
-    plan: () => duoPlan, wins: far?.wins, cards: showCards, chosen: pickCard, react,
+    plan: () => duoPlan, wins: far?.wins, cards: showCards, chosen: pickCard, react, filmStart: startDuelFilm, filmEnd: endDuelFilm,
+    game: duoPlan.game, ko: far?.ko,
     far: far && { me: far.me, host: room.host, send: room.send, here: room.here, get rtt() { return room?.rtt ?? 0; } },
     next(floor, by) {
       document.body.classList.remove('picking');
       const d = duo;
       duo = null; // keep it through the change of ledge
-      duoPlan = { ...duoPlan, round: duoPlan.round + 1, floor, decider: isDecider(d.wins, to, d.out) };
+      duoPlan = { ...duoPlan, round: duoPlan.round + 1, floor, decider: d.game === 'knockout' ? d.final : isDecider(d.wins, to, d.out) };
       beginRun('duo', { seed });
       duo = d;
       d.begin();
-      const what = roundLine(cur.ledge), and = (t) => (what ? `${t} · ${what}` : t);
+      const what = d.game === 'bullseye' && duoPlan.round < 3 ? 'The gold line moved' : roundLine(cur.ledge), and = (t) => (what ? `${t} · ${what}` : t);
       if (duoPlan.decider) banner('Decider!', 'intro', `${floorName(floor)}, and a shorter plank`); else if (duoPlan.mix === 'plain') banner(`Round ${duoPlan.round + 1}`, 'intro', and(d.wins.join(' : '))); else banner(floorName(floor), 'intro', and(by < 0 ? 'Go again' : `${robot ? ['You', 'The computer'][by] : far ? d.who(by) : SIDES[by].name} picked it`));
+      if (d.game === 'knockout') { // a knockout round is about who is left, not who picked the floor
+        const left = d.out.filter((o) => !o).length;
+        banner(d.n === 2 ? 'Sudden death!' : d.final ? 'Final!' : `${left} birds left`, 'intro', d.final ? `${floorName(floor)}, the last two, and a shorter plank` : `${floorName(floor)} · the worst bird is out`);
+      }
       if (far && room?.host) welcomeBack();
     },
     over(champion, wins) {
       if (far) { farOver(champion, wins); return; }
+      if (duoPlan.game === 'knockout') { koOver(champion, robot); return; }
       const name = robot ? (champion ? 'The computer wins' : 'You win!') : `${SIDES[champion].name} wins!`;
       finishParty(name, champion || !robot ? `First to ${to}.` : 'It wants a rematch.', `<div class="num">${wins[0]} : ${wins[1]}</div>`, [], () => startDuo(robot));
     },
@@ -2628,12 +2755,24 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
   const how = to === 1 ? 'One round, winner takes all' : `First to ${to}`, floor = duoPlan.floor.length ? floorName(duoPlan.floor) : '';
   if (far) banner(`You are ${SIDES[far.me].name}`, 'intro', `${floor || 'Grass'} · ${how}`);
   else banner(floor || (robot ? 'You against it' : 'One side each'), 'intro', `${robot ? 'Hold, wait for GO, let go' : 'Both hold, wait for GO, let go'}. ${how}`);
+  if (duoPlan.game !== 'classic') { // a new game says what it is about, every time it starts
+    const ko = duoPlan.game === 'knockout', sudden = ko && duo.n === 2, title = !ko ? 'Bullseye!' : sudden ? 'Sudden death!' : 'Knockout!';
+    const line = !ko ? 'Stop on the gold line. Short or long, closest to it wins' : sudden ? 'One round, closest wins it all' : `${robot ? 'You and 3 computer birds. ' : ''}Worst bird each round is out`;
+    banner(far ? `You are ${SIDES[far.me].name}` : title, 'intro', far ? `${title.slice(0, -1)} · ${line}` : `${line}. ${!ko ? how : 'Last bird standing wins'}`);
+  }
   if (far) $('banner').style.color = SIDES[far.me].color;
+}
+/** The end of a Knockout on this phone: the last bird standing, then everybody in the order they went out, last one out second. */
+function koOver(champion, robot) {
+  const n = duo.n, rows = koStandings(champion, duo.ko, n), names = SIDES.slice(0, n).map((s) => s.name), you = rows.find((r) => r.k === 0);
+  const title = !robot ? `${SIDES[champion].name} wins!` : champion ? `${SIDES[champion].name} wins` : 'You win!';
+  const why = robot && champion ? `Last bird standing. You came ${['', '1st', '2nd', '3rd', '4th'][you?.place] ?? 'last'}.` : 'Last bird standing!';
+  finishParty(title, why, podiumHtml(duo.wins, names, [], robot ? 0 : -1, rows), [], () => startDuo(robot));
 }
 
 /* Whoever did worst picks the next floor. */
 function showCards(list, chooser, yours) {
-  const name = duoRobot ? ['You pick', 'The computer picks'][chooser] : duo.far ? (yours ? 'You pick' : duo.n === 2 ? 'They pick' : `${duo.name(chooser)} picks`) : `${SIDES[chooser].name} picks`;
+  const name = duoRobot ? (!chooser ? 'You pick' : duo.n > 2 ? `${SIDES[chooser].name} picks` : 'The computer picks') : duo.far ? (yours ? 'You pick' : duo.n === 2 ? 'They pick' : `${duo.name(chooser)} picks`) : `${SIDES[chooser].name} picks`;
   $('k-title').textContent = `${name} the next floor`;
   $('k-title').style.color = SIDES[chooser].color;
   $('k-list').replaceChildren(...list.map((f, i) => {
@@ -2697,7 +2836,7 @@ REACTIONS.forEach((r, i) => {
 // The phone that invites is the host. Every guest talks to it, and it passes on what each one does to the others.
 // seats: the host's list of who is in, the host first: { who, slot, bird, name, ver, away, back, gone }. slot: their lane.
 // match: { n, to, mix } once a duel has begun, until the room closes.
-const PROTOCOL = 3; // 0: a game from before there could be more than two. 3: races count jumps, not points
+const PROTOCOL = 4; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout)
 const LANE_AT = { h: 3, r: 5, k: 3 }; // where a duel message says whose it is
 let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
 const ENDED = {
@@ -2879,7 +3018,7 @@ function fromFriend(m, who) {
     }
     if (onlineKind !== 'duel') { if (!run?.race) askRace(onlineKind); return; }
     const set = setupOf(store);
-    if (!s.ver && (room.seats > 2 || set.to !== DUO_WINS || set.mix !== 'mix')) { // an older game only knows a two-bird duel to 3
+    if ((!s.ver && (room.seats > 2 || set.to !== DUO_WINS || set.mix !== 'mix')) || (s.ver < 4 && set.game !== 'classic')) { // an older game only knows a two-bird duel to 3, or only Classic
       room.sendTo(who, 'v');
       seats.splice(seats.indexOf(s), 1);
       setTimeout(() => room?.drop(who), 400);
@@ -2913,10 +3052,10 @@ function fromFriend(m, who) {
     const birds = each(i.birds, (b, k) => (FLOCK.some((q) => q.id === b) ? b : k === 0 ? theirBird : k === you ? store.bird : 'hen'));
     const names = each(i.names, (s, k) => cleanName(s) ?? (k === 0 ? hostName : null) ?? SIDES[k].name);
     const known = knownFloor(floor);
-    duoPlan = { seed, round, floor: known ? floor : [], decider: !!decider, to, mix };
+    duoPlan = { seed, round, floor: known ? floor : [], decider: !!decider, to, mix, game: gameOf(i.game) }; // an older host says no game: Classic
     const L = known && duoLedge(), sh = Array.isArray(i.shape) ? i.shape : null; // an older host sends no shape: the edge has to do
     if (!known || Math.abs(L.edge - edge) > 0.01 || (sh && (Math.abs(L.cliff - sh[0]) > 0.01 || L.world !== sh[1]))) { room.send('v'); endVersions(); return; }
-    farMatch(wins, { n, you, birds, names, out: each(i.out, (o, k) => !!o && k !== you) });
+    farMatch(wins, { n, you, birds, names, out: each(i.out, (o, k) => !!o && k !== you), ko: duoPlan.game === 'knockout' ? knownKo(i.ko, n) : [] });
   } else if (kind === 'l' && !room.host) { // who is in the room so far
     const [list, n] = x;
     if (!Array.isArray(list) || list.length > MAX_PLAYERS || !Number.isInteger(n) || n < 2 || n > MAX_PLAYERS) return;
@@ -2950,10 +3089,10 @@ function fromFriend(m, who) {
 }
 function endVersions() { goHome(); screen('online'); onlineCard(...ENDED.versions, ['n-again']); }
 /** The host: tell one guest what is being played, and where they stand. */
-function sendPlan(s, wins, out) {
+function sendPlan(s, wins, out, ko = duo?.ko ?? []) {
   const p = duoPlan;
   room.sendTo(s.who, 's', p.seed, p.round, p.floor, wins[0], wins[1] ?? 0, p.decider, duoLedge().edge,
-    { n: match.n, you: s.slot, to: p.to, mix: p.mix, wins, out, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), shape: [duoLedge().cliff, duoLedge().world] });
+    { n: match.n, you: s.slot, to: p.to, mix: p.mix, game: p.game, ko: ko.map((o) => [o.k, o.round]), wins, out, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), shape: [duoLedge().cliff, duoLedge().world] });
 }
 /** The phone that invited says what is played. fresh: a new match, with everybody who is still here. */
 function hostMatch(fresh) {
@@ -2964,21 +3103,26 @@ function hostMatch(fresh) {
     if (seats.length < 2) return;
     match = { n: seats.length, to: set.to, mix: set.mix, wins: null };
     duoPlan = { round: 0, floor: firstFloor(seed, set.mix), seed, decider: false, to: set.to, mix: set.mix };
+    duoPlan.game = set.game;
   }
   if (!match) return;
   const wins = fresh ? Array(match.n).fill(0) : [...(duo?.wins ?? match.wins ?? Array(match.n).fill(0))];
-  const out = seats.map((s) => !!(s.away || s.gone));
-  for (const s of seats.slice(1)) if (!out[s.slot]) sendPlan(s, wins, out);
-  if (championOf(wins, match.to) >= 0) return; // it was already won
-  farMatch(wins, { n: match.n, you: 0, birds: seats.map((s) => s.bird), names: seats.map((s) => s.name), out });
+  const out = seats.map((s) => !!(s.away || s.gone)), ko = fresh ? [] : duo?.ko ?? match.ko ?? []; // ko: who is already knocked out
+  for (const s of seats.slice(1)) if (!out[s.slot]) sendPlan(s, wins, out, ko);
+  if (matchChampion(wins, ko) >= 0) return; // it was already won
+  farMatch(wins, { n: match.n, you: 0, birds: seats.map((s) => s.bird), names: seats.map((s) => s.name), out, ko });
+}
+/** Who has won the match so far, or -1: first to the number set, or in a Knockout the last bird left. ko: [{ k, round }] */
+function matchChampion(wins, ko = []) {
+  return duoPlan?.game === 'knockout' ? lastStanding(wins.map((_, k) => ko.some((o) => o.k === k))) : championOf(wins, duoPlan?.to ?? DUO_WINS);
 }
 function farMatch(wins, info) {
-  lastInfo = { ...info, setup: { to: duoPlan.to, mix: duoPlan.mix, seats: info.n } };
-  const me = room.host ? 0 : info.you, champion = championOf(wins, duoPlan.to ?? DUO_WINS);
+  lastInfo = { ...info, setup: { to: duoPlan.to, mix: duoPlan.mix, seats: info.n, game: duoPlan.game } };
+  const me = room.host ? 0 : info.you, champion = matchChampion(wins, info.ko);
   if (champion >= 0) { if (document.body.dataset.screen !== 'over') farOver(champion, wins); return; }
   asked.clear();
   document.body.classList.remove('lost');
-  startDuo(false, { me, n: info.n, birds: info.birds, names: info.names, wins, out: info.out });
+  startDuo(false, { me, n: info.n, birds: info.birds, names: info.names, wins, out: info.out, ko: info.ko });
   document.body.classList.add('far');
   if (!duoPlan.round) sound.go();
 }
@@ -2990,6 +3134,13 @@ function farOver(champion, wins) {
   const pay = won ? 10 : 3;
   store.corn += pay;
   const again = () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked.add(myLane()); room.send('a', myLane()); rematch(); };
+  if (duoPlan?.game === 'knockout') { // the last bird standing, then the order they went out in
+    const ko = duo?.ko ?? lastInfo?.ko ?? [], names = Array.from({ length: n }, (_, k) => nameOf(k));
+    if (match) match.ko = [...ko];
+    const why = n === 2 ? 'Sudden death!' : won ? 'Last bird standing!' : `Last bird standing. Rematch?`;
+    finishParty(won ? 'You win!' : n === 2 ? 'They win!' : `${names[champion]} wins!`, tally[0] + tally[1] > 1 ? `${why} Matches: you ${tally[0]}, ${n === 2 ? 'them' : 'the others'} ${tally[1]}.` : why, podiumHtml(wins, names, [], me, koStandings(champion, ko, n)), [], again, pay);
+    return;
+  }
   if (n === 2) {
     const [a, b] = me === 0 ? wins : [...wins].reverse();
     finishParty(won ? 'You win!' : 'They win!', tally[0] + tally[1] > 1 ? `Matches: you ${tally[0]}, them ${tally[1]}.` : won ? 'Closest to the edge, most often.' : 'They want to see you try again.', `<div class="num">${a} : ${b}</div>`, [], again, pay);
@@ -3245,7 +3396,7 @@ function setOnlineKind(kind) {
   if (!$('n-start').hidden) $('n-line').textContent = kindLine(kind);
 }
 /** What an online game is. A duel says how it is set up. */
-const kindLine = (kind) => (kind === 'duel' ? `A bird each, on every screen. Closest to the edge wins. ${describe(setupOf(store), true)}` : RACES[kind].line);
+const kindLine = (kind) => (kind === 'duel' ? `A bird each, on every screen. ${setupOf(store).game === 'bullseye' ? 'Closest to the gold line wins. ' : 'Closest to the edge wins. '}${describe(setupOf(store), true)}` : RACES[kind].line);
 click('n-invite', () => { onlineCard('Invite a friend', 'Making a room…', ['n-wait']); connect(null); });
 click('n-send', async () => {
   const link = gameUrl(joinHash(room.code));
@@ -3263,8 +3414,9 @@ function finishParty(title, why, nums, rows, rematch, corn = 0) {
   screech(0);
   run.rematch = rematch;
   run.photo = finish.photo;
+  run.clip = duo ? duelClip : null; // the match's closest round, as a video
   finish.forget();
-  overCard({ title, why, nums, days: rows, share: 'Share result', again: 'Rematch', corn });
+  overCard({ title, why, nums, days: rows, share: run.clip ? 'Share replay' : 'Share result', again: 'Rematch', corn });
   sound.goal();
   go('over');
 }
@@ -3679,6 +3831,7 @@ function step(dt, now, gap) {
         flip = 0;
         if (lesson('A bit too far! Let go when the ring turns gold')) return;
         fall = { over: (stop - over) * CM_PER_UNIT };
+        if (run.alone && run.course && !replay && take && over === L.edge && fall.over <= NEAR_OVER_CM && run.cause !== 'held') take.photo = takePhoto(fall.over, true); // the toes, a toenail over
         sound.gasp();
         go('totter');
       } else if (verdict === 'short' && L.net != null && !skid.slam) {
@@ -4008,6 +4161,7 @@ const swing = { round: 0, up: 0 }; // where the camera means to be: this eases o
 const shot = (key, goal, dt) => (loose ? rig[key].to(goal, dt, 5.6 / Math.max(0.12, loose)) : rig[key].set(goal));
 function updateCamera(dt) {
   if (replay) { filmCamera(dt); return; }
+  if (duo?.film) { duelCamera(dt); return; }
   const landing = state === 'hop' && hop.glide, filming = state === 'voyage' || landing || !!rest;
   // Framed for the new ledge already on the way down to it.
   const L = (landing || (state === 'voyage' && voyage.u > 0.5)) && next ? next.ledge : cur.ledge;
@@ -4185,7 +4339,7 @@ function frame(now) {
   moveBubbles(dt);
   showBank();
   renderer.render(scene, camera);
-  if (replay) film(dt);
+  if (replay) film(dt); else if (duo?.film) duelFilm(dt);
 }
 
 store.owned ??= FLOCK.filter((b) => b.at <= store.corn).map((b) => b.id); // birds used to unlock by themselves

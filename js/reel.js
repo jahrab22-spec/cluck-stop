@@ -108,7 +108,8 @@ export function makeReel(canvas) {
       if (shot.toes && shot.cm != null) { // the ruler, from the toes to the edge
         const [ax, ay] = place(shot.toes), [bx, by] = place(shot.tip), y = Math.max(ay, by) + 46;
         g.lineCap = 'round';
-        for (const [c, w] of [['#2a1a3a', 17], ['#ffcf1f', 9]]) {
+        const tone = shot.over ? '#ff6a5a' : '#ffcf1f'; // past the edge: red
+        for (const [c, w] of [['#2a1a3a', 17], [tone, 9]]) {
           g.strokeStyle = c; g.lineWidth = w;
           g.beginPath(); g.moveTo(ax, ay + 12); g.lineTo(ax, y + 22); g.moveTo(bx, by + 12); g.lineTo(bx, y + 22); g.moveTo(ax, y); g.lineTo(bx, y); g.stroke();
         }
@@ -121,12 +122,12 @@ export function makeReel(canvas) {
           text(shot.rival.gap, cx, yr + 74, 52, { color: col });
           text(shot.rival.ahead ? `ahead of ${shot.rival.name}` : `to beat ${shot.rival.name}`, cx, yr + 114, 30, { color: col, font: '"Baloo 2"', line: 7 });
         }
-        if (!shot.big) text(`${shot.cm} cm`, Math.max(130, Math.min(W - 130, (ax + bx) / 2)), y + 92, 56, { color: '#ffcf1f' }); // over the line to beat, so it stays readable
+        if (!shot.big && !(shot.quiet && shot.rival)) text(`${shot.over ? '+' : ''}${shot.cm} cm`, Math.max(130, Math.min(W - 130, (ax + bx) / 2)), y + 92, 56, { color: tone }); // over the line to beat, so it stays readable
       }
       if (shot.big) {
         const k = back(clamp01(shot.big / 0.3));
         g.save(); g.translate(W / 2, 1052); g.scale(k, k);
-        text(shot.word ?? `${shot.cm} cm`, 0, 0, shot.word ? 92 : 132, { color: '#ffcf1f' });
+        text(shot.word ?? `${shot.cm} cm`, 0, 0, shot.word ? Math.min(92, 1100 / shot.word.length) : 132, { color: shot.hot ? '#ff6a5a' : '#ffcf1f' });
         text(shot.line, 0, 82, 50);
         g.restore();
       }
@@ -140,7 +141,7 @@ export function makeReel(canvas) {
         g.drawImage(shot.photo, -pw / 2, -ph / 2, pw, ph);
         g.restore();
         text(shot.title, W / 2, 178, Math.min(62, 1050 / Math.max(8, shot.title.length)), { line: 12 });
-        text(shot.line, W / 2, 1090, 58, { color: '#ffcf1f' });
+        text(shot.line, W / 2, 1090, 58, { color: shot.hot ? '#ff6a5a' : '#ffcf1f' });
         text('CLUCK STOP', W / 2, H - 44, 34, { line: 8 });
       }
     },
