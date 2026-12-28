@@ -2767,7 +2767,7 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
     scene, cur: () => cur, sound, screech, buzz, fx, pop, banner, toast, pads: $('pads'), bird, robot, contraptions, pace: () => finish.pace, beating: () => finish.beating,
     bots: far?.bots, others: far ? far.birds : [null, ...crew(seats).slice(1)], names: far?.names, n: far?.n ?? seats, to, out: far?.out,
     plan: () => duoPlan, wins: far?.wins, cards: showCards, chosen: pickCard, react, filmStart: startDuelFilm, filmEnd: endDuelFilm, zero: () => { sound.zero(); flashZero(); },
-    game: duoPlan.game, ko: far?.ko,
+    game: duoPlan.game, ko: far?.ko, koRule: far ? duoPlan.koRule : 2,
     far: far && { me: far.me, host: room.host, send: room.send, here: room.here, get rtt() { return room?.rtt ?? 0; } },
     next(floor, by) {
       document.body.classList.remove('picking');
@@ -2879,6 +2879,12 @@ REACTIONS.forEach((r, i) => {
 // match: { n, to, mix } once a duel has begun, until the room closes.
 const PROTOCOL = 6; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout). 5: computer birds online. 6: Turns
 const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or Turns) message says whose it is
+/**
+ * What this copy of the game can do beyond its PROTOCOL number, said after it in 'b' (an older game sends nothing there, and
+ * ignores it). ko2: the Knockout rule where the worst still goes when some tie or fall (duo.js knockedOutAll). The host
+ * plays it only when every phone in the room says so; otherwise everybody keeps to the old rule and they all still agree.
+ */
+const CAN = ['ko2'];
 let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
 const ENDED = {
   offline: ['Can’t get online', 'Online duels need the internet, and the game’s own website or the Android app.'],
@@ -2940,7 +2946,7 @@ function connect(code) {
     open(who) {
       if (r !== room) return;
       document.body.classList.remove('lost');
-      if (r.host) r.sendTo(who, 'b', store.bird, store.name ?? '', PROTOCOL); else { r.send('b', store.bird, store.name ?? '', PROTOCOL); turnCatchUp(); } // Turns: your goes again, in case some were lost
+      if (r.host) r.sendTo(who, 'b', store.bird, store.name ?? '', PROTOCOL, CAN); else { r.send('b', store.bird, store.name ?? '', PROTOCOL, CAN); turnCatchUp(); } // Turns: your goes again, in case some were lost
     },
     allow(who) { return r === room && letIn(who); },
     lost(who) {
@@ -3063,7 +3069,7 @@ function fromFriend(m, who) {
       s = { who, slot: seats.length };
       seats.push(s);
     }
-    Object.assign(s, { bird, name: cleanName(x[1]) ?? s.name ?? SIDES[s.slot]?.name ?? 'Them', ver: Number.isInteger(x[2]) ? x[2] : 0 });
+    Object.assign(s, { bird, name: cleanName(x[1]) ?? s.name ?? SIDES[s.slot]?.name ?? 'Them', ver: Number.isInteger(x[2]) ? x[2] : 0, can: Array.isArray(x[3]) ? x[3].filter((c) => typeof c === 'string').slice(0, 20) : [] });
     theirName = s.name;
     if (onlineKind === 'rush' && s.ver < 3) { // their game counts points, so a Rush race can't be fair
       room.sendTo(who, 'v');
@@ -3109,7 +3115,7 @@ function fromFriend(m, who) {
     const birds = each(i.birds, (b, k) => (FLOCK.some((q) => q.id === b) ? b : k === 0 ? theirBird : k === you ? store.bird : 'hen'));
     const names = each(i.names, (s, k) => cleanName(s) ?? (k === 0 ? hostName : null) ?? SIDES[k].name);
     const known = knownFloor(floor);
-    duoPlan = { seed, round, floor: known ? floor : [], decider: !!decider, to, mix, game: gameOf(i.game) }; // an older host says no game: Classic
+    duoPlan = { seed, round, floor: known ? floor : [], decider: !!decider, to, mix, game: gameOf(i.game), koRule: i.koRule === 2 ? 2 : 1 }; // an older host says no game (Classic), and no Knockout rule (the old one)
     const L = known && duoLedge(), sh = Array.isArray(i.shape) ? i.shape : null; // an older host sends no shape: the edge has to do
     if (!known || Math.abs(L.edge - edge) > 0.01 || (sh && (Math.abs(L.cliff - sh[0]) > 0.01 || L.world !== sh[1]))) { room.send('v'); endVersions(); return; }
     const bots = (Array.isArray(i.bots) ? i.bots : []).filter((k, j, a) => Number.isInteger(k) && k > 0 && k < n && k !== you && a.indexOf(k) === j); // an older host has none
@@ -3165,7 +3171,7 @@ function endVersions() { goHome(); screen('online'); onlineCard(...ENDED.version
 function sendPlan(s, wins, out, ko = duo?.ko ?? []) {
   const p = duoPlan, bots = seats.filter((q) => q.bot).map((q) => q.slot);
   room.sendTo(s.who, 's', p.seed, p.round, p.floor, wins[0], wins[1] ?? 0, p.decider, duoLedge().edge,
-    { n: match.n, you: s.slot, to: p.to, mix: p.mix, game: p.game, ko: ko.map((o) => [o.k, o.round]), wins, out, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots, shape: [duoLedge().cliff, duoLedge().world] });
+    { n: match.n, you: s.slot, to: p.to, mix: p.mix, game: p.game, koRule: p.koRule ?? 1, ko: ko.map((o) => [o.k, o.round]), wins, out, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots, shape: [duoLedge().cliff, duoLedge().world] });
 }
 /** The phone that invited says what is played. fresh: a new match, with everybody who is still here. */
 function hostMatch(fresh, fill = false) {
@@ -3178,6 +3184,7 @@ function hostMatch(fresh, fill = false) {
     match = { n: seats.length, to: set.to, mix: set.mix, wins: null };
     duoPlan = { round: 0, floor: firstFloor(seed, set.mix), seed, decider: false, to: set.to, mix: set.mix };
     duoPlan.game = set.game;
+    duoPlan.koRule = seats.every((s) => s.slot === 0 || s.bot || s.can?.includes('ko2')) ? 2 : 1; // the new Knockout rule only if every phone knows it
   }
   if (!match) return;
   if (duoPlan.game === 'turns') { if (fresh) hostTurns(); return; } // Turns: no rounds to restart, just the courses
