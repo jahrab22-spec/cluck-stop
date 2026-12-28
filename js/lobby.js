@@ -69,7 +69,7 @@ export function podiumHtml(wins, names, out = [], me = -1, ko = null) {
 }
 /** Who is in the room so far. list: [{ name, bird, away }], the host first. me: your place in it, or -1. */
 export function lobbyHtml(list, seats, me = -1) {
-  const rows = list.map((p, k) => `<li style="--p:${SIDES[k].color}"${p.away ? ' class="away"' : ''}><i></i><span>${esc(p.name)}${k === me ? ' (you)' : ''}</span><small>${k === 0 ? 'Host' : p.away ? 'Reconnecting…' : 'Ready'}</small></li>`);
+  const rows = list.map((p, k) => `<li style="--p:${SIDES[k].color}"${p.away ? ' class="away"' : p.bot ? ' class="bot"' : ''}><i></i><span>${esc(p.name)}${k === me ? ' (you)' : ''}</span><small>${k === 0 ? 'Host' : p.bot ? 'Computer' : p.away ? 'Reconnecting…' : 'Ready'}</small></li>`);
   for (let k = list.length; k < seats; k++) rows.push(`<li class="empty"><i></i><span>Waiting…</span></li>`);
   return rows.join('');
 }

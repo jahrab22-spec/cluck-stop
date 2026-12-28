@@ -35,7 +35,7 @@ export function levelName(d, { modeName = (s) => s, courseName = () => 'a course
 export const scoreText = (d, n, short = false) => {
   if (n == null || !Number.isFinite(n)) return '–';
   const u = unitOf(d);
-  if (u === 'cm') return `${Math.round(n * 10) / 10} cm`;
+  if (u === 'cm') return n >= 0 && n < 0.05 ? (short ? '0.0 ZERO' : '0.0 cm · ZERO') : `${Math.round(n * 10) / 10} cm`; // ZERO: dead on the edge, unbeatable
   if (short) return String(n);
   return u === 'jumps' ? `${n} ${n === 1 ? 'jump' : 'jumps'}` : `${n} ${n === 1 ? 'point' : 'points'}`;
 };

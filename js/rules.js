@@ -4,8 +4,8 @@ import { runPath, ticksToReach } from './physics.js';
 import { hashString, makeRng } from './rng.js';
 
 export const MODES = {
-  easy: { name: 'Easy', line: 'Take your time. The fox waits.', tag: '' },
-  hard: { name: 'Hard', line: 'The fox charges the moment you land.', tag: 'h' },
+  easy: { name: 'Easy', line: 'The fox waits, and you get a free dodge.', tag: '' },
+  hard: { name: 'Hard', line: 'The fox charges at once. Only feathers dodge it.', tag: 'h' },
   rush: { name: 'Rush', line: '60 seconds. Golds in a row add more and more time.', tag: 'r' },
   nest: { name: 'Nest', line: 'Ledges are worth more and more. Bank it or lose it.', tag: 'n' },
 };

@@ -254,6 +254,13 @@ export const sound = {
   loop: run(() => { hiss({ f: 260, f2: 1250, q: 0.7, a: 0.45, d: 0.6, v: 0.38 }); tone({ f: 170, f2: 440, a: 0.35, d: 0.5, v: 0.16 }); cluck(1.4, 0.05, 0.16, 0.3); }),
   tip: run(() => { [0, 0.13].forEach((t, i) => tone({ type: 'sawtooth', f: 150 - i * 25, f2: 95 - i * 20, t, a: 0.02, d: 0.16, v: 0.3, filter: ['bandpass', 520, 4] })); tone({ type: 'triangle', f: 420, f2: 150, t: 0.12, a: 0.04, d: 0.5, v: 0.2 }); }),
   tap: run(() => { chime(7, 0, 0.3); }),
+  /** ZERO: a soft low thump, a warm chord, and a rising run of mallets. Nothing sharp. */
+  zero: run(() => {
+    tone({ f: 110, f2: 52, a: 0.01, d: 0.9, v: 0.5 });
+    [0, 2, 4].forEach((s) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.04, 0.4, sfx));
+    [0, 2, 4, 5, 7, 9].forEach((s, i) => chime(s, 0.22 + i * 0.1, 0.36));
+    [2, 4, 7].forEach((s) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.86, 0.36, sfx));
+  }),
   unlock: run(() => { [2, 4, 5, 7, 9, 10].forEach((s, i) => chime(s, i * 0.09, 0.44)); [2, 4, 5].forEach((s) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.56, 0.36, sfx)); }),
   /** Rush: the clock freezing over, a soft falling shimmer. */
   freeze: run(() => { [9, 7, 5, 4, 2].forEach((s, i) => chime(s, i * 0.07, 0.36)); hiss({ f: 900, f2: 420, q: 0.7, a: 0.05, d: 0.7, v: 0.12, type: 'lowpass' }); }),

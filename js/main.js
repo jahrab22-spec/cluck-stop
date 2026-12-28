@@ -1,7 +1,7 @@
 // Cluck Stop: the game loop, rules, camera and screens.
 import { THREE, Builder, SHAPES, makeBackdrop, makeSea, makeStars, setSky, bloomSky, updateSky, setResolution } from './gfx.js';
 import { spring } from './motion.js';
-import { runPath, skidPath, flapPath, stopPoint, ticksToReach, flightHeight, setPlank, judge, edgeCm, surfaceAt, slopeAt, gateDrop, gateHit, CM_PER_UNIT, TICKS_PER_MS, FLAP_REACH, AIR_TICKS, PAD_HEIGHT, GATE_REACH, springHeight, beltAt, along, LOOP_R } from './physics.js';
+import { runPath, skidPath, flapPath, stopPoint, ticksToReach, flightHeight, setPlank, judge, edgeCm, isZero, surfaceAt, slopeAt, gateDrop, gateHit, CM_PER_UNIT, TICKS_PER_MS, FLAP_REACH, AIR_TICKS, PAD_HEIGHT, GATE_REACH, springHeight, beltAt, along, LOOP_R } from './physics.js';
 import { makeLedge, dailyLedge, todayKey, dailyNumber, DAILY_LEDGES, debutsFor } from './levels.js';
 import { buildLedge, biomeFor, makeClouds, cornShape, BACK, GAP, WORLD, BIOMES } from './world.js';
 import { warmGear } from './gear.js';
@@ -120,6 +120,8 @@ let slow = 1;
 let beatAt = 0;
 let dare = parseDare(location.hash);
 let settled = 0;
+let zeroT = 0; // ZERO: the camera's close-up on the toes, counting down
+const ZERO_PAY = 25; // corn for a ZERO on a run (doubled on Hard, as all corn is)
 let chiliHot = false;
 let coached = false;
 let plankFrom = 0; // when the moving plank's clock started
@@ -254,6 +256,7 @@ function beginRun(mode, opts = {}) {
   if (mode === 'daily') run.seed = `daily/${run.key}`;
   run.kit = mode === 'endless' ? { ...store.kit } : {}; // the daily and dares are the same for everyone
   run.feathers = run.kit.feather ? 1 : 0;
+  run.free = style === 'easy' ? 1 : 0; // Easy: one dodge a run without a feather. Hard never gives one
   run.nap = run.kit.nap ? NAP : 0;
   for (const c of treats) c.visible = false;
   mercy = stale = false;
@@ -844,6 +847,7 @@ function showScore(bump) {
   document.body.classList.toggle('frozen', run.frozen > 0);
   [...$('feathers').children].forEach((el, k) => el.classList.toggle('on', k < run.feathers));
   $('feathers').classList.toggle('full', winged());
+  $('freebie').hidden = !(run.free > 0 && run.mode !== 'daily' && !run.alone);
   showKit();
   if (bump) { s.classList.remove('bump'); void s.offsetWidth; s.classList.add('bump'); checkRecord(); }
   if (run.race) { showRival(); raceTell(); }
@@ -852,6 +856,11 @@ function showScore(bump) {
 /* ---------- floating text ---------- */
 
 const _v = new THREE.Vector3();
+/** ZERO: a gold flash over the whole screen. */
+function flashZero() {
+  const el = $('zero-flash');
+  el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+}
 function pop(text, sub, cls = '') {
   const el = document.createElement('div');
   el.className = `pop ${cls}`;
@@ -1539,25 +1548,26 @@ function inReach() {
 function startLunge() {
   held = false;
   const first = store.told < 1;
-  if (first && !run.feathers) { run.feathers = 1; showScore(); } // the first one's on the house
-  const armed = run.feathers > 0;
+  if (first && !run.feathers && !run.free && run.style !== 'hard') { run.feathers = 1; showScore(); } // the first one's on the house, but never on Hard
+  const free = !run.feathers && run.free > 0, armed = run.feathers > 0 || free;
   // On Hard you are told once, ever. With nothing to dodge with, it's over quickly.
   lunge = { t: armed ? dodgeTime(run.style, run.i, store.told) : 0.5, hint: armed && (run.style === 'hard' ? first : store.dodges < DODGE_LESSONS), from: null, shut: false, armed };
   if (armed) store.told++;
   beatAt = 0;
   sound.growl();
   buzz('heavy');
-  if (!armed) { if (!run.grabbed) pop('No feathers!', run.bald ? '' : 'There goes your tail', 'bad'); noFeather(); }
-  else if (!run.grabbed) pop('Behind you!', '', 'bad');
+  if (!armed) { if (!run.grabbed) pop('No feathers!', run.style === 'hard' ? 'On Hard, only a feather dodges' : run.bald ? '' : 'There goes your tail', 'bad'); noFeather(); }
+  else if (!run.grabbed) pop('Behind you!', free ? 'Free dodge: tap!' : '', 'bad');
   run.grabbed = false;
   go('lunge');
 }
 /** Every dodge costs a feather. Leave it to the last moment and the fox goes over the edge. */
 function dodge() {
   if (lunge.shut) return;
-  if (!run.feathers) { noFeather(); return; }
+  if (!run.feathers && !run.free) { noFeather(); return; }
   lunge.shut = true;
-  run.feathers--;
+  const free = !run.feathers; // Easy's free one goes only when the feathers have
+  if (free) run.free--; else run.feathers--;
   const late = clock > lunge.t - lateBy(run.style);
   run.dodges++;
   store.dodges++;
@@ -1576,7 +1586,7 @@ function dodge() {
   } else foxS = Math.min(birdS - 0.35, cur.ledge.edge);
   fx.dust(wx(birdS) - 0.2, cur.y, 0, 7, '#f0c48a', 1.4);
   save();
-  landSafe(late ? 'Fox overboard!' : 'Dodged!', late ? `Gone for ${AWAY} ledges  +${got} corn` : `Used a feather  +${got} corn`);
+  landSafe(late ? 'Fox overboard!' : 'Dodged!', late ? `Gone for ${AWAY} ledges  +${got} corn` : `${free ? 'Your free dodge' : 'Used a feather'}  +${got} corn`);
 }
 /** The tail goes first. Without one, that's you done. */
 function bitten() {
@@ -1684,7 +1694,19 @@ function landSafe(word = '', sub = '') {
   const snacks = gold && next && !voyage && !canFly() && won !== 'jet' && !(run.left != null && run.left <= 0) ? trickCorn(run.popcorn > 0 || won === 'popcorn') : 0;
   const per = run.mode === 'daily' ? 0 : run.style === 'hard' ? 2 : 1;
   const corn = (pay.total + snacks + (run.style === 'nest' ? nestCorn(i) : 0)) * per, plus = !corn ? '' : run.style === 'nest' ? `+${corn} in the nest` : `+${corn} corn`;
-  if (gold) {
+  const zero = isZero(cm) && !word && !hot && !cur.ledge.cart; // ZERO: toes right on the edge
+  if (zero) {
+    const got = earn(ZERO_PAY);
+    run.zeros = (run.zeros ?? 0) + 1;
+    store.zeros = (store.zeros ?? 0) + 1;
+    zeroT = 1.7;
+    sound.zero();
+    buzz('win');
+    flashZero();
+    fx.confetti(wx(stop), bird.root.position.y, 0, 46);
+    pop('ZERO!', ['0.0 cm · dead on the edge', got ? `+${got} corn` : '', plus].filter(Boolean).join('  '), 'zero');
+    if (!store.seen.zero) { store.seen.zero = true; setTimeout(() => toast('ZERO! 0.0 cm is as close as it gets'), 1400); }
+  } else if (gold) {
     pop(cm < 2 ? 'Unreal!' : GOLD_WORDS[(run.combo - 1) % GOLD_WORDS.length], [`${fmt(cm)} cm`, plus, run.left == null ? '' : `+${secs(gained)}`].filter(Boolean).join('  '), 'gold');
   } else {
     if (word) pop(word, sub || plus, dodged ? 'gold' : 'bad');
@@ -1705,7 +1727,7 @@ function landSafe(word = '', sub = '') {
   if (hot && !next?.fever) document.body.classList.remove('fever');
   if (run.golds >= FEVER_AT && run.mode !== 'daily') startFever();
   showScore(true);
-  settled = (gold ? 0.45 : dodged ? 0.02 : 0.3) + (gold ? sweep() : 0);
+  settled = (gold ? 0.45 : dodged ? 0.02 : 0.3) + (gold ? sweep() : 0) + (zero ? 1.4 : 0); // a ZERO is worth a look
   checkGoal();
   save();
   go('settle');
@@ -1921,8 +1943,16 @@ function takePhoto(cm, over = false) {
   g.strokeStyle = '#ef2f2a'; g.lineWidth = 6; g.lineCap = 'round';
   g.beginPath(); g.moveTo(ax, ay + 12); g.lineTo(ax, ay + 40); g.moveTo(bx, by + 12); g.lineTo(bx, by + 40); g.moveTo(ax, ay + 26); g.lineTo(bx, by + 26); g.stroke();
   g.fillStyle = '#2a1a3a'; g.textAlign = 'center';
+  const zero = !over && isZero(cm);
+  if (zero) { // ZERO: a gold frame and a stamp
+    g.strokeStyle = '#ffcf1f'; g.lineWidth = 18; g.strokeRect(9, 9, 582, 722);
+    g.save(); g.translate(470, 92); g.rotate(0.22); g.fillStyle = '#ffcf1f'; g.strokeStyle = '#2a1a3a'; g.lineWidth = 6;
+    g.beginPath(); g.roundRect(-108, -40, 216, 80, 18); g.fill(); g.stroke();
+    g.fillStyle = '#2a1a3a'; g.textAlign = 'center'; g.font = '52px "Titan One", sans-serif'; g.fillText('ZERO', 0, 19); g.restore();
+  }
+  g.fillStyle = '#2a1a3a'; g.textAlign = 'center';
   g.font = '64px "Titan One", sans-serif'; g.fillText(`${fmt(cm)} cm${over ? ' over' : ''}`, 300, 652);
-  g.font = '700 27px "Baloo 2", sans-serif'; g.fillText(over ? 'the edge. So close!  ·  Cluck Stop' : 'from the edge  ·  Cluck Stop', 300, 702);
+  g.font = '700 27px "Baloo 2", sans-serif'; g.fillText(over ? 'the edge. So close!  ·  Cluck Stop' : zero ? 'ZERO! Dead on the edge  ·  Cluck Stop' : 'from the edge  ·  Cluck Stop', 300, 702);
   return out;
 }
 
@@ -2055,7 +2085,7 @@ function endRun() {
   }
   overCard({
     title, why, corn: run.purse, split: run.cornBy,
-    nums: `<div class="num">${run.score}</div><p class="unit">${run.score === 1 ? 'jump' : 'jumps'}</p>${extra}`,
+    nums: `<div class="num">${run.score}</div><p class="unit">${run.score === 1 ? 'jump' : 'jumps'}</p>${run.zeros ? `<p class="zero">ZERO${run.zeros > 1 ? ` ×${run.zeros}` : ''}  ·  0.0 cm</p>` : ''}${extra}`,
     share: run.answered?.won ? `Dare ${run.dareName ?? 'them'} back` : 'Dare a friend', again: (run.answered && !run.answered.won) || run.redare ? 'Try again' : 'Go again',
   });
 }
@@ -2374,8 +2404,10 @@ function landClose() {
   const up = r.stars > r.had;
   if (r.best) { sound.perfect(1 + r.stars * 2); buzz('win'); fx.confetti(wx(stop), bird.root.position.y, 0, 14 + r.stars * 8); } else { sound.safe(); buzz('light'); }
   if (stampsFor(take.vs)) finish.note(`${fmt(cm)} cm${r.best ? '  ·  New best!' : ''}${r.pay ? `  ·  +${r.pay} corn` : ''}`); // the photo finish says it, once
+  else if (isZero(cm)) pop('ZERO!', `0.0 cm · dead on the edge${r.pay ? `  +${r.pay} corn` : ''}`, 'zero');
   else pop(cm < 1 ? 'Unreal!' : cm <= STARS[2] ? 'By a toenail!' : r.best ? 'New best!' : cm <= STARS[1] ? 'So close!' : `${fmt(cm)} cm`, `${r.best || cm <= STARS[1] ? `${fmt(cm)} cm` : `Best ${fmt(r.was)} cm`}${r.pay ? `  +${r.pay} corn` : ''}`, r.best || cm <= STARS[1] ? 'gold' : '');
-  run.show = r.best && (up || cm <= STARS[1]) || take.beat; // worth stopping to watch
+  run.show = r.best && (up || cm <= STARS[1]) || take.beat || isZero(cm); // worth stopping to watch, and a ZERO always is
+  if (isZero(cm)) { store.zeros = (store.zeros ?? 0) + 1; sound.zero(); flashZero(); }
   if (r.best) markBest();
   showScore(true);
   $('t-replay').hidden = false;
@@ -2482,13 +2514,14 @@ function film(dt) {
   // A stop is measured at the toes, and the film is close enough to see them: so here every line is at the toes, the
   // ruler, the mark to beat and the flags on the plank (moveMarks), and the toes you see are the ones that count.
   const rival = ch && Math.abs(ch.gap) < 80 ? { at: put(L.edge - ch.mark.cm / CM_PER_UNIT, _c), from: put(birdS, _d), color: ch.mark.color, name: ch.mark.name, ahead: ch.gap < 0, gap: `${ch.gap < 0 ? '+' : ''}${fmtGap(ch.gap)} cm` } : null;
-  const over = r.near && (state === 'totter' || birdS > L.edge);
+  const over = r.near && (state === 'totter' || birdS > L.edge), zero = r.kind === 'safe' && isZero(r.cm) && done;
+  if (zero && !r.zeroed && r.big > 0.5) { r.zeroed = true; sound.zero(); }
   reel.draw(canvas, {
     rival: over ? null : rival,
     time: r.time, title: run.course.name, slow: r.pace < 0.4 && !done, cm: live ? fmt(over ? r.cm : Math.max(0, (L.edge - birdS) * CM_PER_UNIT)) : null, over,
     toes: live ? put(over ? L.edge + r.cm / CM_PER_UNIT : birdS, _a) : null, tip: live ? put(L.edge, _b) : null,
-    big: (r.kind === 'safe' || r.near) && !r.out ? r.big : 0, word: r.near ? `${fmt(r.cm)} cm over` : null, hot: r.near,
-    line: r.near ? 'So close!' : r.kind !== 'safe' ? '' : r.vs?.kind === 'beat' ? r.vs.text : r.beat ? 'Beat that!' : stars ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : 'from the edge',
+    big: (r.kind === 'safe' || r.near) && !r.out ? r.big : 0, word: r.near ? `${fmt(r.cm)} cm over` : zero ? '0.0' : null, hot: r.near, zero,
+    line: r.near ? 'So close!' : zero ? 'Dead on the edge!' : r.kind !== 'safe' ? '' : r.vs?.kind === 'beat' ? r.vs.text : r.beat ? 'Beat that!' : stars ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : 'from the edge',
     flash: r.flash, photo: r.out > 0 ? r.photo : null, out: r.out,
   });
 }
@@ -2526,6 +2559,7 @@ function startDuelFilm(f) {
   f.title = `Round ${duoPlan.round + 1}`;
   if (f.over) { f.word = `${fmt(f.overCm)} cm over`; f.line = `${duo.who(f.a)}: so close!`; }
   else if (f.level) { f.word = 'Dead level!'; f.line = 'Not a feather between them'; }
+  else if (f.zero) { f.word = '0.0'; f.line = `${duo.who(f.a)}: ZERO!`; }
   else { f.word = `${whoWins(f.a)} by ${fmtGap(f.by)} cm`; f.line = f.by < 2 ? 'Photo finish!' : 'Close one!'; }
   f.flash = 0.9; f.out = 0; f.cam = false;
   reel.start();
@@ -2573,7 +2607,7 @@ function duelFilm(dt) {
     cm: show ? fmt(over ? f.overCm : Math.max(0, here)) : null,
     toes: show ? put(over ? L.edge + f.overCm / CM_PER_UNIT : f.s[a], a, _a) : null, tip: show ? put(over ? L.edge : mark, a, _b) : null,
     rival: show && !ended && !over && b >= 0 && f.T >= f.from[a] && Math.abs(gap) < 80 ? { at: put(Math.min(f.s[b], L.edge), b, _c), from: put(f.s[a], a, _d), color: SIDES[b].color, name: duo.who(b), ahead: gap < 0, gap: `${gap < 0 ? '+' : ''}${fmtGap(gap)} cm` } : null,
-    big: ended && f.end > 0.35 && !f.out ? f.end - 0.35 : 0, word: f.word, hot: f.over, line: f.line,
+    big: ended && f.end > 0.35 && !f.out ? f.end - 0.35 : 0, word: f.word, hot: f.over, line: f.line, zero: !!f.zero && !f.over,
     flash: f.flash, photo: f.out > 0 ? f.photo : null, out: f.out,
   });
 }
@@ -2601,7 +2635,7 @@ function duelPrint(f) {
     for (const [s, lw] of [['#2a1a3a', 11], [f.over ? '#ff8a7a' : '#58e05a', 6]]) { q.strokeStyle = s; q.lineWidth = lw; q.beginPath(); q.moveTo(ax, yb); q.lineTo(bx, yb); q.stroke(); }
   }
   q.fillStyle = '#2a1a3a'; q.textAlign = 'center';
-  q.font = '50px "Titan One", sans-serif'; q.fillText(f.over ? 'SO CLOSE' : bull ? 'BULLSEYE' : 'PHOTO FINISH', 300, 618);
+  q.font = '50px "Titan One", sans-serif'; q.fillText(f.over ? 'SO CLOSE' : f.zero ? 'ZERO' : bull ? 'BULLSEYE' : 'PHOTO FINISH', 300, 618);
   q.font = '700 30px "Baloo 2", sans-serif'; q.fillText(`${f.word}  ·  Cluck Stop`, 300, 684);
   return out;
 }
@@ -2724,8 +2758,8 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
   fox.root.visible = false;
   duo = makeDuo({
     scene, cur: () => cur, sound, screech, buzz, fx, pop, banner, toast, pads: $('pads'), bird, robot, contraptions, pace: () => finish.pace, beating: () => finish.beating,
-    others: far ? far.birds : [null, ...crew(seats).slice(1)], names: far?.names, n: far?.n ?? seats, to, out: far?.out,
-    plan: () => duoPlan, wins: far?.wins, cards: showCards, chosen: pickCard, react, filmStart: startDuelFilm, filmEnd: endDuelFilm,
+    bots: far?.bots, others: far ? far.birds : [null, ...crew(seats).slice(1)], names: far?.names, n: far?.n ?? seats, to, out: far?.out,
+    plan: () => duoPlan, wins: far?.wins, cards: showCards, chosen: pickCard, react, filmStart: startDuelFilm, filmEnd: endDuelFilm, zero: () => { sound.zero(); flashZero(); },
     game: duoPlan.game, ko: far?.ko,
     far: far && { me: far.me, host: room.host, send: room.send, here: room.here, get rtt() { return room?.rtt ?? 0; } },
     next(floor, by) {
@@ -2836,7 +2870,7 @@ REACTIONS.forEach((r, i) => {
 // The phone that invites is the host. Every guest talks to it, and it passes on what each one does to the others.
 // seats: the host's list of who is in, the host first: { who, slot, bird, name, ver, away, back, gone }. slot: their lane.
 // match: { n, to, mix } once a duel has begun, until the room closes.
-const PROTOCOL = 4; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout)
+const PROTOCOL = 5; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout). 5: computer birds online
 const LANE_AT = { h: 3, r: 5, k: 3 }; // where a duel message says whose it is
 let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
 const ENDED = {
@@ -2928,7 +2962,7 @@ function letIn(who) {
   if (seatOf(who)) return true;
   if (!match && !run?.race) return room.guests.length < room.seats - 1;
   // Already playing: a phone that comes back as somebody new (the page was opened again) takes the place of one that went quiet.
-  const quiet = seats.find((s) => s.slot > 0 && !s.gone && !room.isUp(s.who));
+  const quiet = seats.find((s) => s.slot > 0 && !s.bot && !s.gone && !room.isUp(s.who));
   if (!quiet) return false;
   room.drop(quiet.who);
   quiet.who = who;
@@ -2938,21 +2972,33 @@ function letIn(who) {
 function showLobby() {
   if (!room?.host || match) return;
   seats.forEach((s, k) => { s.slot = k; });
-  const list = seats.map((s) => ({ name: s.name, bird: s.bird, away: s.away }));
-  room.send('l', list.map((p) => [p.name, p.bird, p.away ? 1 : 0]), room.seats);
+  const list = seats.map((s) => ({ name: s.name, bird: s.bird, away: s.away, bot: !!s.bot }));
+  room.send('l', list.map((p) => [p.name, p.bird, p.away ? 1 : 0, p.bot ? 1 : 0]), room.seats);
   paintLobby(list, room.seats, 0);
   const n = seats.length;
   if (document.body.dataset.screen !== 'online' || (inviting && n < 2)) return;
-  onlineCard(n > 1 ? `${n} of ${room.seats} here` : 'Invite friends', n > 1 ? 'It starts when everyone’s in. Or start now.' : `Room for ${room.seats}. Send them the link, then wait here.`, ['n-code', 'n-lobby', ...(n < 2 ? ['n-wait'] : [])]);
+  onlineCard(n > 1 ? `${n} of ${room.seats} here` : 'Invite friends', n > 1 ? 'It starts when everyone’s in. Or start now, or fill the empty seats with computer birds.' : `Room for ${room.seats}. Send them the link, then wait here. Or play the computer birds now.`, ['n-code', 'n-lobby', ...(n < 2 ? ['n-wait'] : [])]);
 }
 function paintLobby(list, n, me) {
   $('n-players').innerHTML = lobbyHtml(list, n, me); // names are escaped there
   const go = room?.host && !match && list.length >= 2 && list.length < n;
   $('n-go').hidden = !go;
   if (go) $('n-go').textContent = `Start with ${list.length}`;
+  const fill = room?.host && !match && list.length >= 1 && list.length < n, empty = n - list.length;
+  $('n-fill').hidden = !fill;
+  if (fill) $('n-fill').textContent = empty === 1 ? 'Add a computer bird' : `Add ${empty} computer birds`;
   $('n-rules').textContent = describe(room?.host ? setupOf(store) : { ...setupOf(store), ...(lastInfo?.setup ?? {}) });
 }
 click('n-go', () => { if (room?.host && !match && seats.length >= 2) hostMatch(true); });
+click('n-fill', () => {
+  if (!room?.host || match || !seats.length) return;
+  const old = seats.find((s) => s.slot > 0 && !s.bot && (s.ver ?? 0) < 5);
+  if (old) { toast(`${old.name} has an older game. They need to update it to play with computer birds`); return; }
+  sound.tap();
+  hostMatch(true, true);
+});
+/** A computer bird in an online duel. Every phone plays it the same way (duo.js), so it needs no line of its own. */
+const botSeat = (k) => { let i = 3000; while (seats.some((s) => s.name === `CL-UK ${i}`)) i++; return { who: null, bot: true, slot: k, bird: 'robot', name: `CL-UK ${i}`, ver: PROTOCOL }; }; // CL-UK 3000, 3001, …
 function seatLost(who) {
   const s = seatOf(who);
   if (!s || s.gone) return;
@@ -3055,11 +3101,12 @@ function fromFriend(m, who) {
     duoPlan = { seed, round, floor: known ? floor : [], decider: !!decider, to, mix, game: gameOf(i.game) }; // an older host says no game: Classic
     const L = known && duoLedge(), sh = Array.isArray(i.shape) ? i.shape : null; // an older host sends no shape: the edge has to do
     if (!known || Math.abs(L.edge - edge) > 0.01 || (sh && (Math.abs(L.cliff - sh[0]) > 0.01 || L.world !== sh[1]))) { room.send('v'); endVersions(); return; }
-    farMatch(wins, { n, you, birds, names, out: each(i.out, (o, k) => !!o && k !== you), ko: duoPlan.game === 'knockout' ? knownKo(i.ko, n) : [] });
+    const bots = (Array.isArray(i.bots) ? i.bots : []).filter((k, j, a) => Number.isInteger(k) && k > 0 && k < n && k !== you && a.indexOf(k) === j); // an older host has none
+    farMatch(wins, { n, you, birds, names, out: each(i.out, (o, k) => !!o && k !== you), ko: duoPlan.game === 'knockout' ? knownKo(i.ko, n) : [], bots });
   } else if (kind === 'l' && !room.host) { // who is in the room so far
     const [list, n] = x;
     if (!Array.isArray(list) || list.length > MAX_PLAYERS || !Number.isInteger(n) || n < 2 || n > MAX_PLAYERS) return;
-    const people = list.filter(Array.isArray).map((p, k) => ({ name: cleanName(p[0]) ?? SIDES[k].name, bird: p[1], away: !!p[2] }));
+    const people = list.filter(Array.isArray).map((p, k) => ({ name: cleanName(p[0]) ?? SIDES[k].name, bird: p[1], away: !!p[2], bot: !!p[3] }));
     paintLobby(people, n, -1);
     if (!duo && document.body.dataset.screen === 'online') onlineCard('You’re in!', `Waiting for ${people[0]?.name ?? 'the host'} to start…`, ['n-lobby', 'n-wait']);
   } else if (kind === 'o' && !room.host) { // somebody else went quiet, came back or left
@@ -3090,15 +3137,16 @@ function fromFriend(m, who) {
 function endVersions() { goHome(); screen('online'); onlineCard(...ENDED.versions, ['n-again']); }
 /** The host: tell one guest what is being played, and where they stand. */
 function sendPlan(s, wins, out, ko = duo?.ko ?? []) {
-  const p = duoPlan;
+  const p = duoPlan, bots = seats.filter((q) => q.bot).map((q) => q.slot);
   room.sendTo(s.who, 's', p.seed, p.round, p.floor, wins[0], wins[1] ?? 0, p.decider, duoLedge().edge,
-    { n: match.n, you: s.slot, to: p.to, mix: p.mix, game: p.game, ko: ko.map((o) => [o.k, o.round]), wins, out, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), shape: [duoLedge().cliff, duoLedge().world] });
+    { n: match.n, you: s.slot, to: p.to, mix: p.mix, game: p.game, ko: ko.map((o) => [o.k, o.round]), wins, out, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots, shape: [duoLedge().cliff, duoLedge().world] });
 }
 /** The phone that invited says what is played. fresh: a new match, with everybody who is still here. */
-function hostMatch(fresh) {
+function hostMatch(fresh, fill = false) {
   if (fresh) {
     const set = setupOf(store), seed = newSeed();
-    seats = seats.filter((s, k) => k === 0 || (!s.gone && room.isUp(s.who)));
+    seats = seats.filter((s, k) => k === 0 || s.bot || (!s.gone && room.isUp(s.who)));
+    if (fill || seats.some((s) => s.bot)) while (seats.length < room.seats) seats.push(botSeat(seats.length)); // the empty seats: computer birds, and again for a rematch if somebody left
     seats.forEach((s, k) => { s.slot = k; s.away = s.back = false; });
     if (seats.length < 2) return;
     match = { n: seats.length, to: set.to, mix: set.mix, wins: null };
@@ -3108,9 +3156,9 @@ function hostMatch(fresh) {
   if (!match) return;
   const wins = fresh ? Array(match.n).fill(0) : [...(duo?.wins ?? match.wins ?? Array(match.n).fill(0))];
   const out = seats.map((s) => !!(s.away || s.gone)), ko = fresh ? [] : duo?.ko ?? match.ko ?? []; // ko: who is already knocked out
-  for (const s of seats.slice(1)) if (!out[s.slot]) sendPlan(s, wins, out, ko);
+  for (const s of seats.slice(1)) if (!out[s.slot] && !s.bot) sendPlan(s, wins, out, ko);
   if (matchChampion(wins, ko) >= 0) return; // it was already won
-  farMatch(wins, { n: match.n, you: 0, birds: seats.map((s) => s.bird), names: seats.map((s) => s.name), out, ko });
+  farMatch(wins, { n: match.n, you: 0, birds: seats.map((s) => s.bird), names: seats.map((s) => s.name), out, ko, bots: seats.filter((s) => s.bot).map((s) => s.slot) });
 }
 /** Who has won the match so far, or -1: first to the number set, or in a Knockout the last bird left. ko: [{ k, round }] */
 function matchChampion(wins, ko = []) {
@@ -3122,7 +3170,7 @@ function farMatch(wins, info) {
   if (champion >= 0) { if (document.body.dataset.screen !== 'over') farOver(champion, wins); return; }
   asked.clear();
   document.body.classList.remove('lost');
-  startDuo(false, { me, n: info.n, birds: info.birds, names: info.names, wins, out: info.out, ko: info.ko });
+  startDuo(false, { me, n: info.n, birds: info.birds, names: info.names, wins, out: info.out, ko: info.ko, bots: info.bots ?? [] });
   document.body.classList.add('far');
   if (!duoPlan.round) sound.go();
 }
@@ -3131,7 +3179,7 @@ function farOver(champion, wins) {
   if (match) match.wins = [...wins];
   tally[won ? 0 : 1]++;
   asked.clear();
-  const pay = won ? 10 : 3;
+  const people = (lastInfo?.n ?? n) - (lastInfo?.bots?.length ?? 0), pay = people < 2 ? 0 : won ? 10 : 3; // you and computer birds only: as Duel the computer
   store.corn += pay;
   const again = () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked.add(myLane()); room.send('a', myLane()); rematch(); };
   if (duoPlan?.game === 'knockout') { // the last bird standing, then the order they went out in
@@ -3152,7 +3200,7 @@ function farOver(champion, wins) {
 function rematch() {
   if (room?.host && asked.has(0)) {
     const here = seats.filter((s) => s.slot > 0 && !s.gone && room.isUp(s.who));
-    if (here.length && here.every((s) => asked.has(s.slot))) { if (onlineKind === 'duel') hostMatch(true); else askRace(onlineKind); return; }
+    if ((here.length || seats.some((s) => s.bot)) && here.every((s) => asked.has(s.slot))) { if (onlineKind === 'duel') hostMatch(true); else askRace(onlineKind); return; }
   }
   if (document.body.dataset.screen !== 'over') return;
   const me = myLane(), keen = [...asked].filter((k) => k !== me), many = (lastInfo?.n ?? 2) > 2;
@@ -4160,6 +4208,7 @@ let loose = 0; // 1 on a ride, fading out after it
 const swing = { round: 0, up: 0 }; // where the camera means to be: this eases over too, so a big swing gathers speed instead of snatching
 const shot = (key, goal, dt) => (loose ? rig[key].to(goal, dt, 5.6 / Math.max(0.12, loose)) : rig[key].set(goal));
 function updateCamera(dt) {
+  zeroT = Math.max(0, zeroT - dt);
   if (replay) { filmCamera(dt); return; }
   if (duo?.film) { duelCamera(dt); return; }
   const landing = state === 'hop' && hop.glide, filming = state === 'voyage' || landing || !!rest;
@@ -4197,7 +4246,7 @@ function updateCamera(dt) {
   }
   else if (state === 'run') { const high = flying && L.net != null; ahead = (high ? 3.4 : 4.5) * wide; if (high) z = wide * 1.12; }
   else if (state === 'skid') { const tense = slow < (L.bubble && birdS >= L.bubble.a ? L.bubble.slow : 1); ahead = lerp(1.6, 4.2, clamp01(speed / 6)); z = tense ? 0.55 : 0.86; rate = tense ? 7 : 5; } // a slow-mo bubble alone is no reason to zoom in
-  else if (['settle', 'totter', 'midair', 'rescue'].includes(state)) { ahead = 1.2; z = verdict === 'perfect' || state === 'totter' ? 0.55 : 0.75; }
+  else if (['settle', 'totter', 'midair', 'rescue'].includes(state)) { ahead = 1.2; z = verdict === 'perfect' || state === 'totter' ? 0.55 : 0.75; if (zeroT > 0) { ahead = 0.35; z = 0.3; rate = 10; } } // ZERO: right in on the toes
   else if (state === 'lunge') { ahead = -0.1; z = 0.58; rate = 8; }
   else if (state === 'jet') { ahead = 5; z = wide * 1.12; rate = 10; }
   else if (state === 'hop' && hop.trick) { ahead = 3 * wide; z = wide * 1.14; }

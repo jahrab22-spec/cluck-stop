@@ -2,7 +2,7 @@
 import { THREE } from './gfx.js';
 import { makeBird } from './birds.js';
 import { makeRng, hashString } from './rng.js';
-import { runPath, skidPath, judge, edgeCm, ticksToReach, TICKS_PER_MS, CM_PER_UNIT } from './physics.js';
+import { runPath, skidPath, judge, edgeCm, ticksToReach, TICKS_PER_MS, CM_PER_UNIT, isZero } from './physics.js';
 import { makeLedge, clashes, WORLD } from './levels.js';
 import { BIOMES } from './world.js';
 
@@ -17,7 +17,7 @@ export const laneZ = (k, n) => (n <= 2 ? (k ? Z : -Z) : (k - (n - 1) / 2) * (n =
 /** With more than two, the birds are a little smaller so that four fit side by side. */
 export const birdSize = (n) => (n <= 2 ? 1 : n === 3 ? 0.88 : 0.8);
 const damp = (a, b, r, dt) => a + (b - a) * (1 - Math.exp(-r * dt));
-const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(6.2832 * Math.random());
+const gauss = (r = Math.random) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(6.2832 * r());
 /**
  * What can turn up in a duel: everything that every bird can share fairly at once. Left out: what moves on its own clock
  * (sliding or crumbling planks, gates, tides, drawbridges, carts), what throws you in the air (springs, nets, loops,
@@ -117,7 +117,9 @@ export const FILM_CM = 3, FILM_OVER_CM = 1;
  */
 export function filmOf(cms, over = []) {
   const order = cms.map((c, k) => [c, k]).filter(([c]) => Number.isFinite(c)).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-  if (order.length > 1 && order[1][0] - order[0][0] <= FILM_CM) return { a: order[0][1], b: order[1][1], by: order[1][0] - order[0][0], level: order[1][0] - order[0][0] < 0.005, over: false };
+  const zero = order.length > 0 && isZero(order[0][0]); // ZERO: dead on the edge (or the gold line) is always filmed
+  if (order.length > 1 && order[1][0] - order[0][0] <= FILM_CM) return { a: order[0][1], b: order[1][1], by: order[1][0] - order[0][0], level: order[1][0] - order[0][0] < 0.005, over: false, zero };
+  if (zero) return { a: order[0][1], b: order[1]?.[1] ?? -1, by: order[1] ? order[1][0] - order[0][0] : 0, level: false, over: false, zero };
   const near = over.map((c, k) => [c, k]).filter(([c]) => c <= FILM_OVER_CM).sort((x, y) => x[0] - y[0])[0];
   if (near) return { a: near[1], b: order[0]?.[1] ?? -1, by: near[0], level: false, over: true };
   return null;
@@ -244,7 +246,8 @@ export function makeDuo(g) {
   // The game. Bullseye: a gold line to stop on (target: a stop at the toes). Knockout: the worst goes out (koList, in order),
   // you too, after which you watch. Against the computer every lane but yours is a computer bird (bots).
   const game = gameOf(g.game), bull = game === 'bullseye', isKo = game === 'knockout', koList = (g.ko ?? []).filter((o) => o.k >= 0 && o.k < n);
-  const bots = g.robot ? Array.from({ length: n - 1 }, (_, i) => i + 1) : [], koed = (k) => koList.some((o) => o.k === k);
+  // Online, the host can fill empty seats with computer birds (g.bots): every phone plays them alike, from the match seed, with no messages.
+  const bots = g.robot ? Array.from({ length: n - 1 }, (_, i) => i + 1) : (g.bots ?? []).filter((k, i, a) => Number.isInteger(k) && k > 0 && k < n && k !== me && a.indexOf(k) === i), koed = (k) => koList.some((o) => o.k === k);
   for (const o of koList) out[o.k] = true;
   const heel = () => Math.min(...birds.map((b) => b.heelBack?.() ?? 0)); // one length for every lane, as the photo finish has it
   const tgt = bull ? makeTarget() : null;
@@ -256,7 +259,7 @@ export function makeDuo(g) {
     if (bull) target = bullseyeAt(g.plan().seed, round(), L());
     for (const f of flags.splice(0)) { g.scene.remove(f); f.userData.free(); }
     line();
-    if (far) { for (let k = 0; k < n; k++) if (k !== me) held[k] = false; if (held[me]) far.send('h', round(), 1, me); const q = early; early = []; q.forEach(hear); }
+    if (far) { for (let k = 0; k < n; k++) if (k !== me) held[k] = bots.includes(k); if (held[me]) far.send('h', round(), 1, me); const q = early; early = []; q.forEach(hear); }
   }
   /** Everybody back on the line. */
   function line() {
@@ -264,9 +267,10 @@ export function makeDuo(g) {
     birds.forEach((b, k) => { b.root.visible = !out[k]; b.root.rotation.set(0, 0, 0); });
     if (g.cur().chili) g.cur().chili.visible = true;
     phase = 'wait'; clock = 0; rate = 1; said = 0; runEarly = []; hotSaid = false;
-    if (g.robot) { aim = []; for (const b of bots) { // it means to stop close (or on the line), and is only as steady as you make it
-      const want = 0.1 + Math.abs(gauss()) * 0.32, steady = 34 - 7 * Math.min(3, wins[0]);
-      aim[b] = Math.max(60, ticksToReach(L(), path, bull ? target + gauss() * 0.03 : L().edge - want) + gauss() * steady * BOT_SKILL[b] * TICKS_PER_MS);
+    if (bots.length) { aim = []; for (const b of bots) { // it means to stop close (or on the line), and is only as steady as you make it
+      const r = makeRng(hashString(`${g.plan().seed}/bot${round()}/${b}`)).next, best = Math.max(0, ...wins.filter((_, k) => !bots.includes(k)));
+      const want = 0.1 + Math.abs(gauss(r)) * 0.32, steady = 34 - 7 * Math.min(3, best);
+      aim[b] = Math.max(60, ticksToReach(L(), path, bull ? target + gauss(r) * 0.03 : L().edge - want) + gauss(r) * steady * BOT_SKILL[b] * TICKS_PER_MS);
     } }
     show();
   }
@@ -300,12 +304,13 @@ export function makeDuo(g) {
     if (q.st !== 'run') return;
     q.n = Math.max(0, Math.min(path.s.length - 1, Math.round((ts - t0) * TICKS_PER_MS)));
     q.s = path.s[q.n];
-    if (q.s > L().edge) { q.s = L().edge; drop(q, k, path.v[q.n]); far?.send('r', round(), -1, 0, 'fall', k); return; }
+    const say = bots.includes(k) ? null : far; // every phone plays the computer birds itself
+    if (q.s > L().edge) { q.s = L().edge; drop(q, k, path.v[q.n]); say?.send('r', round(), -1, 0, 'fall', k); return; }
     q.skid = skidPath(L(), q.s, path.v[q.n], path.air[q.n], path.arc[q.n]);
     q.stop = q.skid.s.at(-1);
     q.verdict = judge(L(), q.stop);
     q.at = 0; q.st = 'skid';
-    far?.send('r', round(), q.n, q.stop, q.verdict, k);
+    say?.send('r', round(), q.n, q.stop, q.verdict, k);
   }
   /** What another phone says its player did. Their bird has run on a little while the news was on its way. */
   function theyLetGo([, , at, stop, verdict], k) {
@@ -323,7 +328,7 @@ export function makeDuo(g) {
   }
   function count(at) { phase = 'count'; clock = 0; goAt = at; document.getElementById('banner').style.color = ''; g.banner('Ready…'); show(); }
   function allReady() {
-    if (phase !== 'wait' || !held.every((h, k) => h || out[k])) return;
+    if (phase !== 'wait' || !held.every((h, k) => h || out[k] || bots.includes(k))) return; // computer birds are always ready
     if (!far) count(performance.now() + 900 + Math.random() * 900);
     else if (far.host) { const at = performance.now() + 1000 + Math.min(500, far.rtt || 0) + Math.random() * 900; far.send('g', round(), at); count(at); }
   }
@@ -335,10 +340,10 @@ export function makeDuo(g) {
     const lane = (i) => { const k = m[i]; return Number.isInteger(k) && k >= 0 && k < n ? k : n === 2 ? 1 - me : -1; }; // an older game says nothing: with two, it's the other one
     if (m[0] === 'h') {
       const k = lane(3);
-      if (k < 0 || k === me || out[k]) return;
+      if (k < 0 || k === me || out[k] || bots.includes(k)) return;
       if (m[2]) { held[k] = true; if (phase === 'wait') g.sound.cluck(0.9); allReady(); } else { held[k] = false; if (phase === 'count' || (phase === 'run' && clock < 1.5)) falseStart(`${n === 2 ? 'They' : who(k)} let go before GO. Again!`); }
     } else if (m[0] === 'g' && !far.host && Number.isFinite(m[2]) && phase === 'wait' && (held[me] || out[me])) count(Math.min(far.here(m[2]), performance.now() + 4000));
-    else if (m[0] === 'r') { const k = lane(5); if (k < 0 || k === me) return; if (phase === 'run') theyLetGo(m, k); else if (phase === 'count' && runEarly.length < n) runEarly.push([m, k]); }
+    else if (m[0] === 'r') { const k = lane(5); if (k < 0 || k === me || bots.includes(k)) return; if (phase === 'run') theyLetGo(m, k); else if (phase === 'count' && runEarly.length < n) runEarly.push([m, k]); }
     else if (m[0] === 'k') choose(m[2], true, lane(3));
     show();
   }
@@ -373,7 +378,7 @@ export function makeDuo(g) {
     p[won].won = true;
     const next = Math.min(...cm.filter((c, k) => k !== won));
     const gap = bull ? `${fmt(cm[won])} from the line${next === Infinity ? '' : `, against ${fmt(next)}`}` : next === Infinity ? fmt(cm[won]) : `${fmt(cm[won])} against ${fmt(next)}`;
-    g.banner(wins2(won), 'go', gap);
+    if (isZero(cm[won])) { g.banner(`${who(won)} hit ZERO!`, 'go', bull ? 'Dead on the gold line' : '0.0 cm, dead on the edge'); g.zero?.(won); } else g.banner(wins2(won), 'go', gap);
     document.getElementById('banner').style.color = SIDES[won].color;
     if (g.robot || far ? won === me : true) { g.sound.perfect(1 + wins[won]); g.buzz('win'); } else g.sound.clunk();
     if (g.robot && n === 2) g.react(1, won ? (cm[1] < 12 ? 3 : 0) : cm[0] < 12 ? 2 : 4);
@@ -413,7 +418,7 @@ export function makeDuo(g) {
       show();
     }
     // (still holding from the round you went out in, or not: either way they start it, once, and the count takes it from there)
-    if (bots.length && out[me] && phase === 'wait' && clock > 1.4) { for (const b of bots) held[b] = true; g.sound.cluck(0.9); allReady(); show(); }
+    if (bots.length && phase === 'wait' && clock > 1.4 && (far ? far.host : out[me]) && held.every((h, k) => h || out[k] || bots.includes(k))) { if (!far) for (const b of bots) held[b] = true; g.sound.cluck(0.9); allReady(); show(); }
   }
   /**
    * A close round gets its replay: the last moments of every slide again, in slow motion, filmed down by the toes. It plays
@@ -526,7 +531,7 @@ export function makeDuo(g) {
       if (held[k] || !mine(k) || out[k]) return;
       held[k] = true;
       if (phase === 'wait') far?.send('h', round(), 1, k);
-      for (const b of bots) held[b] = true;
+      if (!far) for (const b of bots) held[b] = true;
       if (phase === 'wait') { g.sound.cluck(k ? 0.9 : 1.2); allReady(); }
       show();
     },
@@ -534,7 +539,7 @@ export function makeDuo(g) {
       if (!held[k] || !mine(k)) return;
       held[k] = false;
       if (phase === 'wait' || phase === 'count') far?.send('h', round(), 0, k);
-      for (const b of bots) held[b] = false;
+      if (!far) for (const b of bots) held[b] = false;
       if (phase === 'count') { falseStart('Too early! Keep holding until it says GO'); }
       else if (phase === 'run') letGo(k, ts);
       show();
@@ -546,7 +551,7 @@ export function makeDuo(g) {
       now0 = now;
       if (phase === 'pick') {
         if (chosen >= 0) { if (clock > 0.75) { phase = 'wait'; g.next(cards[chosen], won < 0 || picker < 0 ? -1 : picker); return 0; } }
-        else if (bots.includes(picker)) { if (clock > 1.2) choose(Math.floor(Math.random() * 3)); } else if (clock > 7 && (mine(picker) || (far?.host && out[picker]))) choose(Math.floor(Math.random() * cards.length)); // the host picks for somebody who went quiet
+        else if (bots.includes(picker)) { if (clock > 1.2) choose(Math.floor(makeRng(hashString(`${g.plan().seed}/pick${round()}`)).next() * cards.length), true, picker); } else if (clock > 7 && (mine(picker) || (far?.host && out[picker]))) choose(Math.floor(Math.random() * cards.length)); // the host picks for somebody who went quiet
       }
       if (phase === 'count' && now >= goAt) {
         phase = 'run'; clock = 0; t0 = goAt; p.forEach((q) => { if (q.st !== 'out') q.st = 'run'; });

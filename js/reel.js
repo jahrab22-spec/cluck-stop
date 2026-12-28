@@ -126,8 +126,14 @@ export function makeReel(canvas) {
       }
       if (shot.big) {
         const k = back(clamp01(shot.big / 0.3));
+        if (shot.zero) { // ZERO: slow gold rays turning behind it
+          g.save(); g.translate(W / 2, 1020); g.rotate(shot.time * 0.5); g.fillStyle = 'rgba(255,207,31,.24)';
+          for (let i = 0; i < 12; i++) { g.rotate(Math.PI / 6); g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 470 * k, -0.11, 0.11); g.closePath(); g.fill(); }
+          g.restore();
+          text('ZERO', W / 2, 905, 64 * k, { color: '#fff3b0', line: 10 });
+        }
         g.save(); g.translate(W / 2, 1052); g.scale(k, k);
-        text(shot.word ?? `${shot.cm} cm`, 0, 0, shot.word ? Math.min(92, 1100 / shot.word.length) : 132, { color: shot.hot ? '#ff6a5a' : '#ffcf1f' });
+        text(shot.word ?? `${shot.cm} cm`, 0, 0, shot.zero ? 168 : shot.word ? Math.min(92, 1100 / shot.word.length) : 132, { color: shot.hot ? '#ff6a5a' : '#ffcf1f' });
         text(shot.line, 0, 82, 50);
         g.restore();
       }

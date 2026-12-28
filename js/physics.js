@@ -356,6 +356,10 @@ export function judge(ledge, stop) {
   return stop >= Math.max(ledge.gold, ledge.gap?.b ?? 0) ? 'perfect' : 'safe'; // a longer gold tip never reaches back over the hole
 }
 
+/** ZERO: a stop that reads 0.0 cm, toes right on the edge. About one tick in eight of those that stop within 3 cm. */
+export const ZERO_CM = 0.05;
+export const isZero = (cm) => Number.isFinite(cm) && cm >= 0 && cm < ZERO_CM;
+
 export function edgeCm(ledge, stop) {
   return Math.max(0, (ledge.edge - stop) * CM_PER_UNIT);
 }
