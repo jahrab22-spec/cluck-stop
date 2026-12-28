@@ -132,14 +132,15 @@
     <header><h2>Play together</h2><button class="btn icon close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="3.400" stroke-linecap="round"/></svg></button></header>
     <!-- duel setup: which game, how long a match is and which floors, for every kind of duel -->
     <div id="p-setup" class="setup">
+      <div><span>Players</span><div class="seg" data-set="seats"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div></div>
       <div><span>Game</span><div class="seg" data-set="game"><button data-v="classic">Classic</button><button data-v="bullseye">Bullseye</button><button data-v="knockout">Knockout</button></div></div>
       <div><span>First to</span><div class="seg" data-set="to"><button data-v="1">1</button><button data-v="3">3</button><button data-v="5">5</button><button data-v="7">7</button></div></div>
       <div><span>Floors</span><div class="seg" data-set="mix"><button data-v="mix">Mixed</button><button data-v="chaos">Chaos</button><button data-v="plain">Plain</button></div></div>
       <p id="p-setup-line"></p>
     </div>
     <div id="p-list">
-      <button data-play="online"><b>Duel online</b><small>A phone each, wherever you are. Up to 4 of you, every bird on every screen, live.</small></button>
-      <button data-play="duel"><b>Duel on this phone</b><small>Two thumbs, one screen. You both run at once. Closest to the edge wins.</small></button>
+      <button data-play="online"><b>Duel online</b><small>A phone each, wherever you are. 2 to 4 of you, every bird on every screen, live. Or Turns: one go at a time, everyone watching.</small></button>
+      <button data-play="duel"><b>Duel on this phone</b><small>A strip of the screen each, 2 to 4 of you, all running at once. Closest to the edge wins.</small></button>
       <button data-play="robot"><b>Duel the computer</b><small>Nobody around? It gets better as you do.</small></button>
       <div><b>Pass the phone</b><small>Same course, one go each, 3 rounds. How many of you?</small><span class="row"><button data-play="2" class="btn">2</button><button data-play="3" class="btn">3</button><button data-play="4" class="btn">4</button></span></div>
       <button data-play="far"><b>Challenge a friend</b><small>Pick a course, set a mark, send the link. They play it on their own phone.</small></button>
@@ -155,7 +156,7 @@
       <!-- online duel setup: how many phones, which game, how long, which floors -->
       <div id="n-duel" class="setup">
         <div><span>Players</span><div class="seg" data-set="seats"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button></div></div>
-        <div><span>Game</span><div class="seg" data-set="game"><button data-v="classic">Classic</button><button data-v="bullseye">Bullseye</button><button data-v="knockout">Knockout</button></div></div>
+        <div><span>Game</span><div class="seg" data-set="game"><button data-v="classic">Classic</button><button data-v="bullseye">Bullseye</button><button data-v="knockout">Knockout</button><button data-v="turns">Turns</button></div></div>
         <div><span>First to</span><div class="seg" data-set="to"><button data-v="1">1</button><button data-v="3">3</button><button data-v="5">5</button><button data-v="7">7</button></div></div>
         <div><span>Floors</span><div class="seg" data-set="mix"><button data-v="mix">Mixed</button><button data-v="chaos">Chaos</button><button data-v="plain">Plain</button></div></div>
       </div>

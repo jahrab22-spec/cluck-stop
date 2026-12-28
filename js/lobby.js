@@ -11,7 +11,7 @@ export function setupOf(store) {
   if (!MATCH_LENGTHS.includes(s.to)) s.to = DEFAULT_SETUP.to;
   if (!FLOOR_MIXES[s.mix]) s.mix = DEFAULT_SETUP.mix;
   if (!(Number.isInteger(s.seats) && s.seats >= 2 && s.seats <= MAX_PLAYERS)) s.seats = DEFAULT_SETUP.seats;
-  s.game = gameOf(s.game);
+  s.game = s.game === 'turns' ? 'turns' : gameOf(s.game); // Turns is online only, and not a duel game
   return s;
 }
 /**
@@ -20,6 +20,7 @@ export function setupOf(store) {
  */
 export const describe = (s, online = false) => {
   const floors = s.mix === 'mix' ? '' : `, ${FLOOR_MIXES[s.mix].name.toLowerCase()} floors`, many = online && s.seats > 2 ? `${s.seats} players. ` : '';
+  if (s.game === 'turns') return online ? `${many}Turns: 3 Close Call courses, one go each at a time, and everyone watches every go. Lowest total wins.` : 'Turns is for online. On this phone: Classic.';
   if (s.game === 'knockout') return online && s.seats < 3 ? `Knockout with two is sudden death: one round, closest wins${floors}.` : `${many}Knockout: the worst bird each round is out. Last bird standing wins${floors}.`;
   return `${many}${s.game === 'bullseye' ? 'Bullseye, first' : 'First'} to ${s.to} ${s.to === 1 ? 'win' : 'wins'}${floors}.`;
 };

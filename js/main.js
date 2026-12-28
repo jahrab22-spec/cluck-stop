@@ -21,6 +21,7 @@ import { setupOf, bindSetup, describe, podiumHtml, lobbyHtml } from './lobby.js'
 import { gameOf, knownKo, koStandings, lastStanding } from './duo.js';
 import { gameLine } from './lobby.js';
 import { makeRoom, warmUp, readCode, parseJoin, joinHash } from './net.js';
+import { makeRng, hashString } from './rng.js';
 import { makeCloud, cleanName, parseFriend, isOnline, beats, jumpBests } from './cloud.js';
 import { makeFriends } from './friends.js';
 import { makeReel, wakeCamera } from './reel.js';
@@ -818,7 +819,7 @@ function showScore(bump) {
   if (['close', 'daily', 'duo'].includes(run.mode)) delete s.dataset.unit; else s.dataset.unit = run.score === 1 ? 'jump' : 'jumps'; // the big number is jumps, nothing else
   if (run.mode === 'close') {
     const best = run.pass ? null : store.courses.best[courseKey(run.course)] ?? null;
-    s.textContent = run.pass ? SIDES[run.pass.turn].name : best == null ? '- cm' : `${fmt(best)} cm`;
+    s.textContent = run.pass ? pname(run.pass.turn) : best == null ? '- cm' : `${fmt(best)} cm`;
     s.style.color = run.pass ? SIDES[run.pass.turn].color : '';
     if (!run.pass && best != null) s.dataset.unit = 'your best'; // so it is never read as the mark to beat
     const n = starsFor(best);
@@ -942,6 +943,7 @@ function press(ts) {
   if (state === 'lunge') { held = true; dodge(); return; }
   if (state === 'voyage') { held = true; voyage.press(); return; }
   if (run.feathers > 0 && useFeather()) return;
+  if (notMyGo()) return;
   held = true;
   if (state === 'ready' && !(rest && !rest.seen)) startHold(bent(ts)); // leftover taps from a ride don't count, nor can you run before you can see
 }
@@ -962,13 +964,14 @@ function startHold(ts) {
   waited = state === 'ready' ? clock : 0;
   gateTick = gateHit(cur.ledge, path, (ts - plankFrom) / 1000);
   go('run');
+  myGo('th', ts - plankFrom);
   sound.go();
   buzz('light');
 }
 
 function release(ts) {
   held = stale = false;
-  if (state !== 'run' || replay) return;
+  if (state !== 'run' || replay || notMyGo(false)) return;
   letGo(bent(ts));
 }
 /** ts: a moment on the ledge's own clock. */
@@ -980,9 +983,11 @@ function letGo(ts) {
     clock = late;
     birdS = startS;
     toast('Press and hold to run');
+    myGo('tc');
     return;
   }
   if (gateTick >= 0 && n >= gateTick) { bonk(); return; }
+  myGo('tl', n, holdStart - plankFrom);
   if (run.fuse && !run.fuse.out) run.fuse.beat = true; // in time, if you land
   if (run.course && !replay) take = { n, phase: holdStart - plankFrom };
   setPlank(cur.ledge, (ts - plankFrom) / 1000); // a moving or crumbling plank locks here
@@ -1071,7 +1076,7 @@ addEventListener('keydown', (e) => {
   e.preventDefault();
   if (!e.repeat) press(stamp(e));
 });
-const duoKey = (code) => { const k = { KeyA: 0, KeyL: 1, Space: duo.robot || duo.far ? 0 : -1 }[code] ?? -1; return k >= 0 && duo.far ? duo.me : k; };
+const duoKey = (code) => { const k = (duo.n > 2 && !duo.robot && !duo.far ? { KeyA: 0, KeyF: 1, KeyJ: 2, KeyL: 3 } : { KeyA: 0, KeyL: 1, Space: duo.robot || duo.far ? 0 : -1 })[code] ?? -1; return k >= 0 && duo.far ? duo.me : k; };
 addEventListener('keyup', (e) => { if (duo) { const k = duoKey(e.code); if (k >= 0) duo.release(k, stamp(e)); return; } if (e.code === 'Space' || e.code === 'ArrowUp') release(stamp(e)); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -1093,8 +1098,8 @@ let duoRobot = false, leaveAt = 0;
 const playing = () => document.body.dataset.screen === 'play' && !replay && state !== 'over' && !!run;
 function pauseGame() {
   if (paused || !playing()) return;
-  if (duo?.far) { // the other phone can't be paused
-    duo.letAllGo();
+  if (duo?.far || run.pass?.net) { // the other phone can't be paused
+    if (duo) duo.letAllGo(); else if (held && state === 'run' && !notMyGo(false)) release(performance.now());
     if (!document.hidden) { if (performance.now() - leaveAt < 2500) goHome(); else { leaveAt = performance.now(); toast('Tap again to leave the duel'); } }
     return;
   }
@@ -1142,6 +1147,7 @@ function abandon() {
 }
 function restart() {
   unpause();
+  if (run.pass?.net) return; // an online game of turns goes on
   if (run.pass) { startPass(run.pass.n); return; }
   if (duo) { startDuo(duoRobot); return; }
   if (run.mode === 'close') { playCourse(run.course, { mark: run.mark ?? undefined, test: run.test ?? undefined }); return; }
@@ -2051,7 +2057,7 @@ function endRun() {
   if (best) store.bests[style] = run.score;
   store.best = store.bests.easy;
   if (run.closest !== null && (store.bestCm === null || run.closest < store.bestCm)) store.bestCm = run.closest;
-  if (run.score > 0 && ['easy', 'hard', 'rush'].includes(style)) store.lastRun = { kind: 'score', seed: run.seed, style, target: run.score, mode: 'jumps' };
+  if (run.score > 0 && ['easy', 'hard', 'rush', 'nest'].includes(style)) store.lastRun = { kind: 'score', seed: run.seed, style, target: run.score, mode: 'jumps' };
   dareDone(dareCount());
   syncProfile();
   const L = cur.ledge;
@@ -2750,6 +2756,7 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
   if (!far) { const s = setupOf(store), seed = newSeed(); duoPlan = { round: 0, floor: firstFloor(seed, s.mix), seed, decider: false, to: s.to, mix: s.mix }; }
   duoPlan.game = gameOf(far ? duoPlan.game : setupOf(store).game);
   if (robot && !far && duoPlan.game === 'knockout') seats = 4; // a knockout against the computer: you and three computer birds
+  else if (!robot && !far && seats === 2) seats = setupOf(store).seats; // on this phone: a strip of the screen each, up to four
   const { seed } = duoPlan, to = duoPlan.to ?? DUO_WINS;
   document.body.classList.remove('picking');
   $('banner').className = '';
@@ -2788,7 +2795,7 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
   duo.begin();
   const how = to === 1 ? 'One round, winner takes all' : `First to ${to}`, floor = duoPlan.floor.length ? floorName(duoPlan.floor) : '';
   if (far) banner(`You are ${SIDES[far.me].name}`, 'intro', `${floor || 'Grass'} · ${how}`);
-  else banner(floor || (robot ? 'You against it' : 'One side each'), 'intro', `${robot ? 'Hold, wait for GO, let go' : 'Both hold, wait for GO, let go'}. ${how}`);
+  else banner(floor || (robot ? 'You against it' : 'One side each'), 'intro', `${robot ? 'Hold, wait for GO, let go' : `${duo.n > 2 ? 'Everyone' : 'Both'} hold, wait for GO, let go`}. ${how}`);
   if (duoPlan.game !== 'classic') { // a new game says what it is about, every time it starts
     const ko = duoPlan.game === 'knockout', sudden = ko && duo.n === 2, title = !ko ? 'Bullseye!' : sudden ? 'Sudden death!' : 'Knockout!';
     const line = !ko ? 'Stop on the gold line. Short or long, closest to it wins' : sudden ? 'One round, closest wins it all' : `${robot ? 'You and 3 computer birds. ' : ''}Worst bird each round is out`;
@@ -2870,8 +2877,8 @@ REACTIONS.forEach((r, i) => {
 // The phone that invites is the host. Every guest talks to it, and it passes on what each one does to the others.
 // seats: the host's list of who is in, the host first: { who, slot, bird, name, ver, away, back, gone }. slot: their lane.
 // match: { n, to, mix } once a duel has begun, until the room closes.
-const PROTOCOL = 5; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout). 5: computer birds online
-const LANE_AT = { h: 3, r: 5, k: 3 }; // where a duel message says whose it is
+const PROTOCOL = 6; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout). 5: computer birds online. 6: Turns
+const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or Turns) message says whose it is
 let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
 const ENDED = {
   offline: ['Can’t get online', 'Online duels need the internet, and the game’s own website or the Android app.'],
@@ -2933,7 +2940,7 @@ function connect(code) {
     open(who) {
       if (r !== room) return;
       document.body.classList.remove('lost');
-      if (r.host) r.sendTo(who, 'b', store.bird, store.name ?? '', PROTOCOL); else r.send('b', store.bird, store.name ?? '', PROTOCOL);
+      if (r.host) r.sendTo(who, 'b', store.bird, store.name ?? '', PROTOCOL); else { r.send('b', store.bird, store.name ?? '', PROTOCOL); turnCatchUp(); } // Turns: your goes again, in case some were lost
     },
     allow(who) { return r === room && letIn(who); },
     lost(who) {
@@ -3005,6 +3012,7 @@ function seatLost(who) {
   s.away = true; s.back = false;
   if (!match) { showLobby(); return; }
   duo?.setOut(s.slot, true);
+  if (run?.pass?.net) { const net = run.pass.net; setTimeout(() => { if (s.away && run?.pass?.net === net) turnDrop(s.slot); }, 20000); } // a while to come back before the computer takes over
   room.send('o', s.slot, 1);
   toast(`Lost ${s.name}. They can come back in`);
 }
@@ -3015,6 +3023,7 @@ function seatLeft(who, why) {
   s.gone = s.away = true;
   if (!seats.some((q) => q.slot > 0 && !q.gone)) { room.finish(why); return; }
   duo?.setOut(s.slot, true);
+  if (run?.pass?.net) turnDrop(s.slot);
   room.send('o', s.slot, 2);
   toast(`${s.name} left the duel`);
   rematch();
@@ -3039,6 +3048,7 @@ function fromFriend(m, who) {
     while (fwd.length < LANE_AT[kind]) fwd.push(null);
     fwd[LANE_AT[kind]] = s.slot;
     fwd.length = LANE_AT[kind] + 1;
+    if (kind[0] === 't') { if (turnHeard(fwd)) room.sendExcept(who, ...fwd); return; } // new to the host: pass it on
     duo?.hear(fwd);
     room.sendExcept(who, ...fwd);
     return;
@@ -3064,7 +3074,7 @@ function fromFriend(m, who) {
     }
     if (onlineKind !== 'duel') { if (!run?.race) askRace(onlineKind); return; }
     const set = setupOf(store);
-    if ((!s.ver && (room.seats > 2 || set.to !== DUO_WINS || set.mix !== 'mix')) || (s.ver < 4 && set.game !== 'classic')) { // an older game only knows a two-bird duel to 3, or only Classic
+    if ((!s.ver && (room.seats > 2 || set.to !== DUO_WINS || set.mix !== 'mix')) || (s.ver < 4 && set.game !== 'classic') || (s.ver < 6 && set.game === 'turns')) { // an older game only knows a two-bird duel to 3, or only Classic
       room.sendTo(who, 'v');
       seats.splice(seats.indexOf(s), 1);
       setTimeout(() => room?.drop(who), 400);
@@ -3075,6 +3085,7 @@ function fromFriend(m, who) {
     if (!match) { s.away = false; showLobby(); if (seats.length >= room.seats) hostMatch(true); return; }
     // Back after losing the line. Two of you: the round starts again. More: you come in at the next round, unless it hasn't begun.
     s.gone = false;
+    if (run?.pass?.net) { s.away = s.back = false; turnCatchUp(who); return; } // Turns: catch them up on every go so far
     if (match.n === 2 || !duo || duo.phase === 'wait') { s.away = s.back = false; hostMatch(false); } else { s.back = true; room.sendTo(who, 'w'); }
   } else if (kind === 'race' && !room.host) { // a race: the inviter picked it
     const [what, seed, name, counts] = x;
@@ -3103,6 +3114,20 @@ function fromFriend(m, who) {
     if (!known || Math.abs(L.edge - edge) > 0.01 || (sh && (Math.abs(L.cliff - sh[0]) > 0.01 || L.world !== sh[1]))) { room.send('v'); endVersions(); return; }
     const bots = (Array.isArray(i.bots) ? i.bots : []).filter((k, j, a) => Number.isInteger(k) && k > 0 && k < n && k !== you && a.indexOf(k) === j); // an older host has none
     farMatch(wins, { n, you, birds, names, out: each(i.out, (o, k) => !!o && k !== you), ko: duoPlan.game === 'knockout' ? knownKo(i.ko, n) : [], bots });
+  } else if (kind === 'tp' && !room.host) { // Turns: the courses, and who goes when
+    const i = x[0] && typeof x[0] === 'object' && !Array.isArray(x[0]) ? x[0] : {};
+    const n = Number.isInteger(i.n) && i.n >= 2 && i.n <= MAX_PLAYERS ? i.n : 0, you = Number.isInteger(i.you) && i.you >= 1 && i.you < n ? i.you : -1;
+    const courses = Array.isArray(i.courses) && i.courses.length === PASS_ROUNDS ? i.courses.map((h) => (typeof h === 'string' ? courseOf(h) : null)) : [];
+    if (!n || you < 0 || courses.length !== PASS_ROUNDS || !courses.every(Boolean)) { room.send('v'); endVersions(); return; }
+    const each = (a, f) => Array.from({ length: n }, (_, k) => f(Array.isArray(a) ? a[k] : undefined, k));
+    startTurns({ n, you, courses, seed: typeof i.seed === 'string' ? i.seed.slice(0, 12) : 'turns',
+      birds: each(i.birds, (b, k) => (FLOCK.some((q) => q.id === b) ? b : k === you ? store.bird : 'hen')),
+      names: each(i.names, (s, k) => cleanName(s) ?? (k === 0 ? hostName : null) ?? SIDES[k].name),
+      bots: (Array.isArray(i.bots) ? i.bots : []).filter((k) => Number.isInteger(k) && k > 0 && k < n && k !== you) });
+  } else if ((kind === 'th' || kind === 'tl' || kind === 'tc') && !room.host) { turnHeard(m);
+  } else if (kind === 'tb' && !room.host) { // somebody went: the computer has their goes from turn T0 on
+    const [k, T0] = x, net = run?.pass?.net;
+    if (net && Number.isInteger(k) && k >= 0 && k < run.pass.n && Number.isInteger(T0) && T0 >= 0 && net.botFrom[k] == null) { net.botFrom[k] = T0; if (k === net.me) toast('You lost the line. The computer has your goes now'); }
   } else if (kind === 'l' && !room.host) { // who is in the room so far
     const [list, n] = x;
     if (!Array.isArray(list) || list.length > MAX_PLAYERS || !Number.isInteger(n) || n < 2 || n > MAX_PLAYERS) return;
@@ -3111,6 +3136,7 @@ function fromFriend(m, who) {
     if (!duo && document.body.dataset.screen === 'online') onlineCard('You’re in!', `Waiting for ${people[0]?.name ?? 'the host'} to start…`, ['n-lobby', 'n-wait']);
   } else if (kind === 'o' && !room.host) { // somebody else went quiet, came back or left
     const [k, state] = x;
+    if (run?.pass?.net) { if (Number.isInteger(k) && k !== run.pass.net.me && state > 0) toast(`${nameOf(k)} ${state === 2 ? 'left. The computer goes for them' : 'lost the line'}`); return; }
     if (!duo?.far || !Number.isInteger(k) || k === duo.me || k < 0 || k >= duo.n) return;
     duo.setOut(k, state > 0);
     if (state === 2) toast(`${nameOf(k)} left the duel`); else if (state === 1) toast(`${nameOf(k)} lost the line`);
@@ -3154,6 +3180,7 @@ function hostMatch(fresh, fill = false) {
     duoPlan.game = set.game;
   }
   if (!match) return;
+  if (duoPlan.game === 'turns') { if (fresh) hostTurns(); return; } // Turns: no rounds to restart, just the courses
   const wins = fresh ? Array(match.n).fill(0) : [...(duo?.wins ?? match.wins ?? Array(match.n).fill(0))];
   const out = seats.map((s) => !!(s.away || s.gone)), ko = fresh ? [] : duo?.ko ?? match.ko ?? []; // ko: who is already knocked out
   for (const s of seats.slice(1)) if (!out[s.slot] && !s.bot) sendPlan(s, wins, out, ko);
@@ -3481,8 +3508,12 @@ function passOn(pass) {
   screen('play');
   $('t-replay').hidden = true;
   $('t-back').lastChild.textContent = '';
-  for (const m of pass.marks) mark(SIDES[m.k].color, m.cm, SIDES[m.k].name);
-  banner(`${SIDES[pass.turn].name}’s go`, 'intro', pass.turn || pass.round ? 'Pass the phone' : 'One go each. Closest to the edge');
+  for (const m of pass.marks) mark(SIDES[m.k].color, m.cm, pname(m.k));
+  const net = pass.net;
+  if (net) { net.ghost = null; net.holding = false; }
+  const T = pass.round * pass.n + pass.turn, botGoes = net && (net.bots.has(pass.turn) || (net.botFrom[pass.turn] != null && T >= net.botFrom[pass.turn]));
+  banner(net ? (pass.turn === net.me && !botGoes ? 'Your go!' : `${pname(pass.turn)}’s go`) : `${SIDES[pass.turn].name}’s go`, 'intro', net ? (pass.turn === net.me && !botGoes ? `Round ${pass.round + 1} of ${PASS_ROUNDS}. Hold, then let go` : botGoes ? 'The computer is having a go' : 'Watch their go, live') : pass.turn || pass.round ? 'Pass the phone' : 'One go each. Closest to the edge');
+  if (net && pass.turn === net.me && !botGoes) { sound.goal(); buzz('light'); }
   $('banner').style.color = SIDES[pass.turn].color;
   showScore();
 }
@@ -3492,7 +3523,7 @@ function passed(cm) {
   p.totals[k] += cm ?? MISS_CM;
   if (cm != null) {
     p.marks.push({ k, cm });
-    mark(SIDES[k].color, cm, SIDES[k].name);
+    mark(SIDES[k].color, cm, pname(k));
     const lead = Math.min(...p.marks.map((m) => m.cm)) === cm;
     sound.perfect(lead ? 3 : 1); buzz('win');
     fx.confetti(wx(stop), bird.root.position.y, 0, lead ? 30 : 12);
@@ -3506,8 +3537,137 @@ function nextTurn() {
   if (p.turn + 1 < p.n) p.turn++; else { p.turn = 0; p.round++; p.marks = []; }
   if (p.round < PASS_ROUNDS) { const wait = verdict === 'short' || verdict === 'fall' ? 900 : 0, from = run; go('over'); setTimeout(() => { if (run === from) passOn(p); }, wait); return; }
   const order = p.totals.map((cm, k) => ({ cm, k })).sort((a, b) => a.cm - b.cm), worst = order.at(-1).cm;
-  finishParty(`${SIDES[order[0].k].name} wins!`, 'Total from the edge. Lower is better.', `<div class="num" style="font-size:58px">${Math.round(order[0].cm)}</div><p>cm</p>`,
-    order.map((o) => `<div><span>${SIDES[o.k].name[0]}</span><i style="--w:${Math.max(5, (o.cm / worst) * 100).toFixed(0)}%;--c:${SIDES[o.k].color}"></i><span>${Math.round(o.cm)} cm</span></div>`), () => startPass(p.n));
+  const net = p.net, won = net && order[0].k === net.me;
+  finishParty(net ? (won ? 'You win!' : `${pname(order[0].k)} wins!`) : `${SIDES[order[0].k].name} wins!`, 'Total from the edge. Lower is better.', `<div class="num" style="font-size:58px">${Math.round(order[0].cm)}</div><p>cm</p>`,
+    order.map((o) => `<div><span>${escName(pname(o.k)[0] ?? '?')}</span><i style="--w:${Math.max(5, (o.cm / worst) * 100).toFixed(0)}%;--c:${SIDES[o.k].color}"></i><span>${Math.round(o.cm)} cm</span></div>`), net ? () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked.add(myLane()); room.send('a', myLane()); rematch(); } : () => startPass(p.n));
+  if (net) { tally[won ? 0 : 1]++; rematch(); }
+}
+
+/* ---------- Turns online: the same courses on every phone, one go at a time, and everybody watches each go ---------- */
+
+/** A player's name: their own online, a colour on this phone. */
+const pname = (k) => run?.pass?.net?.names?.[k] ?? SIDES[k]?.name ?? 'Them';
+const escName = (s) => String(s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+/** Not your go in an online game of Turns: the bird is somebody else's, or the computer's. say: tell them why. */
+function notMyGo(say = true) {
+  const p = run?.pass, net = p?.net;
+  if (!net || document.body.dataset.screen !== 'play' || (p.turn === net.me && !net.ghost && !isBot(p.turn, turnNow(p)))) return false;
+  if (say && performance.now() - (net.said ?? 0) > 1500) { net.said = performance.now(); toast(p.turn === net.me ? 'The computer has your goes now' : `It’s ${pname(p.turn)}’s go. Yours is coming`); }
+  return true;
+}
+const turnNow = (p) => p.round * p.n + p.turn;
+/** A computer bird's go: one of the computer birds, or somebody who left (from turn botFrom[k] on, the same on every phone). */
+const isBot = (k, T) => { const net = run?.pass?.net; return !!net && (net.bots.has(k) || (net.botFrom[k] != null && T >= net.botFrom[k])); };
+/**
+ * Your go: tell the others, so their phones play it too. th: holding (phase), tl: let go (tick, phase; -1 for "it ran on by
+ * itself"), tc: only a tap. Each hold has its own number, so a message that comes twice, after a lost line, counts once.
+ */
+function myGo(kind, ...a) {
+  const p = run?.pass, net = p?.net;
+  if (!net || p.turn !== net.me || net.ghost || replay || !room || isBot(net.me, turnNow(p))) return;
+  if (kind === 'th') { net.holding = true; net.told = false; net.seq++; }
+  if (kind === 'tl') net.told = true;
+  if (kind === 'tc') net.holding = false;
+  const m = [kind, turnNow(p), net.seq, ...a];
+  if (room.host) { m.push(0); net.log.push(m); } else net.out.push(m);
+  room.send(...m);
+}
+/** A go from another phone, checked, then kept until this phone has caught up with whose turn it is. True if it is new. */
+function turnHeard(m) {
+  const p = run?.pass, net = p?.net, k = m.at(-1), [kind, T, seq] = m;
+  if (!net || !Number.isInteger(k) || k < 0 || k >= p.n || k === net.me || !Number.isInteger(T) || T < 0 || T % p.n !== k || !Number.isInteger(seq) || seq < 0) return false;
+  const n = kind === 'tl' ? m[3] : null, phase = kind === 'th' ? m[3] : kind === 'tl' ? m[4] : 0;
+  if (kind === 'tl' && !(Number.isInteger(n) && n >= -1 && n < 50000)) return false;
+  if (kind !== 'tc' && !(Number.isFinite(phase) && Math.abs(phase) < 1e8)) return false;
+  const key = `${kind}${T}.${seq}`;
+  if (net.seen.has(key) || isBot(k, T)) return false;
+  net.seen.add(key);
+  if (room?.host) { net.log.push(m); if (kind === 'tl') net.doneT[k] = Math.max(net.doneT[k] ?? -1, T); }
+  net.q.push({ kind, T, k, seq, n, phase });
+  net.q.sort((x, y) => x.T - y.T || x.seq - y.seq || (x.kind === 'th' ? 0 : 1) - (y.kind === 'th' ? 0 : 1)); // in order, whatever order they came in
+  return true;
+}
+/** The host: somebody has gone. From their next go not yet played, the computer goes for them, on every phone. */
+function turnDrop(k) {
+  const p = run?.pass, net = p?.net;
+  if (!net || !room?.host || net.botFrom[k] != null || net.bots.has(k)) return;
+  const done = net.doneT[k] ?? -1, T0 = done >= 0 ? done + p.n : k;
+  net.botFrom[k] = T0;
+  const m = ['tb', k, T0];
+  net.log.push(m);
+  room.send(...m);
+  toast(`${pname(k)} is gone. The computer goes for them`);
+}
+/** Back on the line: hear again what this phone may have missed. The host sends everything; a guest, its own goes. */
+function turnCatchUp(who) {
+  const net = run?.pass?.net;
+  if (!net || !room) return;
+  if (room.host) for (const m of net.log) room.sendTo(who, ...m); else for (const m of net.out) room.send(...m);
+}
+/** Play somebody else's go here: the same plank clock, the same tick. n: when they let go, if we know yet. */
+function ghostGo(k, phase, n, seq = -1) {
+  const net = run.pass.net;
+  held = false;
+  net.ghost = { k, n, seq, cap: Infinity, shown: 0 };
+  plankFrom = last - phase;
+  startHold(last);
+  if (n == null) { // not let go yet: never run past where they could still be, in case their word is late
+    const off = path.s.findIndex((s) => s > cur.ledge.edge);
+    net.ghost.cap = Math.max(0, Math.min(off < 0 ? path.s.length - 1 : off - 2, gateTick >= 0 ? gateTick - 1 : Infinity));
+  }
+}
+/** Back to the start of this go, as it was before anybody held. */
+function ghostReset() { go('ready'); birdS = startS; prepareLedge(); run.pass.net.ghost = null; }
+/** A computer bird's go: worked out from the room's seed, so every phone plays the same one. It aims at where the edge starts, not where a moving plank happens to be. */
+function botGo(k, T) {
+  const p = run.pass, r = makeRng(hashString(`${p.net.seed}/turn${T}/${k}`)).next;
+  const g = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(6.2832 * r());
+  const want = 0.08 + Math.abs(g()) * 0.3, phase = 500 + r() * 1500;
+  const n = Math.max(60, Math.round(ticksToReach(cur.ledge, path, (cur.ledge.edge0 ?? cur.ledge.edge) - want) + g() * 30 * TICKS_PER_MS));
+  ghostGo(k, phase, n);
+  run.pass.net.ghost.bot = true;
+}
+/** Every frame of an online game of Turns. */
+function turnTick() {
+  const p = run?.pass, net = p?.net;
+  if (!net || document.body.dataset.screen !== 'play' || replay || state === 'over') return;
+  const T = turnNow(p), k = p.turn;
+  if (net.ghost && state !== 'run') net.ghost = null;
+  if (isBot(k, T)) {
+    if (net.ghost && !net.ghost.bot && state === 'run') ghostReset(); // they went in the middle of it
+    if (k === net.me && net.holding) { net.holding = false; if (state === 'run') ghostReset(); }
+    if (!net.ghost && state === 'ready' && clock > 1.1) botGo(k, T);
+    return;
+  }
+  if (k === net.me) {
+    if (net.holding && state !== 'run') { if (!net.told) myGo('tl', -1, 0); net.holding = false; } // it ended by itself: a bonk, or held over the edge
+    return;
+  }
+  net.q = net.q.filter((q) => q.T >= T && !(q.T === T && net.ghost && q.seq < net.ghost.seq));
+  while (net.q.length && net.q[0].T === T) {
+    const q = net.q[0], gh = net.ghost;
+    if (q.kind === 'th') { if (state !== 'ready' || gh) break; ghostGo(k, q.phase, null, q.seq); }
+    else if (gh && gh.seq !== q.seq) break; // a newer hold, once this one is over
+    else if (q.kind === 'tc') { if (gh && state === 'run') { go('ready'); birdS = startS; net.ghost = null; } }
+    else if (gh && state === 'run') { if (q.n < 0) gh.n = -1; else if (gh.shown > q.n) { ghostReset(); ghostGo(k, q.phase, q.n, q.seq); } else gh.n = q.n; }
+    else if (state === 'ready' && q.n >= 0) ghostGo(k, q.phase, q.n, q.seq); // their press never came: play it all
+    else if (state !== 'ready' && !gh) break; // still finishing the go before
+    net.q.shift();
+  }
+}
+/** The host: pick the courses and start everybody off. */
+function hostTurns() {
+  const picks = COURSES.filter((c) => c.pack !== 'expert').sort(() => Math.random() - 0.5).slice(0, PASS_ROUNDS).map((c) => courseHash(c));
+  const info = { n: match.n, seed: duoPlan.seed, courses: picks, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots: seats.filter((q) => q.bot).map((q) => q.slot) };
+  for (const s of seats.slice(1)) if (!s.bot && !s.away && !s.gone) room.sendTo(s.who, 'tp', { ...info, you: s.slot });
+  startTurns({ ...info, you: 0, courses: picks.map(courseOf) });
+}
+function startTurns(i) {
+  finish.forget();
+  lastInfo = { n: i.n, you: i.you, names: i.names, birds: i.birds, out: [], setup: { ...setupOf(store), seats: i.n, game: 'turns' } };
+  asked.clear();
+  document.body.classList.remove('lost');
+  passOn({ n: i.n, turn: 0, round: 0, picks: i.courses, birds: i.birds, totals: Array(i.n).fill(0), marks: [], net: { me: i.you, names: i.names, bots: new Set(i.bots), seed: i.seed, q: [], ghost: null, seq: 0, seen: new Set(), log: [], out: [], doneT: [], botFrom: [] } });
 }
 
 /* ---------- Nest: bank it or risk it ---------- */
@@ -3645,6 +3805,7 @@ function step(dt, now, gap) {
   slow = 1;
   if (duo) { birdS = duo.step(dt, now, time); cur.bounce = damp(cur.bounce, birdS > L.cliff ? 0.14 : 0, 8, dt); return; }
   if (replay) rollReplay(dt);
+  turnTick();
   const teach = !run.alone && state === 'run' && !calm.matches && (L.loop ? loopA > 0 && (store.loops ?? 0) < SLAM_LESSONS : flying && L.net != null && store.slams < SLAM_LESSONS);
   if (L.bubble && state === 'run' && birdS >= L.bubble.a) { // inside the bubble: the ledge's clock runs slow
     slow = L.bubble.slow;
@@ -3721,6 +3882,8 @@ function step(dt, now, gap) {
   } else if (state === 'run') {
     setDanger(damp(danger, 0, 9, dt));
     ticks = Math.max(0, Math.floor((now - holdStart) * TICKS_PER_MS));
+    const gh = run.pass?.net?.ghost; // somebody else's go, played here from what their phone says
+    if (gh) { if (gh.n == null) ticks = Math.min(ticks, gh.cap); else if (gh.n >= 0 && ticks >= gh.n) { gh.shown = gh.n; letGo(holdStart + gh.n / TICKS_PER_MS); return; } gh.shown = ticks; }
     if (rest && ticks > 120) rest = null;
     if (gateTick >= 0 && ticks >= gateTick) { birdS = path.s[gateTick]; bonk(); return; }
     if (replay && ticks >= replay.n) { letGo(holdStart + replay.n / TICKS_PER_MS); return; }
@@ -4435,6 +4598,7 @@ window.__cluck = {
   get holdStart() { return holdStart; },
   get plankFrom() { return plankFrom; },
   get stop() { return stop; },
+  get path() { return path; },
   get at() { return birdS; },
   get band() { return band; },
   get big() { return big; },
