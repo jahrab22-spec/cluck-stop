@@ -959,6 +959,23 @@ function introduce() {
 
 /* ---------- input ---------- */
 
+/*
+ * Keep the screen on while a game is live. Phones dim and lock when nobody touches them, and somebody who is out of an online
+ * game is only watching the rest of it: the whole time a room is open, and during any game on screen. Let go otherwise.
+ */
+let wake = null, waking = false;
+async function keepAwake() {
+  if (!navigator.wakeLock) return;
+  const on = document.body.dataset.screen, want = !document.hidden && (!!room || on === 'play' || (on === 'over' && !!(run?.pack || duo || run?.pass || run?.race)));
+  if (want && !wake && !waking) {
+    waking = true;
+    try { const w = await navigator.wakeLock.request('screen'); wake = w; w.addEventListener('release', () => { if (wake === w) wake = null; }); } catch { /* low battery, or not allowed here */ }
+    waking = false;
+  } else if (!want && wake) { const w = wake; wake = null; w.release().catch(() => {}); }
+}
+setInterval(keepAwake, 2000);
+document.addEventListener('visibilitychange', keepAwake); // the phone lets go when the page is hidden: ask again on the way back
+
 const stamp = (e) => (Math.abs(e.timeStamp - performance.now()) < 1000 ? e.timeStamp : performance.now());
 
 function press(ts) {
