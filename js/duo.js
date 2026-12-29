@@ -2,8 +2,8 @@
 import { THREE } from './gfx.js';
 import { makeBird } from './birds.js';
 import { makeRng, hashString } from './rng.js';
-import { runPath, skidPath, judge, edgeCm, ticksToReach, TICKS_PER_MS, CM_PER_UNIT, isZero } from './physics.js';
-import { makeLedge, clashes, WORLD } from './levels.js';
+import { runPath, skidPath, judge, edgeCm, ticksToReach, stopPoint, TICKS_PER_MS, CM_PER_UNIT, isZero, springHeight, flightHeight, AIR_TICKS, PAD_HEIGHT, LOOP_R } from './physics.js';
+import { makeLedge, clashes, windows, WORLD } from './levels.js';
 import { BIOMES } from './world.js';
 import { isFresh } from './pieces.js';
 
@@ -18,6 +18,7 @@ export const laneZ = (k, n) => (n <= 2 ? (k ? Z : -Z) : (k - (n - 1) / 2) * (n =
 /** With more than two, the birds are a little smaller so that four fit side by side. */
 export const birdSize = (n) => (n <= 2 ? 1 : n === 3 ? 0.88 : 0.8);
 const damp = (a, b, r, dt) => a + (b - a) * (1 - Math.exp(-r * dt));
+const smooth = (x) => x * x * (3 - 2 * x);
 const gauss = (r = Math.random) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(6.2832 * r());
 /**
  * What can turn up in a duel: everything that every bird can share fairly at once. Left out: what moves on its own clock
@@ -34,7 +35,7 @@ export const CHAOS_POOL = [...combos(2), ...combos(3)];
 export const DUO_FLOORS = [[], ...MIX_POOL];
 export const CHAOS_FLOORS = CHAOS_POOL;
 /** Which floors a match deals. Plain: grass only, pure nerve (but the run and the plank still change). */
-export const FLOOR_MIXES = { mix: { name: 'Mixed', line: 'A new floor each round. Whoever did worst picks it.' }, chaos: { name: 'Chaos', line: 'Two or three floors at once, every round.' }, plain: { name: 'Plain', line: 'Just grass. Nothing to blame but your thumb.' } };
+export const FLOOR_MIXES = { mix: { name: 'Mixed', line: 'A new floor each round. Whoever did worst picks it.' }, chaos: { name: 'Chaos', line: 'Two or three floors at once, every round.' }, crazy: { name: 'Crazy', line: 'Trampolines, bouncy nets, portals and loops, every round.' }, plain: { name: 'Plain', line: 'Just grass. Nothing to blame but your thumb.' } };
 /* ---------- wild Chaos (fresh seeds only, protocol 7) ---------- */
 /**
  * Chaos on a match with a fresh seed deals set pieces made for a plank every lane shares, between the usual two-and-three
@@ -56,12 +57,36 @@ function wildDeck(seed) {
   return out;
 }
 /* ---------- end wild Chaos ---------- */
+/* ---------- Crazy floors (protocol 9) ---------- */
+/**
+ * Crazy: every round something that throws you about, on a plank every lane shares: trampolines, bouncy nets, portals and
+ * loops, sometimes with ice, wind, chilli or a hole in the plank, plus the wild Chaos set pieces. Every bird runs the same
+ * path, so the same timing still gives the same stop; each one is checked fair before it is dealt (duoLedge).
+ */
+export const AIRBORNE = ['spring', 'net', 'portal', 'loop'];
+export const CRAZY_POOL = [
+  ['spring'], ['spring', 'ice'], ['spring', 'water'], ['spring', 'wind'], ['spring', 'hill'], ['spring', 'chili'],
+  ['net'], ['net', 'wind'], ['net', 'hill'], ['net', 'chili'], ['net', 'gap', 'long'],
+  ['portal'], ['portal', 'ice'], ['portal', 'water'], ['portal', 'wind'], ['portal', 'crates'], ['portal', 'gap'], ['portal', 'chili'], ['portal', 'belt'],
+  ['loop'], ['loop', 'chili'], ['loop', 'gap'],
+  ['warp'], ['warp', 'ice'], ['boost', 'gap', 'long'], ['spring', 'hay'],
+];
+const airborne = (f) => f.some((x) => AIRBORNE.includes(x));
+/** What to do on each of the Crazy things, said on screen the first few times. */
+export const AIR_TIPS = {
+  spring: 'Trampoline: let go before it, or you fly off',
+  net: 'Net: hold on through it, let go in the air when the ring turns gold',
+  portal: 'Portal: in at the blue one, out at the orange one, just as fast',
+  loop: 'Loop: hold on to get round, let go on the way',
+};
+/* ---------- end Crazy floors ---------- */
 const keyOf = (f) => [...f].sort().join();
-const KNOWN = new Set([[], ...MIX_POOL, ...CHAOS_POOL, ...WILD_POOL].map(keyOf));
+const KNOWN = new Set([[], ...MIX_POOL, ...CHAOS_POOL, ...WILD_POOL, ...CRAZY_POOL].map(keyOf));
 export const knownFloor = (f) => Array.isArray(f) && f.every((x) => typeof x === 'string') && KNOWN.has(keyOf(f));
 
 const FLOORS = { water: ['Water', '#3fa8f0'], ice: ['Ice', '#c9f3ff'], mud: ['Mud', '#8d5732'], hill: ['Hills', '#4fa52a'], boost: ['Boost', '#27d3ff'], wind: ['Wind', '#dfe9f5'], belt: ['Belt', '#59607c'], chili: ['Chilli', '#ff5a1f'], crates: ['Crates', '#d9a05b'], gap: ['Broken plank', '#6b4424'],
-  warp: ['Wormhole', '#9a6bff'], hay: ['Haystack', '#f2cf63'], barrel: ['Barrel', '#d68c48'] }; // wild Chaos
+  warp: ['Wormhole', '#9a6bff'], hay: ['Haystack', '#f2cf63'], barrel: ['Barrel', '#d68c48'], // wild Chaos
+  spring: ['Trampoline', '#ff7a3d'], net: ['Bouncy net', '#ff62b8'], portal: ['Portals', '#4fb8ff'], loop: ['Loop', '#ffd21f'] }; // Crazy
 const shown = (list) => list.filter((f) => f !== 'long').map((f) => (f === 'gap' && list.includes('long') ? ['Long jump', '#4a2e18'] : FLOORS[f]));
 /** What a floor is called, and its colours for the card. */
 export const floorName = (list) => (list.length ? shown(list).map((f) => f[0]).join(' + ') : 'Grass');
@@ -69,7 +94,7 @@ export const floorColors = (list) => (list.length ? shown(list).map((f) => f[1])
 /** A match's own shuffled deck of floors. Cards are dealt from it in turn, so nothing comes round twice in a match. */
 function deckFor(seed, mix) {
   if (wild(seed, mix)) return wildDeck(seed);
-  const rng = makeRng(hashString(`${seed}/deck/${mix}`)), left = [...(mix === 'chaos' ? CHAOS_POOL : MIX_POOL)], out = [];
+  const rng = makeRng(hashString(`${seed}/deck/${mix}`)), left = [...(mix === 'chaos' ? CHAOS_POOL : mix === 'crazy' ? CRAZY_POOL : MIX_POOL)], out = [];
   while (left.length) out.push(...left.splice(rng.int(0, left.length - 1), 1));
   return out;
 }
@@ -87,7 +112,8 @@ export function floorCards(seed, round, had, mix = 'mix') {
  * The shape of a round's ledge, apart from its floor: how far you run, how fast, how big the plank is and where in the world
  * you are. Seeded by the match and the round, so every phone builds the same one from the plan it already shares.
  */
-export function duoShape(seed, round, decider = false) {
+export function duoShape(seed, round, decider = false, game = 'classic') {
+  if (game === 'stampede') return herdShape(seed, round);
   const rng = makeRng(hashString(`${seed}/shape${round}`));
   const level = decider ? rng.int(15, 24) : rng.int(4, Math.min(20, 11 + round * 2)); // speed and nerve
   const length = rng.pick([7, 8, 9.5, 11, 12.5, 14, 16]) + rng.range(0, 0.9); // the run-up
@@ -95,10 +121,33 @@ export function duoShape(seed, round, decider = false) {
   const world = rng.int(0, BIOMES.length - 1);
   return { level, length, size, world };
 }
+/**
+ * Stampede: one ledge after another, harder each time (faster, a smaller window to let go in), with a new world every
+ * HERD_WORLD ledges in an order of the match's own. The first two are big and gentle, to get everybody going.
+ */
+export const HERD_WORLD = 5;
+export function herdShape(seed, round) {
+  const rng = makeRng(hashString(`${seed}/herd${round}`)), worlds = makeRng(hashString(`${seed}/herd/worlds`)), order = BIOMES.map((_, k) => k);
+  for (let k = order.length - 1; k > 0; k--) { const j = worlds.int(0, k); [order[k], order[j]] = [order[j], order[k]]; }
+  const level = Math.min(44, 2 + Math.floor(round * 1.4) + rng.int(0, 2));
+  const length = rng.pick([7, 8, 9.5, 11, 12.5, 14]) + rng.range(0, 0.9);
+  const late = Math.max(0.55, 1 - 0.02 * Math.max(0, round - 28)); // once it is as fast as it gets, the plank shrinks a little every ledge, so a stampede always ends
+  const size = round < 2 ? 1.25 : rng.pick([0.8, 0.9, 1, 1, 1.15, 1.35]) * late;
+  return { level, length, size, world: order[Math.floor(round / HERD_WORLD) % order.length] };
+}
 /** A round's ledge: the same on every phone, for the same plan. */
-export function duoLedge({ seed, round, floor, decider }) {
-  const shape = duoShape(seed, round, decider);
-  return { ...makeLedge(`${seed}/duo${round}`, shape.level, { features: floor, length: shape.length, size: shape.size }), i: round * WORLD, world: shape.world, shape };
+export function duoLedge({ seed, round, floor, decider, game }) {
+  const shape = duoShape(seed, round, decider, game);
+  const build = (k) => ({ ...makeLedge(`${seed}/duo${round}${k ? `/${k}` : ''}`, shape.level, { features: floor, length: shape.length, size: shape.size }), i: round * WORLD, world: shape.world, shape });
+  if (!airborne(floor)) return build(0); // everything from before Crazy is built exactly as it always was
+  // Crazy: a few tries for one that is fair to every lane (later always further, room to land, a gold, holding on falls).
+  let best = null, most = -1;
+  for (let k = 0; k < 8; k++) {
+    const L = build(k), w = windows(L);
+    if (w.monotone && w.lastFalls && w.safeMs >= 55 && w.goldMs >= 14 && L.edge - L.cliff < 7.5) return L;
+    if (w.monotone && w.safeMs > most) { best = L; most = w.safeMs; }
+  }
+  return best ?? build(0);
 }
 /** A few words on what makes this round different, for the banner. */
 export function roundLine(L) {
@@ -165,6 +214,7 @@ export const GAMES = {
   classic: { name: 'Classic', line: 'Closest to the edge wins the round.' },
   bullseye: { name: 'Bullseye', line: 'A gold line on the plank, somewhere new each round. Closest to it wins, short or long.' },
   knockout: { name: 'Knockout', line: 'Worst bird each round is out. Last bird standing wins.' },
+  stampede: { name: 'Stampede', line: 'Endless ledges, everyone on the same plank at once, harder every time. Fall and you lose a heart. Last bird standing wins.' },
 };
 /** A game that this version knows, or Classic. */
 export const gameOf = (g) => (Object.hasOwn(GAMES, g) ? g : 'classic');
@@ -234,6 +284,39 @@ export function knownKo(list, n = 4) {
 }
 /** How good a computer bird is, by lane: a little different each, so three of them never move as one. Smaller is steadier. */
 export const BOT_SKILL = [1, 1, 1.3, 0.8];
+/* ---------- Stampede: endless ledges, every bird on the same plank ---------- */
+/** Hearts each bird starts with. Fall, stop short or never let go: one less. A gold stop wins one back, up to this many. */
+export const HEARTS = 3;
+/** Points for a stop: on the plank 1, on the gold 2, and 1 more for the closest of the round. */
+export const HERD_POINTS = { safe: 1, perfect: 2, closest: 1 };
+/**
+ * Who has won a Stampede, or -1 while it goes on. out: who is out (out of hearts, or gone). It ends when one bird is left,
+ * or when no person is left in (the computer birds don't play on for nobody): then the best of those left on points. If
+ * the last ones all go out on the same ledge, the most points of them wins; level on points, whoever did best on that
+ * ledge, which is the later of them in ko (they go in worst first).
+ */
+export function stampedeChampion(wins, ko, out, bots = []) {
+  const n = wins.length, live = Array.from({ length: n }, (_, k) => k).filter((k) => !out[k]), people = live.filter((k) => !bots.includes(k));
+  if (live.length > 1 && people.length) return -1;
+  const top = (list) => list.reduce((b, k) => (b < 0 || wins[k] > wins[b] ? k : b), -1);
+  if (live.length) return top(live);
+  if (!ko.length) return -1;
+  const last = Math.max(...ko.map((o) => o.round));
+  return top(ko.filter((o) => o.round === last).map((o) => o.k).reverse()); // the best of that ledge first
+}
+/**
+ * The Stampede podium: the winner, then anybody else still in by points, then the rest in the order they went out, the
+ * last one out first (and the best of a ledge first). Each row carries its points and the ledge it went out on.
+ */
+export function stampedeStandings(champion, wins, ko, n) {
+  const order = [champion], gone = [...ko].reverse().map((o) => o.k);
+  const still = Array.from({ length: n }, (_, k) => k).filter((k) => k !== champion && !gone.includes(k)).sort((a, b) => wins[b] - wins[a]);
+  for (const k of [...still, ...gone]) if (k >= 0 && !order.includes(k)) order.push(k);
+  return order.filter((k) => k >= 0).map((k, i) => ({ k, out: false, place: i + 1, round: ko.find((o) => o.k === k)?.round ?? -1, pts: wins[k] }));
+}
+/** Hearts from another phone, checked: one per lane, 0 to HEARTS. */
+export const knownHearts = (list, n) => Array.from({ length: n }, (_, k) => (Array.isArray(list) && Number.isInteger(list[k]) ? Math.max(0, Math.min(HEARTS, list[k])) : HEARTS));
+/* ---------- end Stampede ---------- */
 /** A gold line across the plank, for Bullseye. Gold, wider and brighter than anybody's flag, with a target on a post at the far side. */
 export function makeTarget() {
   const g = new THREE.Group(), gold = new THREE.MeshBasicMaterial({ color: '#ffd21f' }), ink = new THREE.MeshBasicMaterial({ color: '#2a1a3a' });
@@ -290,7 +373,7 @@ export function makeDuo(g) {
   const rings = SIDES.slice(0, n).map((s) => { const r = makeRing(s.color); r.scale.setScalar(n <= 2 ? 1 : n === 3 ? 0.85 : 0.64); g.scene.add(r); return r; });
   const wins = [...(g.wins ?? Array(n).fill(0))], held = Array(n).fill(false), out = Array.from({ length: n }, (_, k) => !!g.out?.[k] && k !== me), flags = [];
   let film = null; // a close round, played again in slow motion before the next one (filmOf)
-  let p = [], phase = 'wait', clock = 0, t0 = 0, path = null, rate = 1, said = 0, aim = 0, goAt = 0, now0 = 0, won = -1, picker = -1, cards = [], chosen = -1, early = [], runEarly = [], pickEarly = null, hotSaid = false;
+  let p = [], phase = 'wait', clock = 0, t0 = 0, path = null, rate = 1, said = 0, told = {}, aim = 0, goAt = 0, now0 = 0, won = -1, picker = -1, cards = [], chosen = -1, early = [], runEarly = [], pickEarly = null, hotSaid = false;
   const L = () => g.cur().ledge, round = () => g.plan().round, mix = () => g.plan().mix ?? 'mix';
   // The game. Bullseye: a gold line to stop on (target: a stop at the toes). Knockout: the worst goes out (koList, in order),
   // you too, after which you watch. Against the computer every lane but yours is a computer bird (bots).
@@ -300,6 +383,12 @@ export function makeDuo(g) {
   // Online, the host can fill empty seats with computer birds (g.bots): every phone plays them alike, from the match seed, with no messages.
   const bots = g.robot ? Array.from({ length: n - 1 }, (_, i) => i + 1) : (g.bots ?? []).filter((k, i, a) => Number.isInteger(k) && k > 0 && k < n && k !== me && a.indexOf(k) === i), koed = (k) => koList.some((o) => o.k === k);
   for (const o of koList) out[o.k] = true;
+  // Stampede: endless ledges, hearts instead of a knock-out every round. Who is out goes in koList as in a Knockout.
+  const stamp = game === 'stampede', hp = knownHearts(g.hp, n);
+  for (const o of koList) hp[o.k] = 0;
+  const people = () => Array.from({ length: n }, (_, k) => k).filter((k) => !bots.includes(k));
+  // Crazy: where you'd land if you let go now, while you're in the air off a net (one ring per bird held on this phone).
+  const aims = [];
   const heel = () => Math.min(...birds.map((b) => b.heelBack?.() ?? 0)); // one length for every lane, as the photo finish has it
   const tgt = bull ? makeTarget() : null;
   if (tgt) g.scene.add(tgt);
@@ -318,10 +407,10 @@ export function makeDuo(g) {
     p = birds.map((_, k) => ({ st: out[k] ? 'out' : 'wait', s: 0, v: 0, n: 0, at: 0, skid: null, stop: 0, verdict: '', off: 0, fx: 0, fy: 0, vy: 0, step: 0, spin: 0, hot: false }));
     birds.forEach((b, k) => { b.root.visible = !out[k]; b.root.rotation.set(0, 0, 0); });
     if (g.cur().chili) g.cur().chili.visible = true;
-    phase = 'wait'; clock = 0; rate = 1; said = 0; runEarly = []; hotSaid = false;
+    phase = 'wait'; clock = 0; rate = 1; said = 0; told = {}; runEarly = []; hotSaid = false;
     if (bots.length) { aim = []; for (const b of bots) { // it means to stop close (or on the line), and is only as steady as you make it
       const r = makeRng(hashString(`${g.plan().seed}/bot${round()}/${b}`)).next, best = Math.max(0, ...wins.filter((_, k) => !bots.includes(k)));
-      const want = 0.1 + Math.abs(gauss(r)) * 0.32, steady = 34 - 7 * Math.min(3, best);
+      const want = 0.1 + Math.abs(gauss(r)) * 0.32, steady = stamp ? 22 + 0.6 * Math.max(0, round() - 15) : 34 - 7 * Math.min(3, best); // a Stampede gets harder by itself, for computer birds too
       aim[b] = Math.max(60, ticksToReach(L(), path, bull ? target + gauss(r) * 0.03 : L().edge - want) + gauss(r) * steady * BOT_SKILL[b] * TICKS_PER_MS);
     } }
     show();
@@ -337,15 +426,84 @@ export function makeDuo(g) {
       d.style.setProperty('--p', SIDES[k].color);
       d.classList.toggle('down', held[k]);
       d.classList.toggle('away', out[k]);
-      d.children[0].textContent = isKo ? (out[k] ? 'OUT' : 'IN') : wins[k];
+      d.children[0].textContent = isKo ? (out[k] ? 'OUT' : 'IN') : stamp && out[k] ? 'OUT' : wins[k];
       d.children[1].textContent = out[k] ? (koed(k) ? 'Out' : 'Away') : phase !== 'wait' ? (g.robot ? 'You' : far ? (k === me ? 'You' : n === 2 ? 'Them' : name(k)) : SIDES[k].name) : held[k] ? 'Ready!' : g.robot ? 'Hold to start' : mine(k) ? 'Hold' : n > 2 ? name(k) : 'Not ready';
       d.classList.toggle('them', !mine(k));
       let pips = d.querySelector('.pips');
       if (!pips) { pips = document.createElement('span'); pips.className = 'pips'; d.append(pips); }
-      if (pips.childElementCount !== to) pips.replaceChildren(...Array.from({ length: to }, () => document.createElement('i')));
-      [...pips.children].forEach((x, i) => x.classList.toggle('on', i < wins[k]));
-      pips.hidden = to < 2 || to > 7 || isKo;
+      const many = stamp ? HEARTS : to, lit = stamp ? hp[k] : wins[k]; // Stampede: hearts left
+      if (pips.childElementCount !== many) pips.replaceChildren(...Array.from({ length: many }, () => document.createElement('i')));
+      [...pips.children].forEach((x, i) => x.classList.toggle('on', i < lit));
+      pips.classList.toggle('hearts', stamp);
+      pips.hidden = stamp ? false : to < 2 || to > 7 || isKo;
     });
+  }
+  /** Up in the air off a net at tick n of the run: past the end of the plank is not yet a fall (you can still slam down). */
+  const aloft = (n) => L().net != null && path.air[n] > 0 && path.s[n] < L().edge + 1.3;
+  /**
+   * How a bird sits off the boards: up off a trampoline or a net (with a somersault off the net), slamming back down,
+   * stepping up onto the net, or round a loop. From the same paths everybody shares, so it looks the same on every phone.
+   */
+  function lift(q, at) {
+    const led = L(), none = { y: 0, flip: 0, arc: 0, air: 0 };
+    let air = 0, arc = 0;
+    if (q.st === 'run') { air = path.air[at] ?? 0; arc = path.arc[at] ?? 0; }
+    else if (q.st === 'skid' && q.skid) {
+      const i = Math.min(q.skid.s.length - 1, Math.floor(q.at));
+      if (q.skid.slam && i < q.skid.slam) { const f = i / q.skid.slam; return { ...none, y: q.skid.from * (1 - f * f), air: 1, slam: true }; }
+      air = q.skid.air[i] ?? 0; arc = q.skid.arc[i] ?? 0;
+    } else if (q.st !== 'wait' && q.st !== 'stop') return none;
+    if (arc > 0 && led.loop) return { ...none, arc };
+    if (air > 0) return led.net != null ? { ...none, air, y: flightHeight(air), flip: -Math.PI * 4 * smooth(Math.min(1, (1 - air / AIR_TICKS) * 1.08)) } : { ...none, air, y: springHeight(air, q.v) };
+    if (led.net != null && q.s <= led.net + 1e-6) return { ...none, y: PAD_HEIGHT * smooth(Math.max(0, Math.min(1, (q.s - led.net + 0.6) / 0.5))) };
+    return none;
+  }
+  /** The moments of a bouncy ride, with a sound and a puff: off the trampoline or the net, round the loop, through a portal, down again. */
+  function bumps(q, k, up, was, c, zk) {
+    const led = L(), x = c.x + q.s;
+    const first = (what) => { const yes = !told[what]; told[what] = true; return yes; }, loud = (what) => first(what) || mine(k); // one of each sound a round, and always your own
+    if (up.air && !was.air && !up.slam) {
+      g.spring?.();
+      if (led.net != null) { if (first('pop net')) g.pop?.('Boiiing!', '', 'gold'); if (loud('net')) g.sound.twang?.(); g.fx.puff(c.x + led.net + 0.5, c.y + PAD_HEIGHT, zk, 6, '#ffffff', 0.9); }
+      else { if (first('pop spring')) g.pop?.('Boing!'); if (loud('spring')) g.sound.boing?.(); g.fx.puff(c.x + (led.spring ?? q.s), c.y, zk, 5, '#ffffff', 0.8); }
+      if (mine(k)) g.buzz('heavy');
+    } else if (!up.air && was.air) { // down again
+      if (was.slam || led.net != null) { if (loud('slam')) g.sound.slam?.(); g.fx.ring?.(x, c.y, 12, '#f0c48a', 0.7); if (mine(k)) g.buzz('heavy'); }
+      else { if (loud('land')) g.sound.land?.(); g.fx.dust(x, c.y, zk, 5, '#d9a368', 0.9); }
+    }
+    if (up.arc && !was.arc) { if (first('pop loop')) g.pop?.('Wheee!'); if (loud('loop')) g.sound.loop?.(); if (mine(k)) g.buzz('heavy'); }
+    if (led.portal && q.last < led.portal.a && q.s >= led.portal.b - 1e-6) { // through the portal
+      g.fx.puff(c.x + led.portal.a, c.y + 0.6, zk, 5, '#8fd6ff', 0.8); g.fx.puff(c.x + led.portal.b, c.y + 0.6, zk, 6, '#ffc067', 0.9);
+      if (q.st !== 'run' && loud('portal')) g.sound.portal?.(); // a run is heard by the lead bird's portal already
+      if (mine(k)) g.buzz('heavy');
+    }
+  }
+  /** Where a bird stands, from its spot along the ledge and how it sits off the boards. */
+  function place(b, q, k, c, up, extra = 0) {
+    const led = L(), zk = z(k), mid = 0.55 * birdSize(n);
+    if (up.arc && led.loop) { // feet on the inside of the track
+      const a = up.arc / LOOP_R, co = Math.cos(a), si = Math.sin(a);
+      b.root.position.set(c.x + led.loop.at + LOOP_R * si - 0.2 * co, c.y + LOOP_R * (1 - co) - 0.2 * si, zk);
+      b.root.rotation.z = a;
+      return true;
+    }
+    b.root.position.set(c.x + q.s - 0.2 + Math.sin(up.flip) * mid, c.y + c.height(Math.min(q.s, led.edge)) - (c.sag?.(q.s) ?? 0) + up.y + extra + mid * (1 - Math.cos(up.flip)), zk);
+    if (up.flip) { b.root.rotation.z = up.flip; return true; }
+    return false;
+  }
+  /** While you're up off a net and still holding, a ring where you'd come down if you let go now: gold when that's on the plank. */
+  function aimAt(k, q, up, at, c) {
+    let r = aims[k];
+    const show = L().net != null && q.st === 'run' && up.air > 0 && !up.slam && mine(k) && !bots.includes(k) && (!far || k === me);
+    if (!show) { if (r) r.visible = false; return; }
+    if (!r) { r = aims[k] = makeRing('#ffffff'); r.material.depthTest = false; r.renderOrder = 3; g.scene.add(r); }
+    const s = stopPoint(L(), path, at), end = judge(L(), s), on = end === 'safe' || end === 'perfect';
+    if (on && !r.userData.on) g.sound.ding?.();
+    r.userData.on = on;
+    r.visible = true;
+    r.material.color.set(on ? '#ffcf1f' : s > L().edge ? '#ff4b3e' : '#ffffff');
+    r.position.set(c.x + s - 0.1, c.y + (s < L().cliff ? c.height(s) : 0) + 0.04, z(k));
+    r.scale.setScalar((n <= 2 ? 1 : 0.7) * (on ? 1.25 : 1));
   }
   function drop(q, k, v) {
     q.st = 'fall'; q.verdict = 'fall'; q.fx = q.s; q.fy = 0; q.vy = 1.5; q.v = Math.min(4, v);
@@ -357,7 +515,7 @@ export function makeDuo(g) {
     q.n = Math.max(0, Math.min(path.s.length - 1, Math.round((ts - t0) * TICKS_PER_MS)));
     q.s = path.s[q.n];
     const say = bots.includes(k) ? null : far; // every phone plays the computer birds itself
-    if (q.s > L().edge) { q.s = L().edge; drop(q, k, path.v[q.n]); say?.send('r', round(), -1, 0, 'fall', k); return; }
+    if (q.s > L().edge && !aloft(q.n)) { q.s = L().edge; drop(q, k, path.v[q.n]); say?.send('r', round(), -1, 0, 'fall', k); return; }
     q.skid = skidPath(L(), q.s, path.v[q.n], path.air[q.n], path.arc[q.n]);
     q.stop = q.skid.s.at(-1);
     q.verdict = judge(L(), q.stop);
@@ -368,7 +526,7 @@ export function makeDuo(g) {
   function theyLetGo([, , at, stop, verdict], k) {
     const q = p[k];
     if (!q || q.st !== 'run' || !Number.isInteger(at) || at >= path.s.length) return;
-    if (at < 0 || path.s[at] > L().edge) { drop(q, k, path.v[path.s.findIndex((s) => s > L().edge)] ?? 3); return; }
+    if (at < 0 || (path.s[at] > L().edge && !aloft(at))) { drop(q, k, path.v[path.s.findIndex((s) => s > L().edge)] ?? 3); return; }
     q.n = at;
     q.skid = skidPath(L(), path.s[at], path.v[at], path.air[at], path.arc[at]);
     q.stop = q.skid.s.at(-1);
@@ -403,6 +561,7 @@ export function makeDuo(g) {
   function deal() {
     phase = 'pick'; clock = 0; chosen = -1;
     cards = floorCards(g.plan().seed, round(), g.plan().floor, mix());
+    if (stamp) { cards = cards.slice(0, 1); chosen = 0; clock = 9; return; } // a Stampede never stops to pick: on to the next ledge
     if (won < 0 || picker < 0 || mix() === 'plain') { chosen = 0; clock = 9; return; } // nobody lost, so chance decides
     g.cards(cards, picker, g.robot ? picker === 0 : mine(picker));
     if (pickEarly) { const [i, by] = pickEarly; pickEarly = null; choose(i, true, by); }
@@ -422,6 +581,7 @@ export function makeDuo(g) {
     phase = 'done'; clock = 0;
     ({ won, picker } = roundResult(cm, wins, out));
     if (isKo) { film = null; koScore(cm); return; }
+    if (stamp) { film = null; herdScore(cm); return; }
     const fmt = (c) => (c === Infinity ? '' : `${c < 10 ? c.toFixed(1) : Math.round(c)} cm`);
     p.forEach((q, k) => { if (cm[k] < Infinity && !q.flag) plant(q, k); });
     queueFilm(cm);
@@ -459,6 +619,42 @@ export function makeDuo(g) {
     g.banner(list === 'You' ? 'You\u2019re out!' : `${list} ${are ? 'are' : 'is'} out!`, '', left === 1 ? 'Last bird standing!' : `${best ? `${best} · ` : ''}${left} left`);
     document.getElementById('banner').style.color = SIDES[gone[0]].color;
     if (you) { g.sound.gasp(); g.buzz('lose'); } else if (g.robot || far) { g.sound.safe(); g.buzz('light'); } else g.sound.clunk();
+    show();
+  }
+  /**
+   * Stampede: no round is won or lost, it is about staying in. On the plank: a point, two on the gold, one more for the
+   * closest. Fall, stop short or never let go: a heart gone, and with none left you are out. A gold stop wins a heart back.
+   * Every phone works it out alike from the same stops.
+   */
+  function herdScore(cm) {
+    const bad = p.map((q) => koBad(L(), q)), hurt = [], healed = [], gone = [];
+    p.forEach((q, k) => {
+      if (out[k]) return;
+      if (cm[k] < Infinity) {
+        wins[k] += q.verdict === 'perfect' ? HERD_POINTS.perfect : HERD_POINTS.safe;
+        if (q.verdict === 'perfect' && hp[k] < HEARTS) { hp[k]++; healed.push(k); }
+        if (!q.flag) plant(q, k);
+      } else if (--hp[k] <= 0) gone.push(k); else hurt.push(k);
+    });
+    if (won >= 0) { wins[won] += HERD_POINTS.closest; p[won].won = true; g.fx.confetti(g.cur().x + p[won].stop, g.cur().y, z(won), 18); }
+    gone.sort((a, b) => wins[a] - wins[b] || bad[b] - bad[a]); // worst first, so the best of a ledge is last in the list
+    for (const k of gone) { hp[k] = 0; out[k] = true; held[k] = false; koList.push({ k, round: round() }); }
+    leaving = [...gone];
+    const left = out.filter((o) => !o).length, list = (ks) => { const w = ks.map(who); return w.length > 1 ? `${w.slice(0, -1).join(', ')} and ${w.at(-1)}` : w[0]; };
+    const are = (ks) => ks.length > 1 || who(ks[0]) === 'You' || who(ks[0]) === 'They';
+    const bits = [];
+    if (won >= 0) bits.push(`${who(won)} closest, +${HERD_POINTS.closest}`);
+    if (hurt.length) bits.push(`${list(hurt)} ${are(hurt) ? 'lose' : 'loses'} a heart`);
+    if (healed.length) bits.push(`${list(healed)}: gold, a heart back`);
+    const you = (ks) => ks.some((k) => mine(k) && (g.robot || far));
+    if (gone.length) {
+      const all = left === 0 || !people().some((k) => !out[k]);
+      g.banner(list(gone) === 'You' ? 'You\u2019re out!' : `${list(gone)} ${are(gone) ? 'are' : 'is'} out!`, '', all ? 'That\u2019s the end of the stampede' : left === 1 ? 'Last bird standing!' : `${bits.length ? `${bits[0]} · ` : ''}${left} left`);
+      document.getElementById('banner').style.color = SIDES[gone[0]].color;
+    } else if (won >= 0 && isZero(cm[won])) { g.banner(`${who(won)} hit ZERO!`, 'go', '0.0 cm, dead on the edge'); g.zero?.(won); }
+    else g.banner(won >= 0 ? `${who(won)} closest!` : cm.some((c) => c < Infinity) ? 'Safe!' : 'Ouch!', won >= 0 ? 'go' : '', bits.slice(won >= 0 ? 1 : 0).join(' · ') || (won >= 0 ? `+${HERD_POINTS.closest} for the closest` : 'Everybody lost a heart'));
+    if (won >= 0 && !gone.length) document.getElementById('banner').style.color = SIDES[won].color;
+    if (you(gone) || you(hurt)) { g.sound.gasp(); g.buzz('lose'); } else if (you(healed)) { g.sound.perfect(2); g.buzz('win'); } else if (won >= 0 && (g.robot || far ? mine(won) : true)) { g.sound.perfect(1); g.buzz('win'); } else g.sound.safe();
     show();
   }
   /** Knockout, every frame: the bird that went out goes in a puff, and once you are out the computer birds play on without you. */
@@ -567,7 +763,7 @@ export function makeDuo(g) {
   }
 
   return {
-    begin, wins, birds, held, out, n, to, robot: g.robot, far: !!far, me, hear, setOut, who, name, game, ko: koList, bots,
+    begin, wins, birds, held, out, n, to, robot: g.robot, far: !!far, me, hear, setOut, who, name, game, ko: koList, bots, hp,
     /** Bullseye: the gold line, as a stop at the toes, along the ledge. */
     get target() { return bull ? target : null; },
     /** Knockout: down to the last two, for the final. */
@@ -639,7 +835,7 @@ export function makeDuo(g) {
           const at = Math.min(path.s.length - 1, Math.max(0, Math.floor((now - t0) * TICKS_PER_MS)));
           q.step += path.s[at] - q.s; q.s = path.s[at]; q.v = path.v[at]; pose = 'run';
           if (q.step > 0.75) { q.step = 0; g.sound.step(q.v, q.s > led.cliff); g.fx.dust(c.x + q.s - 0.3, c.y + c.height(q.s), zk, 1, c.biome.top[0], 0.8); }
-          if (q.s > led.edge) { if (mine(k)) { drop(q, k, q.v); far?.send('r', round(), -1, 0, 'fall', k); } else { q.s = led.edge; q.v = 0.6; pose = 'teeter'; } } // is it over? Their phone knows
+          if (q.s > led.edge && !aloft(at)) { if (mine(k)) { drop(q, k, q.v); far?.send('r', round(), -1, 0, 'fall', k); } else { q.s = led.edge; q.v = 0.6; pose = 'teeter'; } } // is it over? Their phone knows
         } else if (q.st === 'skid') {
           q.at += dt * rate * 480;
           const at = Math.min(q.skid.s.length - 1, Math.floor(q.at));
@@ -667,21 +863,26 @@ export function makeDuo(g) {
           if (q.fy < -10 && b.root.visible) { b.root.visible = false; g.sound.poof(); g.fx.puff(c.x + q.fx, c.y - 9.5, zk, 12, '#ffffff', 2); }
           b.update(dt, time, 'panic', 0);
         } else {
-          const hop = led.gap && (q.st === 'run' || q.st === 'skid') && q.s > led.gap.a && q.s < led.gap.b ? Math.sin((Math.PI * (q.s - led.gap.a)) / (led.gap.b - led.gap.a)) * 0.32 : 0; // a hop over the hole
-          b.root.position.set(c.x + q.s - 0.2, c.y + c.height(q.s) - (c.sag?.(q.s) ?? 0) + hop, zk); // down with the boards as they bend
-          b.root.rotation.z = damp(b.root.rotation.z, q.s < led.cliff ? Math.atan((c.height(q.s + 0.05) - c.height(q.s - 0.05)) / 0.1) : 0, 20, dt);
-          b.update(dt, time, pose, q.v);
+          const at = q.st === 'run' ? Math.min(path.s.length - 1, Math.max(0, Math.floor((now - t0) * TICKS_PER_MS))) : 0;
+          const up = lift(q, at), was = q.up ?? up;
+          bumps(q, k, up, was, c, zk);
+          q.up = up; q.last = q.s;
+          const hop = !up.air && led.gap && (q.st === 'run' || q.st === 'skid') && q.s > led.gap.a && q.s < led.gap.b ? Math.sin((Math.PI * (q.s - led.gap.a)) / (led.gap.b - led.gap.a)) * 0.32 : 0; // a hop over the hole
+          // down with the boards as they bend; up off a trampoline or a net; round a loop
+          if (!place(b, q, k, c, up, hop)) b.root.rotation.z = damp(b.root.rotation.z, q.s < led.cliff ? Math.atan((c.height(q.s + 0.05) - c.height(q.s - 0.05)) / 0.1) : 0, 20, dt);
+          aimAt(k, q, up, at, c);
+          b.update(dt, time, up.air && !up.slam ? 'air' : up.slam ? 'panic' : pose, q.v);
           if (!lead || q.s > lead.s) lead = q;
         }
-        rings[k].visible = q.st !== 'fall';
+        rings[k].visible = q.st !== 'fall' && !q.up?.arc && !(q.up?.y > 0.6);
         rings[k].position.set(c.x + q.s - 0.2, c.y + c.height(Math.min(q.s, led.edge)) - (c.sag?.(Math.min(q.s, led.edge)) ?? 0) + 0.03, zk);
       });
       g.screech(rub * 0.8);
       if (lead && phase === 'run') g.contraptions(lead.s, lead.v, dt * rate);
       if (phase === 'run' && p.every((q) => q.st === 'stop' || q.st === 'out' || (q.st === 'fall' && q.fy < -2.5))) score();
       if (tgt) { const at = target - heel(); tgt.position.set(c.x + at, c.y + (c.top?.(at) ?? 0), 0); tgt.rotation.z = c.tilt?.(at) ?? 0; } // on the boards as they bend
-      if (isKo) koStep();
-      if (phase === 'done' && clock > 2.3 && !film) { const champion = isKo ? lastStanding(out) : championOf(wins, to); if (champion >= 0) { phase = 'over'; g.over(champion, wins); } else deal(); }
+      if (isKo || stamp) koStep();
+      if (phase === 'done' && clock > 2.3 && !film) { const champion = isKo ? lastStanding(out) : stamp ? stampedeChampion(wins, koList, out, bots) : championOf(wins, to); if (champion >= 0) { phase = 'over'; g.over(champion, wins); } else deal(); }
       return lead?.s ?? 0;
     },
     dispose() {
@@ -691,6 +892,7 @@ export function makeDuo(g) {
       g.scene.remove(...rings);
       for (const r of rings) { r.geometry.dispose(); r.material.dispose(); }
       for (const f of flags) { g.scene.remove(f); f.userData.free(); }
+      for (const r of aims) if (r) { g.scene.remove(r); r.geometry.dispose(); r.material.dispose(); }
       if (tgt) { g.scene.remove(tgt); tgt.userData.free(); }
       g.bird.root.position.z = 0;
       g.bird.root.visible = true;

@@ -19,7 +19,7 @@ import { fillCourses, openMaker, keepCourse, markCourse, courseStars, showNext }
 import { freshSeed, PIECES } from './pieces.js'; // set pieces: fresh Hard seeds only
 import { makeDuo, makeFlag, laneZ, SIDES, DUO_FLOORS, DUO_WINS, floorName, floorColors, isDecider, floorCards, firstFloor, duoLedge as duoLedgeOf, roundLine, championOf, knownFloor, MATCH_LENGTHS, FLOOR_MIXES, MAX_PLAYERS } from './duo.js';
 import { setupOf, bindSetup, describe, podiumHtml, lobbyHtml } from './lobby.js';
-import { gameOf, knownKo, koStandings, lastStanding } from './duo.js';
+import { gameOf, knownKo, koStandings, lastStanding, stampedeChampion, stampedeStandings, knownHearts, AIR_TIPS, AIRBORNE, HEARTS, HERD_WORLD } from './duo.js';
 import { gameLine } from './lobby.js';
 import { botRun, botAt, freshBird, rankPack, packWinner, leaderOf, toWin, readBird, causeOf, CAUSES, paceOf } from './pack.js';
 import { makeRoom, warmUp, readCode, parseJoin, joinHash } from './net.js';
@@ -2823,7 +2823,8 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
   duck(1);
   if (!far) { const s = setupOf(store), seed = newSeed(); duoPlan = { round: 0, floor: firstFloor(seed, s.mix), seed, decider: false, to: s.to, mix: s.mix }; }
   duoPlan.game = gameOf(far ? duoPlan.game : setupOf(store).game);
-  if (robot && !far && duoPlan.game === 'knockout') seats = 4; // a knockout against the computer: you and three computer birds
+  if (!far && duoPlan.game === 'stampede' && duoPlan.mix !== 'crazy') duoPlan.floor = []; // a Stampede starts on plain grass, to get going
+  if (robot && !far && (duoPlan.game === 'knockout' || duoPlan.game === 'stampede')) seats = 4; // against the computer: you and three computer birds
   else if (!robot && !far && seats === 2) seats = setupOf(store).seats; // on this phone: a strip of the screen each, up to four
   const { seed } = duoPlan, to = duoPlan.to ?? DUO_WINS;
   document.body.classList.remove('picking');
@@ -2835,13 +2836,13 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
     scene, cur: () => cur, sound, screech, buzz, fx, pop, banner, toast, pads: $('pads'), bird, robot, contraptions, pace: () => finish.pace, beating: () => finish.beating,
     bots: far?.bots, others: far ? far.birds : [null, ...crew(seats).slice(1)], names: far?.names, n: far?.n ?? seats, to, out: far?.out,
     plan: () => duoPlan, wins: far?.wins, cards: showCards, chosen: pickCard, react, filmStart: startDuelFilm, filmEnd: endDuelFilm, zero: () => { sound.zero(); flashZero(); },
-    game: duoPlan.game, ko: far?.ko, koRule: far ? duoPlan.koRule : 2,
+    game: duoPlan.game, ko: far?.ko, koRule: far ? duoPlan.koRule : 2, hp: far?.hp, spring: () => cur.spring?.(),
     far: far && { me: far.me, host: room.host, send: room.send, here: room.here, get rtt() { return room?.rtt ?? 0; } },
     next(floor, by) {
       document.body.classList.remove('picking');
       const d = duo;
       duo = null; // keep it through the change of ledge
-      duoPlan = { ...duoPlan, round: duoPlan.round + 1, floor, decider: d.game === 'knockout' ? d.final : isDecider(d.wins, to, d.out) };
+      duoPlan = { ...duoPlan, round: duoPlan.round + 1, floor, decider: d.game === 'knockout' ? d.final : d.game === 'stampede' ? false : isDecider(d.wins, to, d.out) };
       beginRun('duo', { seed });
       duo = d;
       d.begin();
@@ -2851,11 +2852,14 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
         const left = d.out.filter((o) => !o).length;
         banner(d.n === 2 ? 'Sudden death!' : d.final ? 'Final!' : `${left} birds left`, 'intro', d.final ? `${floorName(floor)}, the last two, and a shorter plank` : `${floorName(floor)} · the worst bird is out`);
       }
+      if (d.game === 'stampede') herdBanner(d, floor);
+      teachAir(floor);
       if (far && room?.host) welcomeBack();
     },
     over(champion, wins) {
       if (far) { farOver(champion, wins); return; }
       if (duoPlan.game === 'knockout') { koOver(champion, robot); return; }
+      if (duoPlan.game === 'stampede') { herdOver(champion, robot); return; }
       const name = robot ? (champion ? 'The computer wins' : 'You win!') : `${SIDES[champion].name} wins!`;
       finishParty(name, champion || !robot ? `First to ${to}.` : 'It wants a rematch.', `<div class="num">${wins[0]} : ${wins[1]}</div>`, [], () => startDuo(robot));
     },
@@ -2864,12 +2868,46 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
   const how = to === 1 ? 'One round, winner takes all' : `First to ${to}`, floor = duoPlan.floor.length ? floorName(duoPlan.floor) : '';
   if (far) banner(`You are ${SIDES[far.me].name}`, 'intro', `${floor || 'Grass'} · ${how}`);
   else banner(floor || (robot ? 'You against it' : 'One side each'), 'intro', `${robot ? 'Hold, wait for GO, let go' : `${duo.n > 2 ? 'Everyone' : 'Both'} hold, wait for GO, let go`}. ${how}`);
-  if (duoPlan.game !== 'classic') { // a new game says what it is about, every time it starts
+  if (duoPlan.game === 'stampede') { // endless: hearts, not wins
+    const title = 'Stampede!', line = `${robot ? 'You and 3 computer birds. ' : ''}${HEARTS} hearts each. Fall or stop short: lose one`;
+    banner(far ? `You are ${SIDES[far.me].name}` : title, 'intro', far ? `Stampede · ${line}` : `${line}. Gold wins one back`);
+  } else if (duoPlan.game !== 'classic') { // a new game says what it is about, every time it starts
     const ko = duoPlan.game === 'knockout', sudden = ko && duo.n === 2, title = !ko ? 'Bullseye!' : sudden ? 'Sudden death!' : 'Knockout!';
     const line = !ko ? 'Stop on the gold line. Short or long, closest to it wins' : sudden ? 'One round, closest wins it all' : `${robot ? 'You and 3 computer birds. ' : ''}Worst bird each round is out`;
     banner(far ? `You are ${SIDES[far.me].name}` : title, 'intro', far ? `${title.slice(0, -1)} · ${line}` : `${line}. ${!ko ? how : 'Last bird standing wins'}`);
   }
   if (far) $('banner').style.color = SIDES[far.me].color;
+  teachAir(duoPlan.floor);
+}
+/**
+ * Crazy floors: what to do on a trampoline, a net, a portal or a loop, said at the bottom the first three times each one
+ * turns up in a duel, so nobody has to work it out mid-air.
+ */
+function teachAir(floor) {
+  const kind = (floor ?? []).find((f) => AIRBORNE.includes(f) && (store.airTips?.[f] ?? 0) < 3);
+  if (!kind) return;
+  store.airTips = { ...(store.airTips ?? {}), [kind]: (store.airTips?.[kind] ?? 0) + 1 };
+  save();
+  setTimeout(() => { if (duo && document.body.dataset.screen === 'play') toast(AIR_TIPS[kind]); }, 1300);
+}
+/** A Stampede's next ledge: which one, how many are left, and a cheer every ten. A new world every few ledges says so. */
+function herdBanner(d, floor) {
+  const at = duoPlan.round + 1, left = d.out.filter((o) => !o).length, place = duoPlan.round % HERD_WORLD === 0 ? `${cur.biome?.name ?? 'A new world'} · ` : '';
+  banner(at % 10 === 0 ? `Ledge ${at}!` : `Ledge ${at}`, 'intro', `${place}${floor.length ? floorName(floor) : 'Grass'} · ${left} ${left === 1 ? 'bird' : 'birds'} left`);
+  if (at % 10 === 0) { sound.goal?.(); fx.confetti(cur.x + cur.ledge.cliff, cur.y + 1, 0, 30); }
+}
+/**
+ * The end of a Stampede on this phone. Against the computer it ends when you are out: how far you got, your best, and who
+ * was still going. With friends on this phone, the last bird standing.
+ */
+function herdOver(champion, robot) {
+  const n = duo.n, rows = stampedeStandings(champion, duo.wins, duo.ko, n), names = SIDES.slice(0, n).map((s) => s.name);
+  if (!robot) { finishParty(`${SIDES[champion].name} wins!`, `Last bird standing, on ledge ${duoPlan.round + 1}.`, podiumHtml(duo.wins, names, [], -1, rows), [], () => startDuo(false)); return; }
+  const mine = duo.ko.find((o) => o.k === 0), cleared = mine ? mine.round : duoPlan.round + 1, best = store.herdBest ?? 0, fresh = cleared > best;
+  if (fresh) { store.herdBest = cleared; save(); }
+  const title = champion === 0 ? 'You win!' : `Out on ledge ${cleared + 1}`;
+  const why = `${cleared} ${cleared === 1 ? 'ledge' : 'ledges'}, ${duo.wins[0]} points. ${fresh ? (best ? 'New best!' : 'Your first best. Beat it!') : `Your best: ${best} ledges.`}`;
+  finishParty(title, why, podiumHtml(duo.wins, names, [], 0, rows), [], () => startDuo(true));
 }
 /** The end of a Knockout on this phone: the last bird standing, then everybody in the order they went out, last one out second. */
 function koOver(champion, robot) {
@@ -2945,7 +2983,7 @@ REACTIONS.forEach((r, i) => {
 // The phone that invites is the host. Every guest talks to it, and it passes on what each one does to the others.
 // seats: the host's list of who is in, the host first: { who, slot, bird, name, ver, away, back, gone }. slot: their lane.
 // match: { n, to, mix } once a duel has begun, until the room closes.
-const PROTOCOL = 8; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout). 5: computer birds online. 6: Turns. 7: wild Chaos and the new courses. 8: Endless online
+const PROTOCOL = 9; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout). 5: computer birds online. 6: Turns. 7: wild Chaos and the new courses. 8: Endless online. 9: Stampede and Crazy floors
 const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or Turns) message says whose it is
 /**
  * What this copy of the game can do beyond its PROTOCOL number, said after it in 'b' (an older game sends nothing there, and
@@ -3154,7 +3192,7 @@ function fromFriend(m, who) {
     }
     if (onlineKind !== 'duel') { if (!run?.race) askRace(onlineKind); return; }
     const set = setupOf(store);
-    if ((!s.ver && (room.seats > 2 || set.to !== DUO_WINS || set.mix !== 'mix')) || (s.ver < 4 && set.game !== 'classic') || (s.ver < 6 && set.game === 'turns') || (s.ver < 8 && set.game === 'endless') || (s.ver < 7 && set.mix === 'chaos' && set.game !== 'turns')) { // an older game only knows a two-bird duel to 3, or only Classic, or not the newer games and wild Chaos floors
+    if ((!s.ver && (room.seats > 2 || set.to !== DUO_WINS || set.mix !== 'mix')) || (s.ver < 4 && set.game !== 'classic') || (s.ver < 6 && set.game === 'turns') || (s.ver < 8 && set.game === 'endless') || (s.ver < 7 && set.mix === 'chaos' && set.game !== 'turns') || (s.ver < 9 && (set.game === 'stampede' || (set.mix === 'crazy' && !['turns', 'endless'].includes(set.game))))) { // an older game only knows a two-bird duel to 3, or only Classic, or not the newer games and wild Chaos floors
       room.sendTo(who, 'v');
       seats.splice(seats.indexOf(s), 1);
       setTimeout(() => room?.drop(who), 400);
@@ -3185,7 +3223,7 @@ function fromFriend(m, who) {
     const i = info && typeof info === 'object' && !Array.isArray(info) ? info : {}; // an older host sends none: two birds, first to 3
     const n = Number.isInteger(i.n) && i.n >= 2 && i.n <= MAX_PLAYERS ? i.n : 2, to = MATCH_LENGTHS.includes(i.to) ? i.to : DUO_WINS, mix = FLOOR_MIXES[i.mix] ? i.mix : 'mix';
     const you = Number.isInteger(i.you) && i.you >= 1 && i.you < n ? i.you : 1, wins = Array.isArray(i.wins) ? i.wins : [w0, w1];
-    if (typeof seed !== 'string' || !/^[a-z0-9]{1,12}$/.test(seed) || !Number.isInteger(round) || round < 0 || round > 500 || wins.length !== n || !wins.every((w) => Number.isInteger(w) && w >= 0 && w <= to)) return;
+    if (typeof seed !== 'string' || !/^[a-z0-9]{1,12}$/.test(seed) || !Number.isInteger(round) || round < 0 || round > 500 || wins.length !== n || !wins.every((w) => Number.isInteger(w) && w >= 0 && w <= (i.game === 'stampede' ? 5000 : to))) return;
     const each = (a, f) => Array.from({ length: n }, (_, k) => f(Array.isArray(a) ? a[k] : undefined, k));
     const birds = each(i.birds, (b, k) => (FLOCK.some((q) => q.id === b) ? b : k === 0 ? theirBird : k === you ? store.bird : 'hen'));
     const names = each(i.names, (s, k) => cleanName(s) ?? (k === 0 ? hostName : null) ?? SIDES[k].name);
@@ -3194,7 +3232,7 @@ function fromFriend(m, who) {
     const L = known && duoLedge(), sh = Array.isArray(i.shape) ? i.shape : null; // an older host sends no shape: the edge has to do
     if (!known || Math.abs(L.edge - edge) > 0.01 || (sh && (Math.abs(L.cliff - sh[0]) > 0.01 || L.world !== sh[1]))) { room.send('v'); endVersions(); return; }
     const bots = (Array.isArray(i.bots) ? i.bots : []).filter((k, j, a) => Number.isInteger(k) && k > 0 && k < n && k !== you && a.indexOf(k) === j); // an older host has none
-    farMatch(wins, { n, you, birds, names, out: each(i.out, (o, k) => !!o && k !== you), ko: duoPlan.game === 'knockout' ? knownKo(i.ko, n) : [], bots });
+    farMatch(wins, { n, you, birds, names, out: each(i.out, (o, k) => !!o && k !== you), ko: duoPlan.game === 'knockout' || duoPlan.game === 'stampede' ? knownKo(i.ko, n) : [], hp: duoPlan.game === 'stampede' ? knownHearts(i.hp, n) : null, bots });
   } else if (kind === 'tp' && !room.host) { // Turns: the courses, and who goes when
     const i = x[0] && typeof x[0] === 'object' && !Array.isArray(x[0]) ? x[0] : {};
     const n = Number.isInteger(i.n) && i.n >= 2 && i.n <= MAX_PLAYERS ? i.n : 0, you = Number.isInteger(i.you) && i.you >= 1 && i.you < n ? i.you : -1;
@@ -3244,10 +3282,10 @@ function fromFriend(m, who) {
 }
 function endVersions() { goHome(); screen('online'); onlineCard(...ENDED.versions, ['n-again']); }
 /** The host: tell one guest what is being played, and where they stand. */
-function sendPlan(s, wins, out, ko = duo?.ko ?? []) {
+function sendPlan(s, wins, out, ko = duo?.ko ?? [], hp = duo?.hp ?? null) {
   const p = duoPlan, bots = seats.filter((q) => q.bot).map((q) => q.slot);
   room.sendTo(s.who, 's', p.seed, p.round, p.floor, wins[0], wins[1] ?? 0, p.decider, duoLedge().edge,
-    { n: match.n, you: s.slot, to: p.to, mix: p.mix, game: p.game, koRule: p.koRule ?? 1, ko: ko.map((o) => [o.k, o.round]), wins, out, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots, shape: [duoLedge().cliff, duoLedge().world] });
+    { n: match.n, you: s.slot, to: p.to, mix: p.mix, game: p.game, koRule: p.koRule ?? 1, ko: ko.map((o) => [o.k, o.round]), wins, out, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots, shape: [duoLedge().cliff, duoLedge().world], ...(hp ? { hp } : {}) });
 }
 /** The phone that invited says what is played. fresh: a new match, with everybody who is still here. */
 function hostMatch(fresh, fill = false) {
@@ -3258,7 +3296,7 @@ function hostMatch(fresh, fill = false) {
     seats.forEach((s, k) => { s.slot = k; s.away = s.back = false; });
     if (seats.length < 2) return;
     match = { n: seats.length, to: set.to, mix: set.mix, wins: null };
-    duoPlan = { round: 0, floor: firstFloor(seed, set.mix), seed, decider: false, to: set.to, mix: set.mix };
+    duoPlan = { round: 0, floor: set.game === 'stampede' && set.mix !== 'crazy' ? [] : firstFloor(seed, set.mix), seed, decider: false, to: set.to, mix: set.mix };
     duoPlan.game = set.game;
     duoPlan.koRule = seats.every((s) => s.slot === 0 || s.bot || s.can?.includes('ko2')) ? 2 : 1; // the new Knockout rule only if every phone knows it
   }
@@ -3267,12 +3305,15 @@ function hostMatch(fresh, fill = false) {
   if (duoPlan.game === 'endless') { if (fresh) hostPack(); return; } // Endless online: one long run each
   const wins = fresh ? Array(match.n).fill(0) : [...(duo?.wins ?? match.wins ?? Array(match.n).fill(0))];
   const out = seats.map((s) => !!(s.away || s.gone)), ko = fresh ? [] : duo?.ko ?? match.ko ?? []; // ko: who is already knocked out
-  for (const s of seats.slice(1)) if (!out[s.slot] && !s.bot) sendPlan(s, wins, out, ko);
+  const hp = duoPlan.game !== 'stampede' ? null : fresh ? Array(match.n).fill(HEARTS) : [...(duo?.hp ?? match.hp ?? Array(match.n).fill(HEARTS))]; // Stampede: hearts left
+  if (hp) match.hp = hp;
+  for (const s of seats.slice(1)) if (!out[s.slot] && !s.bot) sendPlan(s, wins, out, ko, hp);
   if (matchChampion(wins, ko) >= 0) return; // it was already won
-  farMatch(wins, { n: match.n, you: 0, birds: seats.map((s) => s.bird), names: seats.map((s) => s.name), out, ko, bots: seats.filter((s) => s.bot).map((s) => s.slot) });
+  farMatch(wins, { n: match.n, you: 0, birds: seats.map((s) => s.bird), names: seats.map((s) => s.name), out, ko, hp, bots: seats.filter((s) => s.bot).map((s) => s.slot) });
 }
 /** Who has won the match so far, or -1: first to the number set, or in a Knockout the last bird left. ko: [{ k, round }] */
 function matchChampion(wins, ko = []) {
+  if (duoPlan?.game === 'stampede') return stampedeChampion(wins, ko, wins.map((_, k) => ko.some((o) => o.k === k)), lastInfo?.bots ?? seats.filter((s) => s.bot).map((s) => s.slot));
   return duoPlan?.game === 'knockout' ? lastStanding(wins.map((_, k) => ko.some((o) => o.k === k))) : championOf(wins, duoPlan?.to ?? DUO_WINS);
 }
 function farMatch(wins, info) {
@@ -3281,7 +3322,7 @@ function farMatch(wins, info) {
   if (champion >= 0) { if (document.body.dataset.screen !== 'over') farOver(champion, wins); return; }
   asked.clear();
   document.body.classList.remove('lost');
-  startDuo(false, { me, n: info.n, birds: info.birds, names: info.names, wins, out: info.out, ko: info.ko, bots: info.bots ?? [] });
+  startDuo(false, { me, n: info.n, birds: info.birds, names: info.names, wins, out: info.out, ko: info.ko, hp: info.hp, bots: info.bots ?? [] });
   document.body.classList.add('far');
   if (!duoPlan.round) sound.go();
 }
@@ -3293,6 +3334,13 @@ function farOver(champion, wins) {
   const people = (lastInfo?.n ?? n) - (lastInfo?.bots?.length ?? 0), pay = people < 2 ? 0 : won ? 10 : 3; // you and computer birds only: as Duel the computer
   store.corn += pay;
   const again = () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked.add(myLane()); room.send('a', myLane()); rematch(); };
+  if (duoPlan?.game === 'stampede') { // the winner, then by points and how long each lasted
+    const ko = duo?.ko ?? lastInfo?.ko ?? [], names = Array.from({ length: n }, (_, k) => nameOf(k)), mine = ko.find((o) => o.k === me);
+    if (match) { match.ko = [...ko]; match.hp = duo ? [...duo.hp] : match.hp; }
+    const at = mine ? `You lasted ${mine.round} ${mine.round === 1 ? 'ledge' : 'ledges'}.` : `Ledge ${(duoPlan.round ?? 0) + 1}, still standing.`;
+    finishParty(won ? 'You win!' : n === 2 ? 'They win!' : `${names[champion]} wins!`, `${won ? 'Last bird standing!' : at}${tally[0] + tally[1] > 1 ? ` Matches: you ${tally[0]}, ${n === 2 ? 'them' : 'the others'} ${tally[1]}.` : ''}`, podiumHtml(wins, names, [], me, stampedeStandings(champion, wins, ko, n)), [], again, pay);
+    return;
+  }
   if (duoPlan?.game === 'knockout') { // the last bird standing, then the order they went out in
     const ko = duo?.ko ?? lastInfo?.ko ?? [], names = Array.from({ length: n }, (_, k) => nameOf(k));
     if (match) match.ko = [...ko];
@@ -3555,7 +3603,7 @@ function setOnlineKind(kind) {
   if (!$('n-start').hidden) $('n-line').textContent = kindLine(kind);
 }
 /** What an online game is. A duel says how it is set up. */
-const kindLine = (kind) => (kind === 'duel' && setupOf(store).game === 'endless' ? describe(setupOf(store), true) : kind === 'duel' ? `A bird each, on every screen. ${setupOf(store).game === 'bullseye' ? 'Closest to the gold line wins. ' : 'Closest to the edge wins. '}${describe(setupOf(store), true)}` : RACES[kind].line);
+const kindLine = (kind) => (kind === 'duel' && ['endless', 'stampede'].includes(setupOf(store).game) ? describe(setupOf(store), true) : kind === 'duel' ? `A bird each, on every screen. ${setupOf(store).game === 'bullseye' ? 'Closest to the gold line wins. ' : 'Closest to the edge wins. '}${describe(setupOf(store), true)}` : RACES[kind].line);
 click('n-invite', () => { onlineCard('Invite a friend', 'Making a room…', ['n-wait']); connect(null); });
 click('n-send', async () => {
   const link = gameUrl(joinHash(room.code));
