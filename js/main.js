@@ -3120,7 +3120,18 @@ click('n-fill', () => {
   hostMatch(true, true);
 });
 /** A computer bird in an online duel. Every phone plays it the same way (duo.js), so it needs no line of its own. */
-const botSeat = (k) => { let i = 3000; while (seats.some((s) => s.name === `CL-UK ${i}`)) i++; return { who: null, bot: true, slot: k, bird: 'robot', name: `CL-UK ${i}`, ver: PROTOCOL }; }; // CL-UK 3000, 3001, …
+function botSeat(k) { const s = { who: null, bot: true, slot: k, ver: PROTOCOL }; dressBot(s); return s; }
+/**
+ * Who a computer bird is: one of the flock that nobody else in the room is playing, at random, called by its own name
+ * (Sir Quacks, Pumpkin, Irie… and now and then CL-UK 3000). Only the host picks; the others get it with the plan.
+ */
+function dressBot(s) {
+  const rest = seats.filter((q) => q !== s), taken = new Set(rest.map((q) => q.bird)), names = new Set(rest.map((q) => q.name));
+  const free = FLOCK.filter((b) => !taken.has(b.id)), pool = free.length ? free : FLOCK, b = pool[Math.floor(Math.random() * pool.length)];
+  let name = b.name;
+  for (let i = 2; names.has(name); i++) name = `${b.name} ${i}`;
+  s.bird = b.id; s.name = name;
+}
 function seatLost(who) {
   const s = seatOf(who);
   if (!s || s.gone) return;
@@ -3292,6 +3303,8 @@ function hostMatch(fresh, fill = false) {
   if (fresh) {
     const set = setupOf(store), seed = newSeed();
     seats = seats.filter((s, k) => k === 0 || s.bot || (!s.gone && room.isUp(s.who)));
+    for (const s of seats) if (s.bot) s.bird = s.name = null; // a rematch deals the computer birds afresh, so no two matches look alike
+    for (const s of seats) if (s.bot) dressBot(s);
     if (fill || seats.some((s) => s.bot)) while (seats.length < room.seats) seats.push(botSeat(seats.length)); // the empty seats: computer birds, and again for a rematch if somebody left
     seats.forEach((s, k) => { s.slot = k; s.away = s.back = false; });
     if (seats.length < 2) return;
