@@ -115,8 +115,11 @@ export function flightHeight(air) {
 // portal { a, b }        in at a, out at b, at the same speed
 // loop   { at }          round once, then it throws you out fast. Letting go inside it slows you for the rest of the way
 // seesaw { hold, far }   a ramp up to its middle. Stop before `hold` and you slide back down it; pass the edge (its middle) and it tips
+// hay    { at, cost }    a haystack on the plank. Reach it slowly and it catches you; fast, and you burst through it with less
+// barrel { at }          a barrel in the lane. Bump it and it rolls off with part of your speed, running or skidding
 export const BOOST = 13; // speed squared
 export const LOOP_R = 1.3;
+export const BARREL_KEEP = 0.62; // the share of your speed you keep when you bump the barrel
 export const LOOP_LENGTH = 2 * Math.PI * LOOP_R;
 const LOOP_CRAWL = 1.3; // once over the top, you always come down the other side
 const LOOP_THROW = 42; // speed squared
@@ -135,6 +138,8 @@ function trackOf(ledge) {
   if (ledge.loop) t.push({ at: ledge.loop.at, kind: 'loop' });
   if (ledge.portal) t.push({ at: ledge.portal.a, kind: 'portal' });
   if (ledge.crates) t.push({ at: ledge.crates.at, kind: 'crates' });
+  if (ledge.hay) t.push({ at: ledge.hay.at, kind: 'hay' });
+  if (ledge.barrel) t.push({ at: ledge.barrel.at, kind: 'barrel' });
   if (ledge.boosts) for (const at of ledge.boosts) t.push({ at, kind: 'boost' });
   if (ledge.belt) t.push({ at: ledge.belt.a, kind: 'belt' }, { at: ledge.belt.b, kind: 'belt' });
   return t.length > 1 ? t.sort((p, q) => p.at - q.at) : t;
@@ -185,6 +190,8 @@ export function runPath(ledge, until, from = 0) {
         else if (hit.kind === 'portal') x = ledge.portal.b;
         else if (hit.kind === 'boost') u = kicked(u, BOOST);
         else if (hit.kind === 'crates') u = Math.max(2.5, kicked(u, -ledge.crates.cost));
+        else if (hit.kind === 'hay') u = Math.max(2.5, kicked(u, -ledge.hay.cost));
+        else if (hit.kind === 'barrel') u *= BARREL_KEEP;
       } else x = to;
     }
     s.push(x);
@@ -244,6 +251,8 @@ function slide(ledge, s0, v0, fly, turn, out) {
         else if (hit.kind === 'portal') x = ledge.portal.b;
         else if (hit.kind === 'boost') u = kicked(u, BOOST);
         else if (hit.kind === 'crates') u = kicked(u, -ledge.crates.cost);
+        else if (hit.kind === 'hay') u = kicked(u, -ledge.hay.cost); // too little left and you stop in the straw
+        else if (hit.kind === 'barrel') u *= BARREL_KEEP;
       } else {
         u = slower;
         x = to;

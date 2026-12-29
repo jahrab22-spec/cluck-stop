@@ -3,6 +3,7 @@
 import { hashString, makeRng } from './rng.js';
 import { runPath, stopPoint, ticksToReach, targetSpeed, TICK, AIR_TICKS, TICKS_PER_MS, BOOST } from './physics.js';
 import { BUBBLE_SLOW, setCart } from './twists.js';
+import { isFresh, pieceFor, pieceFeatures } from './pieces.js';
 
 export const DAILY_LEDGES = 5;
 export const WORLD = 10; // ledges in each world
@@ -99,6 +100,14 @@ export const featuresFor = (seed, i) => featuresUpTo(seed, i, debutsFor(seed))[i
 
 /** opts: { level, features, length (run-up to the brink), size (plank, 1 normal) }, all optional. */
 export function makeLedge(seed, i, opts = {}) {
+  // A fresh Hard seed (newer phones only) now and then deals a set piece instead. Everything else is built as it always was.
+  if (opts.style === 'hard' && !opts.features && opts.level == null && isFresh(seed)) {
+    const piece = pieceFor(seed, i, debutsFor(seed));
+    if (piece) {
+      const L = pieceLedge(seed, i, piece);
+      if (L) return L;
+    }
+  }
   const rng = makeRng(hashString(`${seed}/${i}`));
   const level = opts.level ?? i;
   const d = difficulty(level);
@@ -133,6 +142,7 @@ export function makeLedge(seed, i, opts = {}) {
     after: type === 'mud' ? 0 : rng.range(0.2, 0.6),
   }));
   spans.unshift(...contraptions(has, rng, d.vmax ** 2 / 15.2));
+  if (has('barrel')) spans.push({ type: 'barrel', w: 0.7, after: rng.range(0.4, 0.8) }); // behind everything else: bump it, then slide on with what it left you
   const tide = has('tide') ? { lo: rng.range(0.3, 0.45), hi: rng.range(2.3, 2.8), period: rng.range(3.5, 4.3), phase: rng.range(0, 6.28), locked: false } : null;
   const pad = has('spring') ? rng.range(0.9, 1.5) : 0; // the trampoline sits just before the brink
   const need = start + (pad ? pad + 0.9 : 0) + spans.reduce((sum, p) => sum + p.w + p.after, 0) + (has('portal') ? 1.8 : 0) + (tide ? tide.hi + 0.4 : 0); // a portal cuts the run short
@@ -140,12 +150,14 @@ export function makeLedge(seed, i, opts = {}) {
   const spring = pad ? cliff - pad : null;
   let to = pad ? spring - 0.6 : cliff;
   const gear = { belt: null, boosts: null, crates: null, portal: null, loop: null, seesaw: null, gap: null, elastic: null };
+  let barrel = null;
   for (const p of spans) {
     to -= p.after;
     if (p.type === 'belt') gear.belt = { a: to - p.w, b: to, v: p.v };
     else if (p.type === 'boost') gear.boosts = [to - p.w, to];
     else if (p.type === 'crates') gear.crates = { at: to, cost: 0 };
     else if (p.type === 'portal') gear.portal = { a: to - p.w, b: to };
+    else if (p.type === 'barrel') barrel = { at: to - p.w };
     else patches.unshift({ a: to - p.w, b: to, type: p.type });
     to -= p.w;
   }
@@ -158,6 +170,7 @@ export function makeLedge(seed, i, opts = {}) {
     patches.push({ a: cliff - tide.w, b: cliff, type: 'water', tide: true });
   }
   const ledge = { i, level, cliff, patches, hills, tide, chili, giant, wind, gate, spring, net: null, fog: has('fog'), slide: null, crumble: null, ...gear, vmax: d.vmax, features };
+  if (barrel) ledge.barrel = barrel;
   // Crates cost a share of the speed you arrive with, so a full run always gets through and a slow skid never does.
   if (ledge.crates) ledge.crates.cost = 0.42 * targetSpeed(ledge, ledge.crates.at) ** 2;
 
@@ -232,9 +245,34 @@ export function makeLedge(seed, i, opts = {}) {
     ledge.tiny = false;
   }
 
+  if (has('hay')) {
+    // A haystack on the plank. Reach it slowly and it catches you, a safe stop. Fast, you burst through and keep going for the gold beyond.
+    const at = cliff + Math.max(0.5, Math.min(1, (ledge.edge0 - cliff) * rng.range(0.35, 0.55)));
+    ledge.hay = { at, cost: rng.range(0.3, 0.4) * targetSpeed(ledge, at) ** 2 };
+    const p = runPath(ledge, cliff + 12), burst = ticksToReach(ledge, p, at + 1e-4);
+    let post = Math.round(safeMs * rng.range(0.5, 0.65) * TICKS_PER_MS);
+    while (stopPoint(ledge, p, burst + post) - at < 0.7) post++; // room past it for plain wood and the gold
+    ledge.edge = ledge.edge0 = stopPoint(ledge, p, burst + post);
+    ledge.gold = ledge.gold0 = Math.max(at + 0.3, Math.min(stopPoint(ledge, p, burst + post - gold), ledge.edge0 - MIN_GOLD));
+    ledge.safeTicks = [first, ticksToReach(ledge, p, ledge.edge0) - 1];
+    ledge.goldTicks = [ticksToReach(ledge, p, ledge.gold0), ledge.safeTicks[1]];
+    ledge.tiny = false;
+  }
+  if (has('warp')) {
+    // A portal on the plank, over a hole far too long to slide across. Stop short of it, safe; slide into it and you pop out on the gold beyond.
+    const a = ledge.edge0, b = a + rng.range(1.5, 2.2);
+    ledge.portal = { a, b };
+    ledge.gap = { a, b };
+    const p = runPath(ledge, b + 9), far = ticksToReach(ledge, p, b), room = Math.round(d.goldMs * 1.3 * TICKS_PER_MS);
+    ledge.gold = ledge.gold0 = b;
+    ledge.edge = ledge.edge0 = Math.max(stopPoint(ledge, p, far + room), b + 0.5);
+    ledge.safeTicks = [first, far - 1];
+    ledge.goldTicks = [far, ticksToReach(ledge, p, ledge.edge0) - 1];
+    ledge.tiny = false;
+  }
   if (has('gap')) {
-    // A plank with a hole in it. The near part is the safe stop, and the gold is on the far side.
-    const a = ledge.edge0, b = a + rng.range(0.7, 1.05);
+    // A plank with a hole in it. The near part is the safe stop, and the gold is on the far side. A long one is a leap of faith.
+    const a = ledge.edge0, b = a + (has('long') ? rng.range(1.5, 2.1) : rng.range(0.7, 1.05));
     const far = ticksToReach(ledge, path, b), room = Math.round(d.goldMs * 1.25 * TICKS_PER_MS);
     ledge.gap = { a, b };
     ledge.gold = ledge.gold0 = b;
@@ -318,4 +356,40 @@ export function todayKey(now = new Date()) {
 export function dailyNumber(key) {
   const [y, m, d] = key.split('-').map(Number);
   return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2026, 11, 22)) / 864e5);
+}
+
+/* ---------- set pieces (fresh Hard seeds only) ---------- */
+
+/**
+ * Where you would stop for every hold, and what that stop is worth. Used to check a set piece is fair before it is dealt:
+ * a later let-go always stops you further on, there is room to land and a gold to aim for, and holding on is never enough.
+ */
+export function windows(L, step = 2) {
+  const path = runPath(L, Math.max(L.edge0, L.edge) + 4), out = { safe: 0, gold: 0, monotone: true, lastFalls: true, runs: [] };
+  let before = -Infinity, was = '';
+  for (let n = 30; n < path.s.length; n += step) {
+    const s = stopPoint(L, path, n), v = s > L.edge ? 'fall' : L.gap && s > L.gap.a && s < L.gap.b ? 'fall' : s < L.cliff ? 'short' : s >= Math.max(L.gold, L.gap?.b ?? 0) ? 'perfect' : 'safe';
+    if (s < before - 1e-6) out.monotone = false;
+    before = s;
+    if (v === 'safe' || v === 'perfect') out.safe += step;
+    if (v === 'perfect') out.gold += step;
+    if (v !== was) { out.runs.push([v, n]); was = v; }
+  }
+  out.lastFalls = was === 'fall';
+  out.safeMs = out.safe / TICKS_PER_MS;
+  out.goldMs = out.gold / TICKS_PER_MS;
+  return out;
+}
+
+/** A set piece's ledge, or null if this one didn't come out fair (then the usual ledge is dealt). */
+function pieceLedge(seed, i, piece) {
+  for (let k = 0; k < 6; k++) {
+    const { features, size, tweak } = pieceFeatures(piece, seed, i, k);
+    const L = makeLedge(`${seed}/${piece}${k || ''}`, i, { features, size });
+    if (tweak && !tweak(L)) continue;
+    const w = windows(L);
+    if (!w.monotone || !w.lastFalls || w.safeMs < 55 || w.goldMs < 14 || L.edge - L.cliff > 7.5) continue;
+    return Object.assign(L, { i, piece });
+  }
+  return null;
 }

@@ -10,7 +10,7 @@ export const isNative = () => !!window.Capacitor?.isNativePlatform?.();
  * when the number was points, and are still played for points so nobody's old link becomes impossible.
  */
 export function parseDare(hash) {
-  const m = /^#(duel|jumps)-([a-z0-9]{1,10})-(\d{1,5})(?:-([hrn]))?$/.exec(hash ?? '');
+  const m = /^#(duel|jumps)-([a-z0-9]{1,12})-(\d{1,5})(?:-([hrn]))?$/.exec(hash ?? '');
   return m ? { seed: m[2], target: Number(m[3]), style: modeByTag(m[4]), unit: m[1] === 'jumps' ? 'jumps' : 'points' } : null;
 }
 export function dareHash(seed, jumps, style = 'easy') { return `#jumps-${seed}-${jumps}${MODES[style].tag ? `-${MODES[style].tag}` : ''}`; }

@@ -3,6 +3,7 @@
 import { THREE, Builder, SHAPES, paint, paintInstanced } from './gfx.js';
 import { LOOP_R, LOOP_LENGTH, runPath, stopPoint } from './physics.js';
 import { makeTwistGear } from './twistgear.js';
+import { makeRng, hashString } from './rng.js';
 
 const LANE = 1.22;
 const RUBBER = ['#474d70', '#3f4565'];
@@ -34,18 +35,18 @@ export function warmGear() {
 /** Where the lane's surface has to be cut. */
 export function gearCuts(ledge) {
   const p = ledge.portal;
-  return [...(ledge.belt ? [ledge.belt.a, ledge.belt.b] : []), ...(p ? [p.a + PIT, p.b - PIT] : [])];
+  return [...(ledge.belt ? [ledge.belt.a, ledge.belt.b] : []), ...(p ? [p.a + PIT, p.b - PIT] : [])].filter((x) => x < ledge.cliff); // a portal on the plank (a wormhole) cuts no grass
 }
 /** Lane colour at x if a contraption changes it. null is a hole. */
 export function gearLane(ledge, x, stripe) {
   const p = ledge.portal;
-  if (p && x > p.a + PIT && x < p.b - PIT) return null;
+  if (p && p.a < ledge.cliff && x > p.a + PIT && x < p.b - PIT) return null;
   return ledge.belt && x > ledge.belt.a && x < ledge.belt.b ? RUBBER[stripe] : undefined;
 }
 /** Keeps scenery out of the way. */
 export function gearNear(ledge, x) {
   const near = (at, d) => at != null && Math.abs(x - at) < d;
-  return near(ledge.elastic?.at, 0.5) || near(ledge.portal?.a, 0.6) || near(ledge.portal?.b, 0.6) || near(ledge.loop?.at, 2) || (ledge.crates && near(ledge.crates.at + 0.4, 0.8));
+  return near(ledge.elastic?.at, 0.5) || near(ledge.portal?.a, 0.6) || near(ledge.portal?.b, 0.6) || near(ledge.loop?.at, 2) || (ledge.crates && near(ledge.crates.at + 0.4, 0.8)) || near(ledge.barrel?.at, 0.8) || near(ledge.hay?.at, 0.8);
 }
 
 const boxes = (n, material) => {
@@ -131,9 +132,9 @@ const RINGS = [1.16, 0.8]; // the way out is smaller, so it hides less of what i
 const HUES = [['#2b8cff', '#8fd6ff', '#1b56d8'], ['#ff8a1f', '#ffd487', '#e85a10']];
 function portal(ledge, b, y, biome) {
   const ends = [ledge.portal.a, ledge.portal.b];
-  const x0 = ends[0] + PIT, x1 = ends[1] - PIT, deep = -3.4;
-  // The hole between them, so you can see there is no other way across.
-  for (const [i, h] of [0, -0.35, -1.4, deep].entries()) {
+  const x0 = ends[0] + PIT, x1 = ends[1] - PIT, deep = -3.4, onPlank = ends[0] >= ledge.cliff;
+  // The hole between them, so you can see there is no other way across. On the plank (a wormhole) the broken plank is the hole.
+  if (!onPlank) for (const [i, h] of [0, -0.35, -1.4, deep].entries()) {
     if (!i) continue;
     const top = [0, -0.35, -1.4, deep][i - 1], c = i === 1 ? biome.lip : biome.rock[i % 3];
     b.quad([x0, h, -LANE], [x1, h, -LANE], [x1, top, -LANE], [x0, top, -LANE], c);
@@ -141,10 +142,9 @@ function portal(ledge, b, y, biome) {
     b.quad([x0, h, LANE], [x0, h, -LANE], [x0, top, -LANE], [x0, top, LANE], c);
     b.quad([x1, h, -LANE], [x1, h, LANE], [x1, top, LANE], [x1, top, -LANE], c);
   }
-  b.quad([x0, deep, LANE], [x1, deep, LANE], [x1, deep, -LANE], [x0, deep, -LANE], '#1d1436');
-  arrows(b, ends[0], y);
+  if (!onPlank) { b.quad([x0, deep, LANE], [x1, deep, LANE], [x1, deep, -LANE], [x0, deep, -LANE], '#1d1436'); arrows(b, ends[0], y); }
   const discs = ends.map((x, e) => {
-    const [main, light, dark] = HUES[e], RING = RINGS[e], up = RING - (e ? 0.16 : 0.04);
+    const [main, light, dark] = HUES[e], RING = RINGS[e] * (onPlank ? 0.72 : 1), up = RING - (e ? 0.16 : 0.04); // smaller on a plank, so you can see the hole
     for (let k = 0; k < 20; k++) {
       const a = (k / 20) * Math.PI * 2;
       b.add('box', k % 2 ? main : light, [x, up + Math.cos(a) * RING, Math.sin(a) * RING], [e ? 0.12 : 0.2, e ? 0.12 : 0.18, 0.335 * RING], [a, 0, 0]);
@@ -219,6 +219,87 @@ function crates(ledge) {
       });
       m.instanceMatrix.needsUpdate = true;
       if (size <= 0) m.visible = false;
+    },
+  };
+}
+
+/* ---------- haystack ---------- */
+
+const STRAW = ['#f2cf63', '#e5b847', '#d9a63a', '#fff0a0'];
+/** A big round-shouldered bale across the plank. It squashes when it catches you, and bursts into straw when you go through. */
+function hay(ledge) {
+  const x = ledge.hay.at + 0.36, g = new THREE.Group(), b = new Builder();
+  const R = 0.36, up = R + 0.02, side = [Math.PI / 2, 0, 0]; // a round bale on its side, rolled across the plank
+  b.add('tube', STRAW[0], [0, up, 0], [R, 1.62, R], side);
+  for (const z of [-0.81, 0.81]) for (const [k, rr] of [0.86, 0.6, 0.34].entries()) b.add('tube', STRAW[k % 2 ? 2 : 1], [0, up, z * (1 + k * 0.006)], [R * rr, 0.02, R * rr], side); // the rolled-up rings at each end
+  for (const z of [-0.45, 0.45]) b.add('tube', '#c0712f', [0, up, z], [R * 1.03, 0.05, R * 1.03], side); // twine
+  const r = makeRng(hashString(`hay/${ledge.hay.at.toFixed(3)}`));
+  for (let k = 0; k < 22; k++) { const a = r.range(-1.4, 1.4); b.add('box', r.pick(STRAW), [Math.sin(a) * R * 1.02, up + Math.cos(a) * R * 1.02, r.range(-0.78, 0.78)], [r.range(0.14, 0.26), 0.03, 0.04], [r.range(-0.6, 0.6), r.range(-1.2, 1.2), -a + r.range(-0.5, 0.5)]); } // stray straws
+  for (let k = 0; k < 6; k++) b.add('spike', r.pick(STRAW), [r.range(-0.12, 0.12), up + R + 0.04, r.range(-0.7, 0.7)], [0.05, 0.14, 0.05], [r.range(-0.5, 0.5), 0, r.range(-0.5, 0.5)]); // tufts on top
+  const bale = b.mesh();
+  g.add(bale);
+  g.position.x = x;
+  const bits = boxes(28, paintInstanced), fly = [];
+  bits.visible = false;
+  for (let k = 0; k < 28; k++) bits.setColorAt(k, _c.set(STRAW[k % 4]));
+  let squash = 0, t0 = 0, gone = false;
+  return {
+    meshes: [g, bits],
+    /** Slowed to a stop in it. */
+    catch() { squash = 1; },
+    /** Burst through at speed v. */
+    burst(v) {
+      gone = true; bale.visible = false; bits.visible = true; t0 = 0;
+      fly.length = 0;
+      for (let k = 0; k < 28; k++) fly.push({ x: x + r.range(-0.3, 0.3), y: r.range(0.1, 0.5), z: r.range(-0.8, 0.8), vx: v * r.range(0.2, 0.9), vy: r.range(1, 4), vz: r.range(-3, 3), a: r.range(-8, 8) });
+    },
+    dispose() { bale.geometry.dispose(); bits.dispose(); },
+    reset() { gone = false; squash = 0; bale.visible = true; bits.visible = false; g.scale.set(1, 1, 1); },
+    update(dt) {
+      if (squash > 0) { squash = Math.max(0, squash - dt * 2); const k = Math.sin(squash * 18) * squash; g.scale.set(1 + k * 0.12, 1 - k * 0.2, 1 + k * 0.05); }
+      if (!gone || !bits.visible) return;
+      t0 += dt;
+      const size = clamp01((1.3 - t0) / 0.5);
+      fly.forEach((q, k) => {
+        q.vy -= 6 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt; q.vx *= 1 - dt * 1.5;
+        put(bits, k, q.x, Math.max(0.02, q.y), q.z, 0.22 * size, 0.03 * size, 0.05 * size, q.a * t0, q.a * t0 * 0.6, 0);
+      });
+      bits.instanceMatrix.needsUpdate = true;
+      if (size <= 0) bits.visible = false;
+    },
+  };
+}
+
+/* ---------- barrel ---------- */
+
+/** A barrel on its side across the lane. Bump it and it rolls off ahead of you, over the brink and away: it shows you the drop. */
+function barrel(ledge, y) {
+  const R = 0.3, at = ledge.barrel.at, b = new Builder();
+  b.add('tube', '#d68c48', [0, 0, 0], [R, 0.86, R], [Math.PI / 2, 0, 0]);
+  b.add('tube', '#e9a25a', [0, 0, 0], [R * 1.06, 0.3, R * 1.06], [Math.PI / 2, 0, 0]); // the bulge
+  for (const z of [-0.36, -0.14, 0.14, 0.36]) b.add('tube', '#5a4652', [0, 0, z], [R * (Math.abs(z) > 0.2 ? 1.03 : 1.09), 0.045, R * (Math.abs(z) > 0.2 ? 1.03 : 1.09)], [Math.PI / 2, 0, 0]); // hoops
+  for (const z of [-0.44, 0.44]) { b.add('tube', '#9a5c2c', [0, 0, z], [R * 0.9, 0.02, R * 0.9], [Math.PI / 2, 0, 0]); b.add('box', '#7a4520', [0, 0, z * 1.01], [R * 1.5, 0.05, 0.02]); } // lids, with a plank across
+  const m = b.mesh();
+  const ground = (x) => (x <= ledge.cliff ? y(x) : 0);
+  let x = at + R, vx = 0, vy = 0, h = 0, roll = 0, falling = false, wobble = 0;
+  const place = () => { m.position.set(x, h + R, 0); m.rotation.z = -roll; };
+  place();
+  return {
+    meshes: [m],
+    /** Bumped at speed v: it takes the rest of your run with it. */
+    bump(v) { vx = Math.max(2.4, v * 1.15 + 1); wobble = 0; },
+    nudge() { wobble = 1; },
+    reset() { x = at + R; vx = vy = h = roll = 0; falling = false; m.visible = true; m.rotation.set(0, 0, 0); place(); },
+    update(dt) {
+      if (wobble > 0) { wobble = Math.max(0, wobble - dt * 2.5); m.rotation.z = Math.sin(wobble * 20) * wobble * 0.15; }
+      if (!vx) return;
+      x += vx * dt;
+      roll += (vx * dt) / R;
+      const hole = ledge.gap && x > ledge.gap.a + 0.1 && x < ledge.gap.b - 0.1;
+      if (!falling && (x > ledge.edge + 0.15 || hole)) falling = true;
+      if (falling) { vy -= 14 * dt; h += vy * dt; vx *= 1 - dt * 0.6; if (h < -9) { m.visible = false; vx = 0; } }
+      else { h = ground(x); vx = Math.max(1.2, vx - dt * 0.8); }
+      place();
     },
   };
 }
@@ -382,6 +463,8 @@ export function makeGear(ledge, group, b, y, biome) {
   if (ledge.boosts) all.boost = boosts(ledge, b);
   if (ledge.portal) all.portal = portal(ledge, b, y, biome);
   if (ledge.crates) all.crates = crates(ledge);
+  if (ledge.hay) all.hay = hay(ledge);
+  if (ledge.barrel) all.barrel = barrel(ledge, y);
   if (ledge.loop) all.loop = loop(ledge, b, y);
   if (ledge.elastic) all.elastic = elastic(ledge, b);
   if (ledge.pins) all.pins = pins(ledge);

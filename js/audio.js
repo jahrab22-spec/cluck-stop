@@ -251,6 +251,16 @@ export const sound = {
   boost: run((k) => { const p = 1 + k * 0.19; tone({ type: 'triangle', f: 150 * p, f2: 430 * p, a: 0.015, d: 0.24, v: 0.42, filter: ['lowpass', 1300, 0.8] }); hiss({ f: 300, f2: 1300, q: 0.7, a: 0.04, d: 0.32, v: 0.34 }); chime(3 + k * 2, 0.03, 0.36); }),
   portal: run(() => { tone({ f: 520, f2: 130, a: 0.01, d: 0.14, v: 0.34 }); tone({ f: 130, f2: 560, t: 0.12, a: 0.02, d: 0.2, v: 0.36 }); hiss({ f: 900, f2: 260, q: 1.2, a: 0.02, d: 0.28, v: 0.24 }); cluck(1.5, 0.24, 0.07, 0.26); }),
   smash: run(() => { tone({ f: 150, f2: 40, d: 0.2, v: 0.7 }); hiss({ f: 1300, f2: 180, d: 0.24, v: 0.6, type: 'lowpass' }); for (let i = 0; i < 6; i++) tone({ type: 'triangle', f: 260 + Math.random() * 240, f2: 120, t: 0.02 + i * 0.045 + Math.random() * 0.03, d: 0.05, v: 0.26 - i * 0.025 }); }),
+  /** The haystack. Caught: a soft, deep flump. Burst: a warm whoomph of straw. Low and muffled, never sharp. */
+  hay: run((burst = false) => {
+    if (burst) { tone({ f: 140, f2: 55, a: 0.01, d: 0.22, v: 0.5 }); hiss({ f: 700, f2: 220, q: 0.6, a: 0.01, d: 0.32, v: 0.42, type: 'lowpass' }); hiss({ f: 1100, f2: 500, q: 0.8, t: 0.05, a: 0.04, d: 0.3, v: 0.12 }); }
+    else { tone({ f: 120, f2: 60, a: 0.02, d: 0.28, v: 0.48 }); hiss({ f: 520, f2: 180, q: 0.6, a: 0.02, d: 0.4, v: 0.32, type: 'lowpass' }); }
+  }),
+  /** The barrel: a hollow wooden bonk, then a low rumble as it rolls away. */
+  barrel: run(() => {
+    tone({ type: 'triangle', f: 196, f2: 98, a: 0.004, d: 0.18, v: 0.5 }); tone({ f: 98, f2: 70, a: 0.005, d: 0.3, v: 0.4 });
+    for (let i = 0; i < 4; i++) tone({ type: 'triangle', f: 90 + i * 6, f2: 75, t: 0.16 + i * 0.13, a: 0.02, d: 0.1, v: 0.16 - i * 0.03, filter: ['lowpass', 500, 1] });
+  }),
   loop: run(() => { hiss({ f: 260, f2: 1250, q: 0.7, a: 0.45, d: 0.6, v: 0.38 }); tone({ f: 170, f2: 440, a: 0.35, d: 0.5, v: 0.16 }); cluck(1.4, 0.05, 0.16, 0.3); }),
   tip: run(() => { [0, 0.13].forEach((t, i) => tone({ type: 'sawtooth', f: 150 - i * 25, f2: 95 - i * 20, t, a: 0.02, d: 0.16, v: 0.3, filter: ['bandpass', 520, 4] })); tone({ type: 'triangle', f: 420, f2: 150, t: 0.12, a: 0.04, d: 0.5, v: 0.2 }); }),
   tap: run(() => { chime(7, 0, 0.3); }),

@@ -5,6 +5,7 @@ import { makeRng, hashString } from './rng.js';
 import { runPath, skidPath, judge, edgeCm, ticksToReach, TICKS_PER_MS, CM_PER_UNIT, isZero } from './physics.js';
 import { makeLedge, clashes, WORLD } from './levels.js';
 import { BIOMES } from './world.js';
+import { isFresh } from './pieces.js';
 
 export const SIDES = [{ name: 'Red', color: '#ff3b3b' }, { name: 'Blue', color: '#2f7bff' }, { name: 'Green', color: '#35c04a' }, { name: 'Pink', color: '#ff62b8' }];
 export const DUO_WINS = 3;
@@ -34,16 +35,40 @@ export const DUO_FLOORS = [[], ...MIX_POOL];
 export const CHAOS_FLOORS = CHAOS_POOL;
 /** Which floors a match deals. Plain: grass only, pure nerve (but the run and the plank still change). */
 export const FLOOR_MIXES = { mix: { name: 'Mixed', line: 'A new floor each round. Whoever did worst picks it.' }, chaos: { name: 'Chaos', line: 'Two or three floors at once, every round.' }, plain: { name: 'Plain', line: 'Just grass. Nothing to blame but your thumb.' } };
+/* ---------- wild Chaos (fresh seeds only, protocol 7) ---------- */
+/**
+ * Chaos on a match with a fresh seed deals set pieces made for a plank every lane shares, between the usual two-and-three
+ * floor mixes: a wormhole over a hole, a haystack that catches the slow, a barrel that steals your speed, a long jump.
+ * Older seeds deal exactly the Chaos they always did, so an older phone never builds a different plank.
+ */
+export const WILD_POOL = [
+  ['warp'], ['warp', 'ice'], ['warp', 'wind'], ['warp', 'hill'],
+  ['hay'], ['hay', 'water'], ['boost', 'hay'], ['chili', 'hay'], ['crates', 'hay'], ['belt', 'hay'], ['hay', 'wind'],
+  ['barrel', 'ice'], ['barrel', 'water'], ['barrel', 'gap'], ['barrel', 'hill'], ['barrel', 'wind'], ['barrel', 'belt'],
+  ['boost', 'gap', 'long'], ['gap', 'long', 'wind'], ['crates', 'gap', 'long'], ['gap', 'hill', 'long'],
+];
+const wild = (seed, mix) => mix === 'chaos' && isFresh(seed);
+/** Set pieces and the old mixes taking turns, so a wild round is never far away and no two rounds feel the same. */
+function wildDeck(seed) {
+  const rng = makeRng(hashString(`${seed}/wild`)), deal = (pool) => { const left = [...pool], out = []; while (left.length) out.push(...left.splice(rng.int(0, left.length - 1), 1)); return out; };
+  const a = deal(WILD_POOL), b = deal(CHAOS_POOL.filter((f) => f.length === 3)), out = [];
+  for (let k = 0; k < Math.max(a.length, b.length); k++) { if (a[k]) out.push(a[k]); if (k % 2 && b[k]) out.push(b[k]); }
+  return out;
+}
+/* ---------- end wild Chaos ---------- */
 const keyOf = (f) => [...f].sort().join();
-const KNOWN = new Set([[], ...MIX_POOL, ...CHAOS_POOL].map(keyOf));
+const KNOWN = new Set([[], ...MIX_POOL, ...CHAOS_POOL, ...WILD_POOL].map(keyOf));
 export const knownFloor = (f) => Array.isArray(f) && f.every((x) => typeof x === 'string') && KNOWN.has(keyOf(f));
 
-const FLOORS = { water: ['Water', '#3fa8f0'], ice: ['Ice', '#c9f3ff'], mud: ['Mud', '#8d5732'], hill: ['Hills', '#4fa52a'], boost: ['Boost', '#27d3ff'], wind: ['Wind', '#dfe9f5'], belt: ['Belt', '#59607c'], chili: ['Chilli', '#ff5a1f'], crates: ['Crates', '#d9a05b'], gap: ['Broken plank', '#6b4424'] };
+const FLOORS = { water: ['Water', '#3fa8f0'], ice: ['Ice', '#c9f3ff'], mud: ['Mud', '#8d5732'], hill: ['Hills', '#4fa52a'], boost: ['Boost', '#27d3ff'], wind: ['Wind', '#dfe9f5'], belt: ['Belt', '#59607c'], chili: ['Chilli', '#ff5a1f'], crates: ['Crates', '#d9a05b'], gap: ['Broken plank', '#6b4424'],
+  warp: ['Wormhole', '#9a6bff'], hay: ['Haystack', '#f2cf63'], barrel: ['Barrel', '#d68c48'] }; // wild Chaos
+const shown = (list) => list.filter((f) => f !== 'long').map((f) => (f === 'gap' && list.includes('long') ? ['Long jump', '#4a2e18'] : FLOORS[f]));
 /** What a floor is called, and its colours for the card. */
-export const floorName = (list) => (list.length ? list.map((f) => FLOORS[f][0]).join(' + ') : 'Grass');
-export const floorColors = (list) => (list.length ? list.map((f) => FLOORS[f][1]) : ['#7ed13f']);
+export const floorName = (list) => (list.length ? shown(list).map((f) => f[0]).join(' + ') : 'Grass');
+export const floorColors = (list) => (list.length ? shown(list).map((f) => f[1]) : ['#7ed13f']);
 /** A match's own shuffled deck of floors. Cards are dealt from it in turn, so nothing comes round twice in a match. */
 function deckFor(seed, mix) {
+  if (wild(seed, mix)) return wildDeck(seed);
   const rng = makeRng(hashString(`${seed}/deck/${mix}`)), left = [...(mix === 'chaos' ? CHAOS_POOL : MIX_POOL)], out = [];
   while (left.length) out.push(...left.splice(rng.int(0, left.length - 1), 1));
   return out;

@@ -19,20 +19,25 @@ export const TILES = {
   t: { name: 'Bouncer', color: '#ff7fd0', w: 3, once: true },
   k: { name: 'Chilli', color: '#ff5a1f', w: 1, once: true },
   a: { name: 'Mega', color: '#ff8a90', w: 1, once: true },
+  r: { name: 'Barrel', color: '#d68c48', w: 2, once: true }, // these two and the last two planks need a newer game (protocol 7)
+  q: { name: 'Net', color: '#ff3d9a', w: 3.5, once: true, group: 't' },
 };
 export const WORLDS = ['Meadow', 'Canyon', 'High Seas', 'Blossom', 'Snowline', 'Midnight', 'Ember'];
-export const PLANKS = { n: 'Normal plank', s: 'Short plank', l: 'Long plank', h: 'Broken plank', e: 'Rubber band', v: 'Sliding plank' };
+export const PLANKS = { n: 'Normal plank', s: 'Short plank', l: 'Long plank', h: 'Broken plank', e: 'Rubber band', v: 'Sliding plank', p: 'Wormhole', y: 'Haystack' };
+/** Made of something only a newer game can build: older phones can't play it online. */
+export const needsNew = (c) => /[rq]/.test(c.tiles) || c.plank === 'p' || c.plank === 'y';
 export const SPEEDS = ['Slow', 'Normal', 'Fast'];
 export const WEATHER = ['No wind', 'Wind behind', 'Wind ahead', 'Lights out'];
 export const MAX_TILES = 7, MAX_LENGTH = 23;
 const PLANK = Object.keys(PLANKS);
 
-const make = (id, name, world, tiles, o = {}) => ({ id, name, world, tiles, plank: 'n', speed: 1, weather: 0, ...o });
+const make = (id, name, world, tiles, o = {}) => { const c = { id, name, world, tiles, plank: 'n', speed: 1, weather: 0, ...o }; if (needsNew(c)) c.v7 = true; return c; };
 /** Chapters of the picker, in the order they are shown. `need`: stars it takes to open one. */
 export const PACKS = [
   { id: 'start', name: 'Learner Lane', line: 'One new trick at a time', need: 0 },
   { id: 'classic', name: 'Farm Classics', line: 'The originals', need: 0 },
   { id: 'mix', name: 'Mix-Ups', line: 'Two tricks at once', need: 10 },
+  { id: 'farm', name: 'Barnyard', line: 'Hay, barrels and wormholes', need: 20 },
   { id: 'dare', name: 'Daredevil', line: 'Smaller windows, nerves of steel', need: 28 },
   { id: 'expert', name: 'Expert Coop', line: 'For roosters who fear nothing', need: 55 },
 ];
@@ -40,7 +45,7 @@ export const PACKS = [
 // Progress is saved by what a course is made of (courseKey), so changing a course that is out forgets its stars.
 const classic = (...a) => ({ ...make(...a), pack: 'classic' });
 const added = (pack) => (id, name, world, tiles, o) => ({ ...make(id, name, world, tiles, o), pack, added: true });
-const start = added('start'), mix = added('mix'), dare = added('dare'), expert = added('expert');
+const start = added('start'), mix = added('mix'), dare = added('dare'), expert = added('expert'), farm = added('farm');
 export const COURSES = [
   classic('first', 'First Steps', 0, 'g'),
   classic('pond', 'Duck Pond', 3, 'gw'),
@@ -88,6 +93,41 @@ export const COURSES = [
   expert('circus', 'Midnight Circus', 5, 'ozfg', { plank: 'h', speed: 2, weather: 3 }),
   expert('leap', 'Lava Leap', 6, 'gzcg', { plank: 'h', speed: 2, weather: 1 }),
   expert('dragon', 'Dragon Tail', 6, 'kcgh', { plank: 'v', speed: 2, weather: 2 }),
+
+  // Hay, barrels, nets and wormholes: some to relax on, some to sweat over.
+  start('bale', 'Hay There', 0, 'gg', { plank: 'y', speed: 0, weather: 1 }),
+  start('roll', 'Barrel of Laughs', 1, 'grg', { speed: 0 }),
+  start('worm', 'Worm Hole', 3, 'gg', { plank: 'p', speed: 0 }),
+  start('trampo', 'Net Gains', 0, 'gq', { speed: 0 }),
+  start('sunny', 'Sunny Side Up', 3, 'grw', { speed: 0 }),
+
+  mix('haywire', 'Haywire', 0, 'gwg', { plank: 'y' }),
+  mix('keg', 'Keg Stand', 4, 'rig'),
+  mix('beam', 'Beam Me Up', 5, 'gzg', { plank: 'p' }),
+  mix('hayride', 'Hay Ride', 3, 'og', { plank: 'y' }),
+  mix('frog', 'Leap Frog', 1, 'gq', { plank: 'h' }),
+
+  farm('cratehay', 'Farmyard Fury', 0, 'gcg', { plank: 'y' }),
+  farm('rolling', 'Rolling Thunder', 1, 'hr', { plank: 'h' }),
+  farm('slosh', 'Slosh Pit', 2, 'rwm'),
+  farm('beltway', 'Belt and Braces', 1, 'rfg', { speed: 0, weather: 2 }),
+  farm('straw', 'Last Straw', 6, 'gkg', { plank: 'y', weather: 2 }),
+  farm('scarecrow', 'Scarecrow Sprint', 0, 'dgr', { weather: 2 }),
+  farm('wormfarm', 'Worm Farm', 3, 'gwg', { plank: 'p' }),
+  farm('bigbale', 'Big Bale', 4, 'agg', { plank: 'y' }),
+
+  farm('blackhole', 'Black Hole', 5, 'igg', { plank: 'p', speed: 2 }),
+
+  dare('rumble', 'Rink Rumble', 4, 'zri', { plank: 's', speed: 2, weather: 2 }),
+  dare('networth', 'Net Worth', 2, 'gq', { plank: 's', speed: 2, weather: 1 }),
+  dare('hayfever', 'Hay Fever', 6, 'zkg', { plank: 'y', weather: 2 }),
+  dare('powder', 'Powder Keg', 6, 'rkq', { plank: 'h', speed: 2 }),
+
+  expert('vortex', 'Vortex', 5, 'zig', { plank: 'p', speed: 2, weather: 1 }),
+  expert('haynado', 'Haynado', 2, 'obi', { plank: 'y', speed: 2, weather: 1 }),
+  expert('bigtop', 'Big Top', 5, 'kzq', { speed: 2 }),
+  expert('cannon', 'Cannonball', 6, 'zri', { plank: 'y', speed: 2, weather: 1 }),
+  expert('cosmic', 'Cosmic Chilli', 5, 'kri', { plank: 'p', weather: 0 }),
 ];
 
 /** A tile it still has room for? */
@@ -116,6 +156,8 @@ export function courseLedge(c) {
     if (t === 't') L.spring = a + 0.9;
     if (t === 'k') L.chili = a + 0.5;
     if (t === 'a') L.giant = a + 0.5;
+    if (t === 'r') L.barrel = { at: a + 0.6 };
+    if (t === 'q') L.net = a + 0.9;
     x = b;
   }
   const end = c.tiles.at(-1);
@@ -127,6 +169,8 @@ export function courseLedge(c) {
   L.gold = L.edge - 0.35;
   if (c.plank === 'h') { L.gap = { a: L.cliff + 0.95, b: L.cliff + 1.75 }; L.gold = L.gap.b; L.edge = L.gap.b + 0.6; }
   if (c.plank === 'v') L.slide = { amp: 0.75, period: 3.2, phase: 0 };
+  if (c.plank === 'p' && !L.portal) { const a = L.cliff + 1, b = a + 1.7; L.portal = { a, b }; L.gap = { a, b }; L.gold = b; L.edge = b + 0.7; } // a wormhole over a long hole
+  if (c.plank === 'y') { const at = L.cliff + 0.6; L.hay = { at, cost: 0.35 * targetSpeed(L, at) ** 2 }; L.edge = L.cliff + 2.1; L.gold = L.edge - 0.35; } // a haystack that catches the slow
   L.edge0 = L.edge; L.gold0 = L.gold;
   const path = runPath(L, L.edge + 1);
   L.safeTicks = [ticksToReach(L, path, L.cliff), ticksToReach(L, path, L.gap?.a ?? L.edge)];
@@ -137,6 +181,7 @@ export function courseLedge(c) {
 /** Can a person do it? Returns '' or what is wrong, in words for the builder. */
 export function problem(c) {
   if (!c.tiles.length) return 'Add something to run over';
+  if (c.plank === 'p' && c.tiles.includes('p')) return 'One portal is enough: take one out or change the plank';
   const L = courseLedge(c), path = runPath(L, L.edge + 1.5);
   if (path.s.at(-1) < L.edge + 1) return 'Nobody would ever get there';
   let before = -1, on = 0, close = 0;
@@ -170,7 +215,7 @@ export function courseHash(c, cm = null) {
   return `#course-${c.world}${c.plank}${c.speed}${c.weather}${c.tiles}${cm == null ? '' : `.${Math.round(cm * 10)}`}~${pack(cleanName(c.name) || 'My course')}`;
 }
 export function parseCourse(hash) {
-  const m = /^#course-([0-6])([nslhev])([0-2])([0-3])([gwimhdfbzcpotka]{1,7})(?:\.(\d{1,4}))?~([\w-]{1,110})$/.exec(hash ?? '');
+  const m = /^#course-([0-6])([nslhevpy])([0-2])([0-3])([gwimhdfbzcpotkarq]{1,7})(?:\.(\d{1,4}))?~([\w-]{1,110})$/.exec(hash ?? '');
   if (!m) return null;
   let name = '';
   try { name = cleanName(unpack(m[7])); } catch { /* a broken name is no reason not to play */ }
