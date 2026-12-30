@@ -2468,7 +2468,7 @@ function landClose() {
   take = { ...take, cm, kind: 'safe', rivals: finRivals?.map((m) => ({ cm: m.cm, color: m.color, name: m.name, goal: m.goal })) ?? [], vs: verdictOf(cm, finRivals ?? []) };
   run.photo = takePhoto(cm);
   take.photo = run.photo;
-  if (run.pass) { passed(cm); go('settle'); return; }
+  if (run.pass) { passed(cm); run.show = isZero(cm) || cm <= STARS[2]; go('settle'); return; } // Turns: a stop by a toenail gets its replay, on every phone
   dareDone(cm);
   const mine = run.course.mine || run.test, r = markCourse(run.course, cm);
   if (mine) run.course = keepCourse(run.course, cm);
@@ -2491,7 +2491,7 @@ function landClose() {
   go('settle');
 }
 function afterClose() {
-  if (run.pass) { nextTurn(); return; }
+  if (run.pass) { if (run.show && take && !replay) { run.show = false; startReplay(); } else { run.show = false; nextTurn(); } return; }
   if (run.show) { run.show = false; startReplay(); } else retry();
 }
 /** Not on the plank. Say by how much, and straight back up. */
@@ -2614,6 +2614,7 @@ async function endReplay(skipped = false) {
   focus.set(wx(4), cur.y + 0.55, 0);
   if (r.kind !== 'safe' && !(r.near && r.photo)) { retry(); return; }
   if (r.kind !== 'safe' && run.pass) { verdict = 'fall'; nextTurn(); return; } // pass the phone on: the next player's turn
+  if (run.pass) { nextTurn(); return; } // a great stop in Turns: straight on to the next go, nobody waits on a share screen
   startS = 0;
   go('ready'); // she waits behind the card
   prepareLedge();
@@ -2632,11 +2633,12 @@ function startDuelFilm(f) {
   document.body.classList.add('film');
   $('banner').className = '';
   $('pops').replaceChildren();
-  f.title = `Round ${duoPlan.round + 1}`;
+  const herd = duoPlan.game === 'stampede';
+  f.title = `${herd ? 'Ledge' : 'Round'} ${duoPlan.round + 1}`;
   if (f.over) { f.word = `${fmt(f.overCm)} cm over`; f.line = `${duo.who(f.a)}: so close!`; }
   else if (f.level) { f.word = 'Dead level!'; f.line = 'Not a feather between them'; }
   else if (f.zero) { f.word = '0.0'; f.line = `${duo.who(f.a)}: ZERO!`; }
-  else { f.word = `${whoWins(f.a)} by ${fmtGap(f.by)} cm`; f.line = f.by < 2 ? 'Photo finish!' : 'Close one!'; }
+  else { f.word = herd ? `${duo.who(f.a)} closest by ${fmtGap(f.by)} cm` : `${whoWins(f.a)} by ${fmtGap(f.by)} cm`; f.line = f.by < 2 ? 'Photo finish!' : 'Close one!'; } // a Stampede ledge has no winner, only the closest
   f.flash = 0.9; f.out = 0; f.cam = false;
   reel.start();
   sound.tape(true);

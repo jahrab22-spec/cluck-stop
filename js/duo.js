@@ -580,8 +580,8 @@ export function makeDuo(g) {
     const cm = p.map((q, k) => (!out[k] && (q.verdict === 'safe' || q.verdict === 'perfect') ? (bull ? lineCm(target, q.stop) : edgeCm(L(), q.stop)) : Infinity));
     phase = 'done'; clock = 0;
     ({ won, picker } = roundResult(cm, wins, out));
-    if (isKo) { film = null; koScore(cm); return; }
-    if (stamp) { film = null; herdScore(cm); return; }
+    if (isKo) { queueFilm(cm); koScore(cm); return; } // the replay first: it needs who was still in when the round began
+    if (stamp) { queueFilm(cm); herdScore(cm); return; }
     const fmt = (c) => (c === Infinity ? '' : `${c < 10 ? c.toFixed(1) : Math.round(c)} cm`);
     p.forEach((q, k) => { if (cm[k] < Infinity && !q.flag) plant(q, k); });
     queueFilm(cm);
@@ -659,7 +659,7 @@ export function makeDuo(g) {
   }
   /** Knockout, every frame: the bird that went out goes in a puff, and once you are out the computer birds play on without you. */
   function koStep() {
-    if (phase === 'done' && leaving.length && clock > 0.9) {
+    if (phase === 'done' && leaving.length && clock > 0.9 && !film) { // after the replay, if there is one
       for (const k of leaving.splice(0)) {
         const b = birds[k], q = p[k];
         if (b.root.visible) { g.fx.puff(b.root.position.x, b.root.position.y + 0.4, z(k), 14, SIDES[k].color, 1.6); g.sound.poof(); }
@@ -682,7 +682,7 @@ export function makeDuo(g) {
     if (!pick || !p[pick.a].skid) return;
     const ends = [pick.a, pick.b].filter((k) => k >= 0 && p[k].skid).map((k) => p[k].n + p[k].skid.s.length - 1);
     const T1 = Math.max(...ends);
-    film = { ...pick, T0: Math.max(0, T1 - 620), T: Math.max(0, T1 - 620), T1, pace: 0.7, end: 0, wait: 1.25, started: false, time: 0, s: p.map((q) => q.s), from: p.map((q) => (q.skid ? q.n : Infinity)), cms: cm, overCm: over[pick.a] };
+    film = { ...pick, T0: Math.max(0, T1 - 620), T: Math.max(0, T1 - 620), T1, pace: 0.7, end: 0, wait: 1.25, started: false, time: 0, s: p.map((q) => q.s), from: p.map((q) => (q.skid ? q.n : Infinity)), cms: cm, overCm: over[pick.a], was: out.slice() }; // was: who was already out before this round
   }
   /** Where a bird was at tick T of this round, by the paths: running, then skidding. */
   const filmAt = (q, T) => {
@@ -701,7 +701,7 @@ export function makeDuo(g) {
     let lead = 0;
     p.forEach((q, k) => {
       const b = birds[k], zk = z(k);
-      if (out[k] || q.st === 'out') { b.root.visible = false; rings[k].visible = false; return; }
+      if (f.was[k] || q.st === 'out') { b.root.visible = false; rings[k].visible = false; return; } // a bird knocked out this round is in its own replay
       let { s, v, pose } = filmAt(q, f.T), drop = 0;
       if (s > led.edge) { // over the edge: a toenail over teeters, then goes; anybody further is long gone
         if (q.verdict !== 'fall' || k !== f.a) { b.root.visible = false; rings[k].visible = false; f.s[k] = s; return; }
