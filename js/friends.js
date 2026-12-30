@@ -1,6 +1,7 @@
 // The friends screen: your name and code, your friends and whether they're in the game, dares in and out, and who's top.
 // It only draws and asks; main.js plays the dares. g: { cloud, store, save, toast, tap, screen, home, play(dare), live(friend),
-// share(text), link(hash), modes, courseName(dare), last(), dareBack(dare), open() (the friends screen) }
+// share(text), link(hash), modes, courseName(dare), last(), dareBack(dare), open() (the friends screen),
+// place() (Together's place on screen), room() (hosting a room open for more), invite(friend), said(uid) (what their invite is doing) }
 import { isOnline, cleanName, randomName, readFriendCode, friendHash, jumpBests, jumpBest } from './cloud.js';
 import { groupDares, historyText, levelName, needCount, finished, scoreText, unreadIds } from './dares.js';
 
@@ -264,14 +265,15 @@ export function makeFriends(g) {
   $('sd-close').onclick = () => { g.tap(); $('send').classList.remove('show'); };
 
   /**
-   * Your friends on the Play online screen, online first, each a tap from a live invite, and your code to share.
-   * Its own block (#n-friends) so the online screen around it can change freely.
+   * Your friends, online first, each a tap from a live invite: on Together's online setup (#n-friends, with your code to
+   * share), and in the room you host (#n-ask), where you can ask several into the same room and see what each one said.
    */
   function online() {
+    room();
     const box = $('n-friends');
     if (!box) return;
-    const c = g.cloud, start = $('n-start');
-    box.hidden = document.body.dataset.screen !== 'online' || !!start?.hidden;
+    const c = g.cloud;
+    box.hidden = g.place?.() !== 'online';
     if (box.hidden) return;
     const list = el('div', 'nf-list'), head = el('div', 'nf-head');
     head.append(el('h3', '', 'Friends'));
@@ -298,6 +300,28 @@ export function makeFriends(g) {
         list.append(row);
       }
       if (friends.length > most) list.append(btn(`All ${friends.length} friends`, 'nf-more', () => g.open('list')));
+    }
+    box.replaceChildren(head, list);
+  }
+  const SAID = { here: 'In the room', sent: 'Invited, waiting…', coming: 'Said yes, on the way…', no: 'Not now', quiet: 'No answer' };
+  /** In the host's room: every friend, and what their invite is doing. One tap asks another one into the same room. */
+  function room() {
+    const box = $('n-ask'), c = g.cloud;
+    if (!box) return;
+    const friends = c.ready && c.me.name ? c.friends() : [];
+    box.hidden = !g.room?.() || !friends.length;
+    if (box.hidden) return;
+    const head = el('div', 'nf-head'), list = el('div', 'nf-list');
+    head.append(el('h3', '', 'Your friends'), el('span', 'nf-code', 'Up to 4 in a room'));
+    for (const f of friends) {
+      const on = isOnline(f), said = g.said?.(f.uid), row = el('div', `fr-row nf-row${said ? ` ${said}` : ''}`);
+      row.append(el('i', `dot${on ? ' on' : ''}`), el('b', '', f.name), el('small', '', SAID[said] ?? (on ? 'In the game now' : seen(f.seen) || 'Not on right now')));
+      if (said !== 'here') {
+        const asked = said === 'sent' || said === 'coming', go = btn(asked ? 'Invited' : said ? 'Ask again' : 'Invite', asked ? 'quiet' : on ? 'hot' : '', () => { g.tap(); g.invite(f); });
+        go.setAttribute('aria-label', `${asked ? 'Invited' : 'Invite'} ${f.name}`);
+        row.append(go);
+      }
+      list.append(row);
     }
     box.replaceChildren(head, list);
   }

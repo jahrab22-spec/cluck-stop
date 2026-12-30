@@ -20,8 +20,9 @@ import { freshSeed, PIECES } from './pieces.js'; // set pieces: fresh Hard seeds
 import { makeDuo, makeFlag, laneZ, SIDES, DUO_FLOORS, DUO_WINS, floorName, floorColors, isDecider, floorCards, firstFloor, duoLedge as duoLedgeOf, roundLine, championOf, knownFloor, MATCH_LENGTHS, FLOOR_MIXES, MAX_PLAYERS } from './duo.js';
 import { setupOf, bindSetup, describe, podiumHtml, lobbyHtml } from './lobby.js';
 import { gameOf, knownKo, koStandings, lastStanding, stampedeChampion, stampedeStandings, knownHearts, AIR_TIPS, AIRBORNE, HEARTS, HERD_WORLD } from './duo.js';
-import { gameLine } from './lobby.js';
+import { blurb, summary, RACE_GAMES } from './lobby.js';
 import { botRun, botAt, freshBird, rankPack, packWinner, leaderOf, toWin, readBird, causeOf, CAUSES, paceOf } from './pack.js';
+import { makeGhosts, HOWS } from './ghosts.js';
 import { makeRoom, warmUp, readCode, parseJoin, joinHash } from './net.js';
 import { makeRng, hashString } from './rng.js';
 import { makeCloud, cleanName, parseFriend, isOnline, beats, jumpBests } from './cloud.js';
@@ -1031,6 +1032,7 @@ function letGo(ts) {
     myGo('tc');
     return;
   }
+  if (run.pack) packLet(n); // Endless online: for your ghost on their phones
   if (gateTick >= 0 && n >= gateTick) { bonk(); return; }
   myGo('tl', n, holdStart - plankFrom);
   if (run.fuse && !run.fuse.out) run.fuse.beat = true; // in time, if you land
@@ -1209,7 +1211,7 @@ function quit() {
     finishDaily();
     return;
   }
-  if (duo) { showParty(); return; }
+  if (duo) { showParty(duo.far ? null : place); return; } // back to the setup it came from
   if (run.mode === 'close') { leaveCourse(); return; }
   if (run.race) { room?.send('rq'); leaveRoom(); goHome(); return; }
   if (run.pack) { goHome(); return; } // Endless online: the host counts you out, with what you made
@@ -2764,7 +2766,7 @@ click('t-replay', () => { if (['ready', 'drop', 'settle'].includes(state)) start
 
 function leaveCourse() {
   if (run.test) { build(run.course); return; }
-  if (run.pass) { showParty(); return; }
+  if (run.pass) { showParty(run.pass.net ? null : 'pass'); return; }
   if (run.friendDare && cloud.ready) { goHome(); openFriends('inbox'); return; } // from a dare, back to the dares
   showCourses();
 }
@@ -2795,22 +2797,51 @@ for (const b of document.querySelectorAll('.sheet .close')) b.addEventListener('
 
 /* ---------- playing together ---------- */
 
-function showParty() { goHome(); screen('party'); paintSetup(); }
+/**
+ * Together, in one flow: first where and with whom (the list), then only the choices that count there, set once, and one big
+ * button. Online, that button makes the room, and the room never asks again. friend: a live invite to send once it's made.
+ */
+let place = null; // 'online', 'duel' (this phone), 'robot', 'pass', or null: the list
+const PLACE_TITLE = { online: 'Play online', duel: 'This phone', robot: 'The computer', pass: 'Pass the phone' };
+function showParty(to = null, friend = null) {
+  goHome();
+  screen('party');
+  inviting = friend;
+  showPlace(to);
+}
+function showPlace(to) {
+  place = typeof to === 'string' && PLACE_TITLE[to] ? to : null;
+  $('p-list').hidden = $('p-join').hidden = !!place;
+  $('p-pick').hidden = $('p-back').hidden = !place;
+  $('p-title').textContent = place ? PLACE_TITLE[place] : 'Play together';
+  $('n-invite').hidden = place !== 'online';
+  $('p-go').hidden = !place || place === 'online';
+  $('n-invite').textContent = inviting ? `Invite ${inviting.name}` : 'Invite friends';
+  $('p-go').textContent = place === 'pass' ? 'Start passing' : 'Start';
+  if (!place) $('n-input').value = '';
+  paintSetup();
+  setupNote();
+  friendsUI.online();
+  if (place === 'online') { warmUp(); if (store.cloud) cloud.start().then(() => friendsUI.online(), () => {}); }
+}
 for (const b of document.querySelectorAll('#p-list [data-play]')) {
   b.addEventListener('click', () => {
     wakeAudio();
+    sound.tap();
     const how = b.dataset.play;
-    if (how === 'online') { openOnline(); backTo = { on: 'online', go: showParty }; } else if (how === 'duel' || how === 'robot') startDuo(how === 'robot');
-    else if (how === 'far') { showCourses(); toast('Land one, then tap Challenge'); } else startPass(+how);
+    if (how === 'far') { showCourses(); toast('Land one, then tap Challenge'); } else showPlace(how);
   });
 }
+click('p-back', () => { inviting = null; showPlace(null); });
+click('p-go', () => { if (place === 'pass') startPass(setupOf(store).seats); else if (place === 'duel' || place === 'robot') startDuo(place === 'robot'); });
 /** Other birds for the other players: yours if you have them. */
 const crew = (n) => { const all = [store.bird]; for (const id of ['hen', 'penguin', 'duck', 'flamingo', 'hen', 'penguin']) if (all.length < 4 && !(all.length === 1 && id === 'hen') && !all.includes(id)) all.push(id); return all.slice(0, n); };
-/** How long a match is and which floors, chosen on the Together and Play online screens, kept for next time. */
-const paintSetup = bindSetup(document.body, store, save, () => { sound.tap(); if (!$('n-start').hidden) $('n-line').textContent = kindLine(onlineKind); $('p-setup-line').textContent = setupLine(setupOf(store)); });
-/** The setup in a few words, and what a new game is about, so nobody has to guess. */
-function setupLine(s) { const more = gameLine(s); return more ? `${describe(s)} ${more}` : describe(s); }
-$('p-setup-line').textContent = setupLine(setupOf(store));
+/** The game, how long a match is and which floors, chosen once on Together, kept for next time. */
+const paintSetup = bindSetup($('p-setup'), store, save, () => { sound.tap(); setupNote(); }, () => place);
+/** What the picked game is, so the difference between them is plain. */
+function setupNote() { $('p-setup-line').textContent = place ? blurb(setupOf(store), place) : ''; }
+/** Online: a duel game, or one of the two-phone races. */
+const kindOf = (s) => (RACE_GAMES.has(s.game) ? s.game : 'duel');
 
 /** Every round its own run, plank, speed, world and floor, the same on every phone (duo.js). */
 const duoLedge = () => duoLedgeOf(duoPlan);
@@ -2989,8 +3020,9 @@ const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or T
  * What this copy of the game can do beyond its PROTOCOL number, said after it in 'b' (an older game sends nothing there, and
  * ignores it). ko2: the Knockout rule where the worst still goes when some tie or fall (duo.js knockedOutAll). The host
  * plays it only when every phone in the room says so; otherwise everybody keeps to the old rule and they all still agree.
+ * ghost: Endless online ghosts (the y messages). The host sends and passes them on only to phones that say so.
  */
-const CAN = ['ko2'];
+const CAN = ['ko2', 'ghost'];
 let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
 const ENDED = {
   offline: ['Can’t get online', 'Online duels need the internet, and the game’s own website or the Android app.'],
@@ -3009,6 +3041,7 @@ function leaveRoom() {
   document.body.classList.remove('lost', 'far', 'picking');
   if (duo) { $('banner').className = ''; $('toast').classList.remove('show'); }
   seats = []; match = null; lastInfo = null; asked.clear();
+  dropInvites();
   if (!room) return;
   const r = room;
   room = null;
@@ -3018,23 +3051,93 @@ function leaveRoom() {
 function onlineCard(title, line, show) {
   $('n-title').textContent = title;
   $('n-line').textContent = line;
-  for (const id of ['n-start', 'n-code', 'n-wait', 'n-lobby']) $(id).hidden = !show.includes(id);
+  for (const id of ['n-sum', 'n-code', 'n-wait', 'n-lobby']) $(id).hidden = !show.includes(id);
   $('n-again').hidden = !show.includes('n-again');
+  friendsUI.online(); // more friends to invite, in the host's room
 }
-/** Without a code you choose: invite, or type a code. With one you go straight in. */
+/** Without a code: set the game up on Together first. With one you go straight in, and a guest is never asked a thing. */
 function openOnline(code = null) {
+  if (!code) { showParty('online'); return; }
   goHome();
   warmUp();
   inviting = null;
-  $('n-invite').textContent = 'Invite a friend';
   tally = [0, 0];
   asked.clear();
   screen('online');
-  paintSetup();
   if (window.claude?.use || navigator.onLine === false) { onlineCard(...ENDED.offline, []); return; } // a Claude page can't reach another phone
-  if (!code) { onlineCard('Play online', kindLine(onlineKind), ['n-start']); setOnlineKind(onlineKind); $('n-input').value = ''; friendsUI.online(); if (store.cloud) cloud.start().then(() => friendsUI.online(), () => {}); return; }
   onlineCard('Finding your friend', `Room ${code}`, ['n-wait']);
   connect(code);
+}
+/** The host makes a room for what was set on Together, and sends the live invite if a friend was picked. */
+function hostRoom() {
+  const f = inviting;
+  goHome();
+  warmUp();
+  tally = [0, 0];
+  asked.clear();
+  screen('online');
+  backTo = { on: 'online', go: () => showParty() };
+  if (window.claude?.use || navigator.onLine === false) { onlineCard(...ENDED.offline, []); return; } // a Claude page can't reach another phone
+  onlineKind = kindOf(setupOf(store));
+  inviting = f;
+  onlineCard(f ? `Inviting ${f.name}` : 'Invite friends', 'Making a room…', ['n-wait']);
+  connect(null);
+}
+
+/* ---------- live invites: the host asks friends into the same room, one tap each ---------- */
+
+/** uid → { f, id, at, state }: 'sent', 'coming' (they said yes), 'no' (not now), 'quiet' (no answer). Here is seen by name. */
+const invited = new Map();
+const isHere = (f) => seats.some((s) => s.slot > 0 && !s.bot && s.name === (cleanName(f.name) ?? f.name));
+const pendingInvites = () => [...invited.values()].filter((r) => (r.state === 'sent' || r.state === 'coming') && !isHere(r.f));
+/** What a friend's invite is doing, for the friends list and the empty seats. */
+function inviteState(uid) {
+  const r = invited.get(uid);
+  if (!r) return null;
+  return isHere(r.f) ? 'here' : r.state;
+}
+/** The host: a live invite into this room. More friends than seats and the room grows, up to 4. */
+function inviteFriend(f) {
+  if (!room?.host || !room.code || match || run?.race) return;
+  const was = inviteState(f.uid);
+  if (was === 'here') { toast(`${f.name} is here`); return; }
+  if (was === 'sent' || was === 'coming') { toast(`${f.name} has your invite`); return; }
+  if (!cloud.ready) { toast('Couldn’t reach your friends. Send the link instead'); return; }
+  const need = seats.length + pendingInvites().length + 1;
+  if (need > room.seats) {
+    if (onlineKind !== 'duel') { toast(`${RACES[onlineKind].name} is for two. For more of you, pick Endless`); return; }
+    if (need > MAX_PLAYERS) { toast(`The room is full: ${MAX_PLAYERS} birds at most`); return; }
+    room.seats = need; // one more seat for them
+  }
+  const r = { f, id: null, at: Date.now(), state: 'sent' };
+  invited.set(f.uid, r);
+  cloud.send(f.uid, { kind: 'live', code: room.code, mode: onlineKind }).then((id) => { r.id = id; }, () => {
+    if (invited.get(f.uid) !== r) return;
+    invited.delete(f.uid);
+    toast(`Couldn’t reach ${f.name}. Send the link instead`);
+    showLobby();
+  });
+  setTimeout(() => { if (invited.get(f.uid) === r && r.state === 'sent' && !isHere(f)) { r.state = 'quiet'; showLobby(); } }, 35000); // their invite shows for 30 seconds
+  showLobby();
+}
+/** The host's invites, from the friends service: a yes says so first, a "not now" takes the invite away. */
+function invitesHeard(list) {
+  let changed = false;
+  for (const r of invited.values()) {
+    if (!r.id || r.state === 'no' || r.state === 'coming' || isHere(r.f)) continue;
+    const d = list.find((x) => x.id === r.id);
+    if (d?.state === 'seen') { // on their way: the invite has done its job
+      r.state = 'coming'; changed = true;
+      cloud.dismiss(r.id);
+      setTimeout(() => { if (r.state === 'coming' && !isHere(r.f) && invited.get(r.f.uid) === r) { r.state = 'quiet'; showLobby(); } }, 45000);
+    } else if (!d) { r.state = 'no'; changed = true; }
+  }
+  if (changed) showLobby();
+}
+/** Invites nobody answered go when the room does, or when the game starts. */
+function dropInvites() {
+  for (const r of invited.values()) if (r.id && (r.state === 'sent' || r.state === 'quiet')) cloud.dismiss(r.id);
+  invited.clear();
 }
 function connect(code) {
   duoPlan = null;
@@ -3045,9 +3148,9 @@ function connect(code) {
       seats = [{ who: '', slot: 0, bird: store.bird, name: myName(), ver: PROTOCOL }];
       $('n-code').querySelector('b').textContent = c;
       const f = inviting;
-      if (f && cloud.ready) { cloud.send(f.uid, { kind: 'live', code: c, mode: onlineKind }).catch(() => toast('Couldn’t reach them. Send the link instead')); onlineCard(`Waiting for ${f.name}`, `They’ll see your invite in the game. Or send the link.`, ['n-code', 'n-wait']); return; }
-      if (r.seats > 2) { showLobby(); return; }
-      onlineCard('Invite a friend', 'Send them the link, then come back here and wait.', ['n-code', 'n-wait']);
+      inviting = null;
+      if (f) inviteFriend(f); // picked on Together: their invite goes now, into this room
+      showLobby();
     },
     open(who) {
       if (r !== room) return;
@@ -3097,20 +3200,31 @@ function showLobby() {
   const list = seats.map((s) => ({ name: s.name, bird: s.bird, away: s.away, bot: !!s.bot }));
   room.send('l', list.map((p) => [p.name, p.bird, p.away ? 1 : 0, p.bot ? 1 : 0]), room.seats);
   paintLobby(list, room.seats, 0);
-  const n = seats.length;
-  if (document.body.dataset.screen !== 'online' || (inviting && n < 2)) return;
-  onlineCard(n > 1 ? `${n} of ${room.seats} here` : 'Invite friends', n > 1 ? 'It starts when everyone’s in. Or start now, or fill the empty seats with computer birds.' : `Room for ${room.seats}. Send them the link, then wait here. Or play the computer birds now.`, ['n-code', 'n-lobby', ...(n < 2 ? ['n-wait'] : [])]);
+  if (document.body.dataset.screen !== 'online' || !room.code) return;
+  const n = seats.length, wait = pendingInvites().map((r) => r.f.name), many = onlineKind === 'duel' && room.seats > 2;
+  const title = n > 1 ? `${n} of ${room.seats} here` : wait.length > 1 ? `${wait.length} invites out` : wait.length ? `Waiting for ${wait[0]}` : 'Invite friends';
+  const pals = cloud.ready && cloud.friends().length > 0, ask = pals ? 'Tap friends below, or send the link or the code.' : 'Send them the link, or read out the code.';
+  const line = n > 1 && n < room.seats ? `It starts when everyone’s in. Or start now${many ? ', or fill the empty seats with computer birds' : ''}.`
+    : wait.length ? `They’ll see your invite in the game.${onlineKind === 'duel' ? ' Ask more below, or send the link.' : ''}`
+      : many ? `Room for ${room.seats}. ${ask} Or play computer birds now.` : ask;
+  onlineCard(title, line, ['n-sum', 'n-code', 'n-lobby', ...(n < 2 ? ['n-wait'] : [])]);
 }
+const INVITE_SAYS = { sent: 'Invited…', coming: 'On the way…', no: 'Not now', quiet: 'No answer' };
 function paintLobby(list, n, me) {
-  $('n-players').innerHTML = lobbyHtml(list, n, me); // names are escaped there
-  const go = room?.host && !match && list.length >= 2 && list.length < n;
+  const host = room?.host && !match, asked = host ? pendingInvites().map((r) => ({ name: r.f.name, how: INVITE_SAYS[r.state] })) : [];
+  $('n-players').innerHTML = lobbyHtml(list, n, me, asked); // names are escaped there
+  const go = host && list.length >= 2 && list.length < n;
   $('n-go').hidden = !go;
   if (go) $('n-go').textContent = `Start with ${list.length}`;
-  const fill = room?.host && !match && list.length >= 1 && list.length < n, empty = n - list.length;
+  const fill = host && onlineKind === 'duel' && n > 2 && list.length >= 1 && list.length < n, empty = n - list.length;
   $('n-fill').hidden = !fill;
   if (fill) $('n-fill').textContent = empty === 1 ? 'Add a computer bird' : `Add ${empty} computer birds`;
+  $('n-rules').hidden = !!host || (!room?.host && !lastInfo?.setup); // the host has the line at the top; a guest sees it once the host has said
   $('n-rules').textContent = describe(room?.host ? setupOf(store) : { ...setupOf(store), ...(lastInfo?.setup ?? {}) });
+  if (host) { $('n-sum').querySelector('span').textContent = summary(setupOf(store), n); $('n-change').hidden = list.length > 1; } // once somebody's in, the game stays
 }
+/** Change what's played: back to Together, before anybody has come in. The room and its invites go. */
+click('n-change', () => { if (room?.host && seats.length < 2) showParty('online'); });
 click('n-go', () => { if (room?.host && !match && seats.length >= 2) hostMatch(true); });
 click('n-fill', () => {
   if (!room?.host || match || !seats.length) return;
@@ -3170,6 +3284,7 @@ function welcomeBack() {
 function fromFriend(m, who) {
   const [kind, ...x] = m;
   if (typeof kind === 'string' && kind[0] === 'x') { packHeard(kind, x, who); return; } // Endless online
+  if (typeof kind === 'string' && kind[0] === 'y') { ghostHeard(kind, x, who); return; } // Endless online: ghosts
   if (room.host && LANE_AT[kind]) { // a guest's thumb: say whose it is, use it, and pass it on to the others
     const s = seatOf(who);
     if (!s || s.away || s.gone) return;
@@ -3301,6 +3416,7 @@ function sendPlan(s, wins, out, ko = duo?.ko ?? [], hp = duo?.hp ?? null) {
 /** The phone that invited says what is played. fresh: a new match, with everybody who is still here. */
 function hostMatch(fresh, fill = false) {
   if (fresh) {
+    dropInvites(); // it has started: invites nobody answered go
     const set = setupOf(store), seed = newSeed();
     seats = seats.filter((s, k) => k === 0 || s.bot || (!s.gone && room.isUp(s.who)));
     for (const s of seats) if (s.bot) s.bird = s.name = null; // a rematch deals the computer birds afresh, so no two matches look alike
@@ -3384,7 +3500,7 @@ let inviting = null; // the friend a live invite is for
 const cloud = makeCloud({ on: {
   me() { store.cloud = true; save(); syncProfile(); friendsUI.refresh(); },
   friends(list) { const n = list.filter((f) => isOnline(f)).length; $('friends-tag').textContent = n ? `${n} online` : list.length ? `${list.length} ${list.length === 1 ? 'friend' : 'friends'}` : 'Dare them'; $('party-tag').textContent = n ? `${n} ${n === 1 ? 'friend' : 'friends'} online` : 'Online or 1 phone'; $('b-party').classList.toggle('live', n > 0); friendsUI.refresh(); },
-  dares(list, fresh) { friendsUI.dares(list); for (const d of fresh) heardDare(d); },
+  dares(list, fresh) { friendsUI.dares(list); for (const d of fresh) heardDare(d); if (invited.size) invitesHeard(list); },
 } });
 const courseOf = (h) => parseCourse(h)?.course ?? null;
 const friendName = (uid) => cloud.friend(uid)?.name ?? 'your friend';
@@ -3392,7 +3508,9 @@ const friendsUI = makeFriends({
   cloud, store, save, toast, sound, screen, modes: MODES, tap: () => sound.tap(),
   raceName: (k) => RACES[k]?.name ?? 'Duel', courseName: (d) => courseOf(d.course)?.name ?? 'a course', last: () => store.lastRun,
   share: (t) => shareText(t), link: (h) => gameUrl(h), play: playDare, dareBack, live: liveInvite,
-  open: (tab) => { const was = document.body.dataset.screen, prev = backTo; openFriends(tab); if (was === 'online') backTo = { on: 'friends', go: () => { openOnline(); backTo = prev; } }; },
+  open: (tab) => { const was = document.body.dataset.screen, prev = backTo; openFriends(tab); if (was === 'party') backTo = { on: 'friends', go: () => { showParty('online'); backTo = prev; } }; },
+  room: () => !!(room?.host && room.code && !match && !run?.race && document.body.dataset.screen === 'online' && !$('n-lobby').hidden), // the host's room, open for more
+  invite: (f) => inviteFriend(f), said: (uid) => inviteState(uid), place: () => document.body.dataset.screen === 'party' && place,
   inviting: () => inviting?.uid,
 });
 function syncProfile() { if (cloud.ready && cloud.me.name) cloud.profile({ bird: store.bird, best: jumpBests(store.bests) }).catch(() => {}); }
@@ -3435,8 +3553,9 @@ function playDare(d) {
   hideInvite();
   const mine = d.from === cloud.me?.uid;
   if (d.kind === 'live') {
-    cloud.dismiss(d.id);
-    if (Date.now() - d.at > 180000 || !readCode(d.code)) { toast('That invite has run out'); return; }
+    if (Date.now() - d.at > 180000 || !readCode(d.code)) { cloud.dismiss(d.id); toast('That invite has run out'); return; }
+    const id = d.id;
+    cloud.seen(id).catch(() => {}).finally(() => setTimeout(() => cloud.dismiss(id), 8000)); // a yes shows in the host's lobby first, then the invite goes
     onlineKind = RACES[d.mode] ? d.mode : 'duel';
     openOnline(readCode(d.code));
     return;
@@ -3489,14 +3608,12 @@ function dareBack(d) {
   const dare = d.kind === 'course' ? { kind: 'course', course: d.course, target: d.got } : { kind: 'score', seed: d.seed, style: d.style, target: d.got, ...(unitOf(d) === 'jumps' ? { mode: 'jumps' } : {}) };
   cloud.send(d.from, dare).then(() => { toast(`Dared ${d.fromName || 'them'} to beat your ${scoreText(d, d.got)}`); sound.goal(); }).catch(() => toast('Couldn’t send it. Check the internet'));
 }
+/** Play now with a friend: into the room you're hosting, or Together's online setup with their name on the button. */
 function liveInvite(f) {
   const was = document.body.dataset.screen;
-  openOnline();
-  if (was === 'friends') backTo = { on: 'online', go: () => openFriends('list') };
-  inviting = f;
-  $('n-title').textContent = `Play ${f.name}`;
-  $('n-invite').textContent = `Invite ${f.name}`;
-  friendsUI.online();
+  if (room?.host && room.code && !match && !run?.race) { if (was !== 'online') screen('online'); inviteFriend(f); return; }
+  showParty('online', f);
+  if (was === 'friends') backTo = { on: 'party', go: () => openFriends('list') };
 }
 click('b-friends', openFriends);
 setInterval(() => { if (!document.hidden) cloud.beat(); }, 45000);
@@ -3513,6 +3630,7 @@ const RACES = {
 let onlineKind = 'duel', theirName = 'Them', raceWait = null, raceSent = '';
 /** The inviter picks the race and a seed, and starts once the other phone says it can play it. Older games can't. */
 function askRace(kind) {
+  dropInvites();
   const seed = newSeed();
   clearTimeout(raceWait?.timer);
   raceWait = { kind, seed, timer: setTimeout(() => { if (raceWait?.seed === seed) { raceWait = null; room?.send('v'); endVersions(); } }, 7000) };
@@ -3608,16 +3726,7 @@ function raceResult() {
   finishParty(won ? 'You win!' : draw ? 'Draw!' : `${theirName} wins!`, tally[0] + tally[1] > 1 ? `${why} Races: you ${tally[0]}, them ${tally[1]}.` : why, nums, [], () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked.add(myLane()); room.send('a', myLane()); rematch(); }, pay);
   if (won) fx.confetti(bird.root.position.x, bird.root.position.y + 1, 0, 40);
 }
-for (const b of document.querySelectorAll('#n-modes button')) b.addEventListener('click', () => { sound.tap(); setOnlineKind(b.dataset.kind); });
-function setOnlineKind(kind) {
-  onlineKind = kind;
-  for (const b of $('n-modes').children) { const on = b.dataset.kind === kind; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
-  $('n-duel').hidden = kind !== 'duel';
-  if (!$('n-start').hidden) $('n-line').textContent = kindLine(kind);
-}
-/** What an online game is. A duel says how it is set up. */
-const kindLine = (kind) => (kind === 'duel' && ['endless', 'stampede'].includes(setupOf(store).game) ? describe(setupOf(store), true) : kind === 'duel' ? `A bird each, on every screen. ${setupOf(store).game === 'bullseye' ? 'Closest to the gold line wins. ' : 'Closest to the edge wins. '}${describe(setupOf(store), true)}` : RACES[kind].line);
-click('n-invite', () => { onlineCard('Invite a friend', 'Making a room…', ['n-wait']); connect(null); });
+click('n-invite', hostRoom);
 click('n-send', async () => {
   const link = gameUrl(joinHash(room.code));
   const r = await shareText(`🐔 ${RACES[onlineKind].ask} on Cluck Stop, right now: ${link}`);
@@ -3831,8 +3940,8 @@ const roundCm = (cm) => (cm == null ? null : Math.round(cm * 100) / 100);
 /** The host: the plan, then everybody starts. */
 function hostPack() {
   const set = setupOf(store), info = { n: match.n, seed: duoPlan.seed, pace: paceOf(set.pace), birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots: seats.filter((q) => q.bot).map((q) => q.slot) };
-  for (const s of seats.slice(1)) if (!s.bot && !s.away && !s.gone) room.sendTo(s.who, 'xp', { ...info, you: s.slot });
-  startPack({ ...info, you: 0 });
+  for (const s of seats.slice(1)) if (!s.bot && !s.away && !s.gone) room.sendTo(s.who, 'xp', { ...info, you: s.slot, ...(s.can?.includes('ghost') ? { gh: 1 } : {}) }); // gh: this host passes ghosts on
+  startPack({ ...info, you: 0, gh: true });
 }
 /** A guest: the plan, checked. late: the game began without this page (it was opened again), so it can only watch. */
 function packPlan(i) {
@@ -3841,7 +3950,7 @@ function packPlan(i) {
   if (!n || you < 0 || typeof i.seed !== 'string' || !/^[a-z0-9]{1,12}$/.test(i.seed)) return false;
   if (run?.pack?.seed === i.seed) return true; // back on the line, and still playing
   const each = (a, f) => Array.from({ length: n }, (_, k) => f(Array.isArray(a) ? a[k] : undefined, k));
-  startPack({ n, you, seed: i.seed, pace: paceOf(i.pace), late: !!i.late, vt: Number.isFinite(i.vt) && i.vt > 0 ? i.vt : 0,
+  startPack({ n, you, seed: i.seed, pace: paceOf(i.pace), late: !!i.late, vt: Number.isFinite(i.vt) && i.vt > 0 ? i.vt : 0, gh: i.gh === 1,
     birds: each(i.birds, (b, k) => (FLOCK.some((q) => q.id === b) ? b : k === you ? store.bird : 'hen')),
     names: each(i.names, (s, k) => cleanName(s) ?? (k === 0 ? hostName : null) ?? SIDES[k].name),
     bots: (Array.isArray(i.bots) ? i.bots : []).filter((k, j, a) => Number.isInteger(k) && k > 0 && k < n && k !== you && a.indexOf(k) === j) });
@@ -3856,7 +3965,9 @@ function startPack(i) {
   const bots = new Set(i.bots), pk = run.pack = { n: i.n, me: i.you, seed: i.seed, pace: i.pace, names: i.names, bots,
     plans: Array.from({ length: i.n }, (_, k) => (bots.has(k) ? botRun(i.seed, k, i.pace) : null)),
     line: Array.from({ length: i.n }, () => freshBird()), stops: Array.from({ length: i.n }, () => ({})), shown: new Set(), ko: new Set(),
-    vt: i.vt ?? 0, at: performance.now(), seq: 0, log: [], told: '', painted: '', lead: -1, leadAt: 0, mine: false, final: null, pay: 0, outbox: null };
+    vt: i.vt ?? 0, at: performance.now(), seq: 0, log: [], told: '', painted: '', lead: -1, leadAt: 0, mine: false, final: null, pay: 0, outbox: null,
+    gh: !!i.gh, my: { holding: false, i: 0, seq: 0, n: null, sent: null }, on: Array(i.n).fill(0), began: performance.now(), taught: false }; // ghosts: gh, my go (my), the ledge each is on (on)
+  ghosts.start({ n: i.n, me: i.you, names: i.names, birds: i.birds, colors: SIDES.map((q) => q.color), bots, plans: pk.plans, seed: i.seed });
   pk.timer = setInterval(() => packTick(pk), 250);
   document.body.classList.add('packing');
   screen('play');
@@ -3917,6 +4028,18 @@ function packNews() {
   const html = pk.line.map((b, k) => `<li style="--p:${SIDES[k].color}" class="${[k === lead ? 'lead' : '', k === pk.me ? 'me' : '', b.out ? 'out' : ''].join(' ').trim()}"><i></i><span>${escName(k === pk.me ? 'You' : packName(k))}</span><b>${b.score}</b>${b.golds ? `<small>★${b.golds}</small>` : ''}</li>`).join('')
     + (need ? `<li class="lead"><span>To win</span><b>${need}</b></li>` : '');
   if (html !== pk.painted) { pk.painted = html; $('pack').innerHTML = html; } // names are escaped
+  packAhead(pk);
+}
+/** Who is on another ledge than you, under the strip: "Ann · 2 ahead". Whoever is on yours runs there as a ghost. */
+function packAhead(pk) {
+  const list = [];
+  for (let k = 0; k < pk.n && !pk.mine && !pk.final; k++) {
+    if (k === pk.me || pk.line[k].out) continue;
+    const d = (pk.bots.has(k) ? pk.line[k].score : Math.max(pk.on[k], ghosts.ledgeOf(k) ?? 0)) - run.i;
+    if (d) list.push(`<span style="--p:${SIDES[k].color}">${escName(packName(k))} · ${Math.abs(d)} ${d > 0 ? 'ahead' : 'behind'}</span>`);
+  }
+  const html = list.join('');
+  if (html !== pk.chip) { pk.chip = html; aheadChip.innerHTML = html; } // names are escaped
 }
 /** The flags of the others' stops on the ledge you are on. */
 function packFlags() {
@@ -3945,6 +4068,7 @@ function packHeard(kind, x, who) {
     const b = pk.line[k];
     if (b.out || rec.score < b.score) return; // out already, or an old one
     Object.assign(b, rec);
+    if (Number.isInteger(x[3]) && x[3] >= 0 && x[3] < 5000) pk.on[k] = x[3]; // the ledge they are on
     if (host) { room.sendExcept(who, 'xu', rec.score, rec.golds, rec.best, Number.isInteger(x[3]) ? x[3] : rec.score, k); packJudge(); }
     packNews();
     if (pk.mine) packCard();
@@ -4087,6 +4211,82 @@ function packResend() {
   if (pk.outbox) room.send(...pk.outbox); else { pk.told = ''; packTell(); }
 }
 
+/* ---------- Endless online: the others as ghosts on your ledge, live (ghosts.js draws them) ---------- */
+
+// Only when you press and let go is sent: every phone has the same ledge, so it can play the run in between itself.
+// yh: holding (ledge, which go, where the run starts). yl: let go (ledge, go, ticks or -1 for "it ended by itself", where it
+// ended, how (ghosts.js HOWS), cm short of the edge if on the plank). yf: it ended elsewhere after all, a flap or a rescue
+// (ledge, go, end, how, cm). yc: never mind, a tap or a rewind (ledge, go). The host adds whose it is, last, and passes it on
+// to the phones that said 'ghost' in 'b' (CAN). A guest sends them only to a host that passes them on (gh in its plan).
+const ghosts = makeGhosts({ scene, ledgeOf: (i) => ledgeFor(i) });
+const aheadChip = Object.assign(document.createElement('p'), { id: 'ghostchip' });
+$('pack').after(aheadChip);
+const Y_AT = { yh: 3, yl: 6, yf: 5, yc: 2 }; // where the host puts whose it is
+const AFTER = new Set(['skid', 'settle', 'lunge', 'totter', 'midair', 'falling', 'caught', 'rescue']); // after letting go, on the same ledge
+const howOf = (v) => (v === 'perfect' ? 'p' : v === 'safe' ? 's' : v === 'fall' ? 'f' : 'c');
+const r3 = (s) => Math.round(s * 1000) / 1000;
+/** Your go, to every phone that shows ghosts. */
+function ghostSay(kind, ...a) {
+  const pk = run?.pack;
+  if (!room || !pk?.gh || pk.mine || pk.final) return;
+  if (!room.host) { room.send(kind, ...a); return; }
+  for (const s of seats) if (s.slot > 0 && !s.bot && !s.away && !s.gone && s.can?.includes('ghost')) room.sendTo(s.who, kind, ...a, 0);
+}
+/** You let go after n ticks. From letGo. */
+function packLet(n) { const m = run.pack?.my; if (m?.holding) m.n = n; }
+/** Every frame of your Endless online run: watch your own go and tell the others when you press, let go, or it changes. */
+function packWatch() {
+  const pk = run.pack, m = pk.my;
+  if (pk.mine || pk.final) return;
+  if (state === 'run') {
+    if (!m.holding) { Object.assign(m, { holding: true, i: run.i, seq: m.seq + 1, n: null, sent: null }); ghostSay('yh', m.i, m.seq, r3(startS)); }
+    return;
+  }
+  const cmOf = (how, end) => (how === 'p' || how === 's' ? roundCm(edgeCm(cur.ledge, end)) : null);
+  if (m.holding) {
+    m.holding = false;
+    if (state === 'ready' || state === 'rewind' || m.i !== run.i) { ghostSay('yc', m.i, m.seq); return; } // a tap, a bonk or a lesson
+    const skidding = state === 'skid' && m.n != null, end = skidding ? stop : birdS, how = skidding ? howOf(verdict) : verdict === 'fall' ? 'h' : 'c';
+    m.sent = { end, how };
+    ghostSay('yl', m.i, m.seq, m.n ?? -1, r3(end), how, cmOf(how, end));
+    return;
+  }
+  if (!m.sent || m.i !== run.i) return;
+  if (state === 'rewind') { m.sent = null; ghostSay('yc', m.i, m.seq); return; }
+  if (!AFTER.has(state)) return;
+  const end = state === 'rescue' ? footing() : m.sent.how === 'h' ? m.sent.end : stop, how = state === 'rescue' ? 's' : m.sent.how === 'h' ? 'h' : howOf(verdict); // a flap, a rescue, or the fox
+  if (Math.abs(end - m.sent.end) > 0.004 || how !== m.sent.how) { m.sent = { end, how }; ghostSay('yf', m.i, m.seq, r3(end), how, cmOf(how, end)); }
+}
+/** A ghost's go from another phone, checked before it is used. who: which guest, on the host. */
+function ghostHeard(kind, x, who) {
+  const pk = run?.pack, at = Y_AT[kind];
+  if (!pk || at == null || pk.final) return;
+  const k = room.host ? seatOf(who)?.slot : x[at], [i, seq] = x;
+  if (!packLane(pk, k) || pk.line[k].out || !Number.isInteger(i) || i < 0 || i > 5000 || !Number.isInteger(seq) || seq < 0 || seq > 1e6) return;
+  const s = (v, lo, hi) => Number.isFinite(v) && v >= lo && v <= hi, how = kind === 'yl' ? x[4] : x[3], cm = kind === 'yl' ? x[5] : x[4];
+  if (kind === 'yh' && !s(x[2], 0, 60)) return;
+  if (kind === 'yl' && !(Number.isInteger(x[2]) && x[2] >= -1 && x[2] < 50000 && s(x[3], -60, 200))) return;
+  if (kind === 'yf' && !s(x[2], -60, 200)) return;
+  if ((kind === 'yl' || kind === 'yf') && (!HOWS.includes(how) || !(cm === null || s(cm, 0, 2000)))) return;
+  const m = x.slice(0, at);
+  if (!ghosts.hear(kind, m, k)) return;
+  if (kind === 'yh' && i > pk.on[k]) pk.on[k] = i;
+  if (room.host) for (const q of seats) if (q.slot > 0 && q.slot !== k && !q.bot && !q.away && !q.gone && q.can?.includes('ghost')) room.sendTo(q.who, kind, ...m, k);
+}
+/** Every frame: the ghosts on your ledge. Hidden on rides, jetpacks, replays, the pause screen and once you're out. */
+function ghostFrame(dt) {
+  const pk = run?.pack;
+  if (!pk || pk.mine || pk.final || document.body.dataset.screen !== 'play' || replay || ['voyage', 'jet', 'over'].includes(state) || !cur) { ghosts.hide(); return; }
+  const quiet = LIVE.has(state) ? 'hidden' : ''; // "2 ahead" makes way for the cm of your stop
+  if (aheadChip.style.visibility !== quiet) aheadChip.style.visibility = quiet;
+  const rate = pk.line.some((b, k) => !b.out && !pk.bots.has(k)) ? 1 : 4, now = performance.now();
+  const shown = ghosts.frame({ i: run.i, cur, now, vt: pk.vt + (Math.min(1000, now - pk.at) / 1000) * rate, edge: cur.ledge.edge, fogged: cur.fogged && !!cur.ledge.fog, dark, out: pk.line.map((b) => b.out), time, dt });
+  if (shown && !pk.taught && now - pk.began > 3800) { // the first two games: say what they are
+    pk.taught = true;
+    if ((store.seen.ghosts ?? 0) < 2) { store.seen.ghosts = (store.seen.ghosts ?? 0) + 1; save(); toast('See-through birds are the others, live'); }
+  }
+}
+
 /* ---------- Nest: bank it or risk it ---------- */
 
 function showBank() {
@@ -4223,6 +4423,7 @@ function step(dt, now, gap) {
   if (duo) { birdS = duo.step(dt, now, time); cur.bounce = damp(cur.bounce, birdS > L.cliff ? 0.14 : 0, 8, dt); return; }
   if (replay) rollReplay(dt);
   turnTick();
+  if (run.pack) packWatch(); // Endless online: your go, for your ghost on the others' phones
   const teach = !run.alone && state === 'run' && !calm.matches && (L.loop ? loopA > 0 && (store.loops ?? 0) < SLAM_LESSONS : flying && L.net != null && store.slams < SLAM_LESSONS);
   if (L.bubble && state === 'run' && birdS >= L.bubble.a) { // inside the bubble: the ledge's clock runs slow
     slow = L.bubble.slow;
@@ -4925,7 +5126,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const gap = now - last;
   last = now;
-  if (paused) { renderer.render(scene, camera); return; } // everything holds still
+  if (paused) { ghosts.hide(); renderer.render(scene, camera); return; } // everything holds still, and the ghosts go
   const dt = Math.min(0.05, Math.max(0, gap / 1000)) * pace;
   if (pace !== 1) { // the clocks that time you slow down with everything else, so your release is still measured exactly
     const lag = Math.min(gap, 50) * (1 - pace);
@@ -4942,6 +5143,7 @@ function frame(now) {
   cur.update(dt, time);
   fx.lay(cur, layAt);
   next?.update(dt, time);
+  ghostFrame(dt); // Endless online: the others on your ledge
   for (const o of old) { o.t -= dt; o.l.update(dt, time); if (o.t <= 0) o.l.dispose(); }
   old = old.filter((o) => o.t > 0);
   floatPrize(cur, dt);
@@ -4998,6 +5200,8 @@ window.__cluck = {
   get duo() { return duo; },
   get clip() { return filmBlob && { size: filmBlob.size, type: filmBlob.type }; },
   get marks() { return marks.map((m) => m.cm); },
+  /** Endless online: every time a ghost came to rest on your screen, and what each one is doing now. */
+  get ghosts() { return { log: ghosts.log.slice(), now: ghosts.peek() }; },
   get finish() { return { said: finish.said, pace: finish.pace, cam: { ...finish.cam }, busy: finish.busy, lines: finish.lines }; },
   /** Test helper: your bird's feet as drawn this frame (the lowest point, the back of what is down there) and the plank's top under them. */
   get feet() {

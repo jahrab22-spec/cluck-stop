@@ -292,7 +292,7 @@ body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
 .fr-clear{width:100%;min-height:44px;font-size:15px;background:#eef1f6;box-shadow:0 3px 0 var(--ink)}
 .fr-row .acts .btn,.fr-row .acts .btn.icon{min-height:44px}.fr-row .acts .btn.icon{width:44px}
 /* Play online: your friends, a tap away */
-#n-friends{margin-top:16px;padding-top:12px;border-top:3px dashed rgb(42 26 58/.18)}#online #n-start[hidden]~#n-friends{display:none}
+#n-friends,#n-ask{margin-top:16px;padding-top:12px;border-top:3px dashed rgb(42 26 58/.18)}
 .nf-head{display:flex;align-items:center;gap:8px}.nf-head h3{flex:1;font:400 20px/1 "Titan One",sans-serif}.nf-code{font-size:13px;line-height:1.1;text-align:right}.nf-code b{display:block;font:400 18px/1 "Titan One",sans-serif;letter-spacing:2px;user-select:text;-webkit-user-select:text}
 .nf-head .btn{min-height:44px;padding:0 14px;font-size:16px;box-shadow:0 3px 0 var(--ink)}
 .nf-list{display:grid;gap:7px;margin-top:9px;max-height:32vh;overflow-y:auto;touch-action:pan-y;padding:2px}
@@ -322,6 +322,9 @@ body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
 #pack i{width:14px;height:14px;border-radius:50%;background:var(--p);border:2.5px solid var(--ink);flex:none}#pack span{max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #pack b{font:400 18px/1 "Titan One",sans-serif;font-variant-numeric:tabular-nums}#pack small{font-size:12px;opacity:.75}#pack .lead{background:var(--corn);transform:scale(1.06)}
 #pack .me{box-shadow:0 0 0 3px var(--p),0 2px 0 var(--ink)}#pack .out{opacity:.5;background:#e6e1ea}#pack .out span{text-decoration:line-through}
+/* Endless online: who is on another ledge than you ("Ann · 2 ahead"). Whoever is on yours is a ghost there */
+#ghostchip{display:none;justify-content:center;flex-wrap:wrap;gap:4px 10px;max-width:370px;margin:4px auto 0;padding:0 6px;font:700 13px/1.2 "Baloo 2",system-ui,sans-serif;color:var(--ink)}body.packing #ghostchip:not(:empty){display:flex}
+#ghostchip span{display:flex;align-items:center;gap:4px;padding:1px 8px;border-radius:10px;background:rgba(255,255,255,.78)}#ghostchip span::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--p)}
 #o-nums .podium small.live{color:#2f9a2a}.podium small{font:700 14px/1 "Baloo 2",system-ui,sans-serif;opacity:.8;white-space:nowrap}
 .tag{position:fixed;pointer-events:none;transform:translate(-50%,-100%);display:none;font:700 13px/1 "Baloo 2",system-ui,sans-serif;color:#fff;text-shadow:0 1px 0 var(--ink);background:var(--p);border:2px solid var(--ink);border-radius:9px;padding:3px 7px 2px;white-space:nowrap}.tag.show{display:block}body.paused .tag,body.picking .tag{display:none}
 #reel .row .btn.icon{flex:none;width:58px}
@@ -344,5 +347,25 @@ body.film #pf{display:none}
 .pop.zero{color:var(--corn);font-size:64px;text-shadow:0 0 18px rgb(255 207 31/.8)}.pop.zero small{color:#fff}#o-nums p.zero,.zero-badge{display:inline-block;margin:6px auto 0;padding:2px 12px;border:3px solid var(--ink);border-radius:12px;background:var(--corn);color:var(--ink);font:400 20px/1.3 "Titan One",system-ui,sans-serif}
 /* Stampede: hearts left, in place of the win pips. Six games online: two rows of three */
 #pads .pips.hearts{gap:2px}#pads .pips.hearts i{width:auto;height:auto;border:0;border-radius:0;box-shadow:none;background:none;font:normal 400 15px/1 sans-serif;color:rgb(0 0 0/.28)}#pads .pips.hearts i::before{content:'\2665'}#pads .pips.hearts i.on{color:#fff;text-shadow:0 1px 0 var(--ink),1px 0 0 var(--ink),-1px 0 0 var(--ink),0 -1px 0 var(--ink)}
-.setup .seg[data-set=game]{flex-wrap:wrap;row-gap:7px}#p-setup .seg[data-set=game] button{flex:1 0 40%}#n-duel .seg[data-set=game] button{flex:1 0 28%}
+.setup .seg[data-set=game]{flex-wrap:wrap;row-gap:7px}#p-setup .seg[data-set=game] button{flex:1 0 22%;min-height:46px;line-height:1.02}
 @media (max-width:430px){.setup .seg[data-set=game] button,.setup .seg[data-set=mix] button{font-size:12.5px;letter-spacing:-.2px}}
+/* Together in one flow: where first (#p-list), then only what counts there (#p-pick), then one button. The room never asks again. */
+#party [hidden]{display:none}#party .card{overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
+#party header h2{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}#p-back{margin-right:-2px}
+#p-list{grid-template-columns:1fr 1fr}#p-list>:first-child{grid-column:1/-1}#p-list>:not(:first-child) b{font-size:19px}#p-list>:not(:first-child) small{font-size:14px}
+#p-join{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:12px;border-top:3px dashed rgb(42 26 58/.18)}#p-join span{flex:none;font:700 15px/1.05 "Baloo 2",system-ui,sans-serif;width:60px}
+#p-join #n-input{height:52px;font-size:22px;letter-spacing:2px}#p-join .btn{min-height:52px;padding:0 16px;box-shadow:0 4px 0 var(--ink)}
+.setup .p-games{display:block}#p-setup-line{margin:2px 0 4px;font-size:15px;line-height:1.25;text-align:left;opacity:.85;text-wrap:pretty}
+#p-pick .btn.big{width:100%;margin-top:14px;min-height:62px;font-size:27px}
+#n-sum{display:flex;align-items:center;gap:10px;margin-top:10px;padding:6px 6px 6px 12px;border:3px solid var(--ink);border-radius:15px;background:#fff6cf}
+#n-sum span{flex:1;min-width:0;font:700 16px/1.15 "Baloo 2",system-ui,sans-serif;text-align:left}#n-change{min-height:44px;padding:0 14px;font-size:16px;box-shadow:0 3px 0 var(--ink)}
+#n-code{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;margin-top:12px}#n-code b{flex:1 1 150px;margin:0;font-size:clamp(28px,8.400vw,40px);letter-spacing:3px;padding:8px 0 9px 3px}
+#online #n-code .btn.big{flex:1 1 130px;width:auto;margin:0;min-height:58px;font-size:19px;padding:0 10px}
+#n-players .asked{opacity:.85;border-style:dashed}#n-players .asked small{font-style:italic}
+.nf-row.here{background:#e6f7dc}.nf-row.sent small,.nf-row.coming small{font-weight:700}.nf-row.no small,.nf-row.quiet small{opacity:.6}
+.nf-row .btn.quiet{background:#eef1f6}
+@media (max-height:700px){#p-list{gap:8px;margin-top:10px}#p-list>*{padding:9px 12px 10px}#p-list b{font-size:20px}#p-list small{font-size:14px}#p-join{margin-top:10px;padding-top:9px}#p-pick .btn.big{margin-top:10px;min-height:56px;font-size:24px}#p-setup-line{font-size:14px}}
+@media (max-width:380px){#p-setup .seg[data-set=game] button{font-size:12px;letter-spacing:-.4px}}
+#party header h2{font-size:clamp(21px,6.200vw,32px)}
+#party header{gap:8px}#party header .btn.icon{width:50px;min-height:50px;padding:6px}
+#online header h2{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:clamp(21px,6.200vw,32px)}

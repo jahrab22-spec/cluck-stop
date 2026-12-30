@@ -20,7 +20,8 @@ const MOST = 400; // ledges a computer bird can ever get to
 
 /**
  * A computer bird's whole run, worked out from the room's seed: every phone gets the same one. ledges[i]: when it cleared
- * ledge i (seconds from the start), and how. out: where, when and why it went out.
+ * ledge i (seconds from the start), and how; a: when it got there, d: how long the ledge took it (a ride comes after), for
+ * its ghost (ghosts.js). out: where, when and why it went out, and a: when it got to that ledge.
  */
 export function botRun(seed, k, pace = 'easy') {
   const P = PACES[paceOf(pace)], r = makeRng(hashString(`${seed}/pack/${k}/${paceOf(pace)}`)).next;
@@ -29,14 +30,14 @@ export function botRun(seed, k, pace = 'easy') {
   let t = 1.2 + r() * 1.4, golds = 0, best = null, clock = RUSH.seconds, out = null;
   for (let i = 0; i < MOST && !out; i++) {
     const step = P.lo + r() * (P.hi - P.lo), ride = (i + 1) % WORLD === 0 ? P.ride : 0, risk = Math.min(0.65, (P.fail + P.grow * i) / skill);
-    if (pace === 'rush' && step > clock) { out = { t: t + clock, cause: 'time' }; break; }
-    if (r() < risk || i === MOST - 1) { out = { t: t + step * (0.45 + r() * 0.3), cause: r() < 0.55 ? 'fell' : 'fox' }; break; }
-    const gold = r() < Math.min(0.7, P.gold * skill), cm = gold ? 0.2 + r() * 5.5 : 6 + r() * 70;
+    if (pace === 'rush' && step > clock) { out = { t: t + clock, cause: 'time', a: t }; break; }
+    if (r() < risk || i === MOST - 1) { out = { t: t + step * (0.45 + r() * 0.3), cause: r() < 0.55 ? 'fell' : 'fox', a: t }; break; }
+    const gold = r() < Math.min(0.7, P.gold * skill), cm = gold ? 0.2 + r() * 5.5 : 6 + r() * 70, a = t;
     t += step + ride;
     if (pace === 'rush') clock += (gold ? RUSH.gold : 0) - step;
     if (gold) golds++;
     if (best === null || cm < best) best = cm;
-    ledges.push({ t, gold, cm: Math.round(cm * 100) / 100 });
+    ledges.push({ t, gold, cm: Math.round(cm * 100) / 100, a, d: step });
   }
   return { k, skill, ledges, out: { ...out, score: ledges.length, golds, best: best === null ? null : Math.round(best * 100) / 100 } };
 }

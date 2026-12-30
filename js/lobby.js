@@ -6,15 +6,57 @@ import { PACES, paceOf } from './pack.js';
 export const DEFAULT_SETUP = { to: 3, mix: 'mix', seats: 2, game: 'classic' };
 /** Choices that are words, not numbers. */
 const WORDS = new Set(['mix', 'game', 'pace']);
-/** Games that are online only, and not duel games: Turns, and Endless (pack.js). */
-const ONLINE_ONLY = new Set(['turns', 'endless']);
+/** Games that are online only, and not duel games: Turns, Endless (pack.js), and the two-phone races. */
+const ONLINE_ONLY = new Set(['turns', 'endless', 'rush', 'last']);
+/** The two-phone races: one friend, and nothing to set but the game. */
+export const RACE_GAMES = new Set(['rush', 'last']);
+/** Where Together plays: online, a duel on this phone, against the computer, or pass the phone. */
+export const PLACES = ['online', 'duel', 'robot', 'pass'];
+/** The game as played there: an online-only game is Classic anywhere else. */
+export const gameHere = (s, place) => (place !== 'online' && ONLINE_ONLY.has(s.game) ? 'classic' : s.game);
+/** Which setup rows a place and a game use, so nobody is asked anything that doesn't count. */
+export function rowsFor(place, game) {
+  const duel = place === 'online' || place === 'duel' || place === 'robot';
+  return {
+    game: duel,
+    seats: place === 'pass' || place === 'duel' || (place === 'online' && !RACE_GAMES.has(game)), // the computer picks its own number
+    pace: place === 'online' && game === 'endless',
+    to: duel && (game === 'classic' || game === 'bullseye'),
+    mix: duel && Object.hasOwn(GAMES, game),
+  };
+}
+/** What a game is, in a line or two, so the difference between them is plain before you pick. */
+export function blurb(s, place) {
+  const g = gameHere(s, place), robot = place === 'robot', first = `First to ${s.to} ${s.to === 1 ? 'win' : 'wins'}.`;
+  if (place === 'pass') return 'One phone, three Close Call courses, one go each. Flags show where everyone stopped. Lowest total wins.';
+  return {
+    classic: `Everyone runs at once. Closest to the edge wins the round. ${first}`,
+    bullseye: `A gold line on the plank, somewhere new each round. Closest to it wins, short or long. ${first}`,
+    knockout: `The worst bird each round is out. Last bird standing wins.${robot ? ' You and 3 computer birds.' : ''}`,
+    stampede: `Everyone on one plank at once, harder every ledge. 3 hearts each: fall and lose one, a gold wins one back.${robot ? ' You and 3 computer birds.' : ' Last bird standing wins.'}`,
+    turns: 'Three Close Call courses, one go at a time, and everyone watches every go. Lowest total wins.',
+    endless: `Everyone’s own endless run, all at the same time. See everyone’s bird live. Last bird standing wins. ${{ easy: 'Easy: the fox waits.', hard: 'Hard: the fox goes for you.', rush: 'Rush: 60 seconds.' }[paceOf(s.pace)]}`,
+    rush: 'Two phones, the same ledges, 60 seconds each, their score live on yours. Most jumps wins.',
+    last: 'Two phones, the same Hard ledges at once. Fall or get caught first and you lose.',
+  }[g];
+}
+const NAMES = { turns: 'Turns', endless: 'Endless', rush: 'Rush race', last: 'Last bird' };
+/** What will be played online, in one short line for the room. seats: how many the room holds. */
+export function summary(s, seats = s.seats) {
+  const bits = [NAMES[s.game] ?? GAMES[s.game]?.name ?? 'Classic'];
+  if (s.game === 'endless') bits.push(PACES[paceOf(s.pace)].name);
+  if (s.game === 'classic' || s.game === 'bullseye') bits.push(`first to ${s.to}`);
+  if (Object.hasOwn(GAMES, s.game) && s.mix !== 'mix') bits.push(`${FLOOR_MIXES[s.mix].name.toLowerCase()} floors`);
+  bits.push(RACE_GAMES.has(s.game) ? '2 players' : `${seats} players`);
+  return bits.join(' · ');
+}
 /** The saved choices, each one checked, so an old or odd save can't break a match. */
 export function setupOf(store) {
   const s = { ...DEFAULT_SETUP, ...(store.duel ?? {}) };
   if (!MATCH_LENGTHS.includes(s.to)) s.to = DEFAULT_SETUP.to;
   if (!FLOOR_MIXES[s.mix]) s.mix = DEFAULT_SETUP.mix;
   if (!(Number.isInteger(s.seats) && s.seats >= 2 && s.seats <= MAX_PLAYERS)) s.seats = DEFAULT_SETUP.seats;
-  s.game = ONLINE_ONLY.has(s.game) ? s.game : gameOf(s.game); // Turns and Endless are online only, and not duel games
+  s.game = ONLINE_ONLY.has(s.game) ? s.game : gameOf(s.game); // Turns, Endless and the races are online only, and not duel games
   if (s.game === 'endless') s.pace = paceOf(s.pace); else delete s.pace; // Endless: Easy, Hard or Rush
   return s;
 }
@@ -36,20 +78,19 @@ export const gameLine = (s, online = false) => (s.game === 'endless' && online ?
 /**
  * Every row of buttons with data-set="to|mix|seats|game" inside `root` becomes a choice. Tapping one saves it and calls changed(setup).
  */
-export function bindSetup(root, store, save, changed = () => {}) {
+export function bindSetup(root, store, save, changed = () => {}, where = () => 'online') {
   const rows = [...root.querySelectorAll('[data-set]')];
   const paint = () => {
-    const s = setupOf(store);
+    const place = where(), s = setupOf(store);
+    s.game = gameHere(s, place); // an online-only game shows as Classic on this phone
+    const show = rowsFor(place, s.game);
     for (const row of rows) for (const b of row.children) {
       const v = WORDS.has(row.dataset.set) ? b.dataset.v : Number(b.dataset.v), on = (row.dataset.set === 'pace' ? s.pace ?? 'easy' : s[row.dataset.set]) === v;
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', on);
+      if (b.dataset.only) b.hidden = b.dataset.only !== place; // online-only games are only offered online
     }
-    for (const row of rows) if (row.dataset.set === 'to') row.parentElement.classList.toggle('off', s.game === 'knockout' || s.game === 'stampede'); // no "first to" in a knockout or a stampede
-    for (const row of rows) { // only the rows the game uses, where that game can be picked: Endless has a pace, and no "first to" or floors
-      const here = !!row.closest('.setup')?.querySelector(`[data-set=game] [data-v="${s.game}"]`), key = row.dataset.set;
-      row.parentElement.hidden = key === 'pace' ? !(here && s.game === 'endless') : here && ONLINE_ONLY.has(s.game) && (key === 'to' || key === 'mix');
-    }
+    for (const row of rows) row.parentElement.hidden = !show[row.dataset.set]; // only the rows that count here, for this game
   };
   for (const row of rows) {
     row.setAttribute('role', 'radiogroup');
@@ -78,9 +119,15 @@ export function podiumHtml(wins, names, out = [], me = -1, ko = null) {
   const rows = list.map((s) => `<li style="--p:${SIDES[s.k].color}"${s.k === me ? ' class="me"' : ''}><b>${s.out ? '–' : s.place}</b><span>${esc(names[s.k] ?? SIDES[s.k].name)}${s.k === me ? ' (you)' : ''}</span>${tail(s)}</li>`);
   return `<ol class="podium">${rows.join('')}</ol>`;
 }
-/** Who is in the room so far. list: [{ name, bird, away }], the host first. me: your place in it, or -1. */
-export function lobbyHtml(list, seats, me = -1) {
-  const rows = list.map((p, k) => `<li style="--p:${SIDES[k].color}"${p.away ? ' class="away"' : p.bot ? ' class="bot"' : ''}><i></i><span>${esc(p.name)}${k === me ? ' (you)' : ''}</span><small>${k === 0 ? 'Host' : p.bot ? 'Computer' : p.away ? 'Reconnecting…' : 'Ready'}</small></li>`);
-  for (let k = list.length; k < seats; k++) rows.push(`<li class="empty"><i></i><span>Waiting…</span></li>`);
+/**
+ * Who is in the room so far. list: [{ name, bird, away }], the host first. me: your place in it, or -1.
+ * asked: friends the host invited who aren't here yet, [{ name, how }], shown in the empty seats.
+ */
+export function lobbyHtml(list, seats, me = -1, asked = []) {
+  const rows = list.map((p, k) => `<li style="--p:${SIDES[k].color}"${p.away ? ' class="away"' : p.bot ? ' class="bot"' : ''}><i></i><span>${esc(p.name)}${k === me && p.name !== 'You' ? ' (you)' : ''}</span><small>${k === 0 ? 'Host' : p.bot ? 'Computer' : p.away ? 'Reconnecting…' : 'Ready'}</small></li>`);
+  for (let k = list.length; k < seats; k++) {
+    const a = asked[k - list.length];
+    rows.push(a ? `<li class="empty asked"><i></i><span>${esc(a.name)}</span><small>${esc(a.how)}</small></li>` : `<li class="empty"><i></i><span>Waiting…</span></li>`);
+  }
   return rows.join('');
 }
