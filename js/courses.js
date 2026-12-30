@@ -1,6 +1,7 @@
 // Courses for Close Call: the built-in ones, the ones people build, and the links that carry them.
 // No graphics here, so the tests use it too.
-import { runPath, stopPoint, ticksToReach, targetSpeed, TICKS_PER_MS } from './physics.js';
+import { runPath, stopPoint, ticksToReach, targetSpeed, judge, TICKS_PER_MS, TICK, SPRING_TICKS, AIR_TICKS } from './physics.js';
+import { HOP_PAD } from './levels.js';
 
 /** What a course can be built from. `w` is how much lane it takes. `once`: a course has room for one. */
 export const TILES = {
@@ -26,12 +27,133 @@ export const WORLDS = ['Meadow', 'Canyon', 'High Seas', 'Blossom', 'Snowline', '
 export const PLANKS = { n: 'Normal plank', s: 'Short plank', l: 'Long plank', h: 'Broken plank', e: 'Rubber band', v: 'Sliding plank', p: 'Wormhole', y: 'Haystack' };
 /** Made of something only a newer game can build: older phones can't play it online. */
 export const needsNew = (c) => /[rq]/.test(c.tiles) || c.plank === 'p' || c.plank === 'y';
+
+/*
+ * Stunt parts: the runs' stunts (pieces.js STUNTS and its STUNT_PARTS), to build trick stages with. Each one is a tile in the lane (at: 'tile')
+ * or a plank (at: 'plank'), and sets the same ledge fields levels.js does (hops, gap, spring, zip), so physics.js plays a built
+ * one exactly as a run plays it. They came after protocol 10: a phone that can build them says 'parts' in 'b' (main.js CAN),
+ * and needsStunts keeps them away from phones that can't.
+ *
+ * TO ADD ONE: one line in MAKER_PARTS. Nothing else in this file, the links, the maker or the tests needs to change.
+ *   key     a letter that kind hasn't used. Tiles still free: e j l n s v x y. Planks still free: a b c d f g m o q r t u x z
+ *   name    on its button (short: the buttons are small). color: its stripe. icon: one emoji on the button
+ *   w, once (tiles) how much lane it takes, and only one a course
+ *   piece   the pieces.js PIECES id whose banner and coach line it shows (or (course) => id)
+ *   hint    said in the maker the first time someone picks it
+ *   clash   { tiles, planks }: letters it can't share a course with
+ *   check   (course) => '' or what is wrong, for anything clash can't say
+ *   build   tiles: (ledge, x) with x where its stretch of lane starts; planks: (ledge, course) once the brink (ledge.cliff) is known.
+ *           A plank sets edge and gold itself. Use a helper below (hopPlank, gapPlank) or set physics.js fields directly
+ */
+const TALL = 'crotpq'; // things too tall to pass under a zipline
+export const MAKER_PARTS = [
+  { at: 'tile', key: 'u', name: 'Zipline', color: '#ffb020', icon: '🪢', w: 1.5, once: true, piece: (c) => ('hw'.includes(c.plank) ? 'zipdrop' : 'zipline'),
+    hint: 'Run into it holding to grab on. Let go to drop onto the plank', clash: { tiles: 'q', planks: 'jki' },
+    check: (c) => { const t = [...c.tiles.slice(c.tiles.indexOf('u') + 1)].find((q) => TALL.includes(q)); return t ? `${TILES[t].name} is too tall for under the zipline: move it before` : ''; },
+    build: (L, x) => { L.zip = { a: x + 0.55, b: Infinity, top: 2.4 }; } }, // its far post is set once the plank is
+  { at: 'plank', key: 'j', name: 'Springboard', color: '#2fb35a', icon: '🦘', piece: (c) => (c.tiles.includes('q') ? 'netboard' : 'springboard'),
+    hint: 'Stop on the island, or skid onto the trampoline to jump the hole. After a Net: ride the throw, land, then let go', build: (L) => hopPlank(L) },
+  { at: 'plank', key: 'k', name: 'Big bounce', color: '#1f8f48', icon: '🚀', piece: (c) => (c.tiles.includes('q') ? 'netboard' : 'springboard'),
+    hint: 'A bigger hole: skid onto the trampoline faster to clear it', build: (L) => hopPlank(L, { long: true }) },
+  { at: 'plank', key: 'q', name: 'Net hop', color: '#ff3d9a', icon: '🥏', piece: 'nethop',
+    hint: 'A second net on the island. Ride the first throw, keep holding, and let go in the air off the second',
+    check: (c) => (c.tiles.includes('q') ? '' : 'Net hop needs a Net in the lane to throw you onto the island'), build: (L) => netHopPlank(L) },
+  { at: 'plank', key: 'i', name: 'Island hop', color: '#74c94a', icon: '🏝️', piece: 'islandhop', clash: { tiles: 'tq' },
+    hint: 'Bounce onto the island, then bounce again. When you let go sets the second jump', build: (L) => hopPlank(L, { island: true }) },
+  { at: 'plank', key: 'w', name: 'Wide gap', color: '#5a3d2b', icon: '🕳️', piece: (c) => (c.tiles.includes('q') ? 'leap' : 'longjump'),
+    hint: 'A huge hole. Gold is on the far side: a Net, a Boost or a Zipline gets you there', build: (L) => gapPlank(L, 1.7) },
+];
+export const PART = Object.fromEntries(MAKER_PARTS.map((p) => [`${p.at}:${p.key}`, p]));
+for (const p of MAKER_PARTS) {
+  if (p.at === 'tile') TILES[p.key] = { name: p.name, color: p.color, w: p.w, once: p.once, stunt: true, icon: p.icon };
+  else PLANKS[p.key] = p.name;
+}
+const tilePart = (t) => PART[`tile:${t}`], plankPart = (k) => PART[`plank:${k}`];
+/** Has a stunt part: only a phone that says 'parts' can build it. */
+export const needsStunts = (c) => [...c.tiles].some(tilePart) || !!plankPart(c.plank);
+/** The stunt parts a course uses, lane first. */
+export const partsOf = (c) => [...new Set([...c.tiles].map(tilePart).filter(Boolean)), plankPart(c.plank)].filter(Boolean);
+
+/**
+ * A trampoline at the lip of a hole in the plank, as levels.js builds the springboard and island hop. Stop before it and you
+ * are safe on the near bit, an island. Skid onto it and it throws you over, further the faster you reach it. island: another
+ * trampoline on the grass just before the brink first, that you can hit flat out. long: a bigger hole.
+ */
+export function hopPlank(L, { island = false, long = false } = {}) {
+  if (island) { L.cliff += 1.8; L.spring = L.cliff - 1.2; }
+  if (L.net != null) brinkAtThrow(L);
+  const cliff = L.cliff, full = runPath(L, cliff + 12);
+  let land = cliff + 0.15;
+  if (island) { const n = full.s.findIndex((x) => x >= L.spring); if (n >= 0) land = Math.max(land, L.spring + full.v[n] * SPRING_TICKS * TICK); }
+  if (L.net != null) land = Math.max(land, landing(full)); // net to springboard: where the throw puts you down, still running
+  const two = island || L.net != null, at = land + (two ? 0.6 : 0.9), a = at + HOP_PAD, b = a + (long ? 1.4 : two ? 0.85 : 0.95);
+  L.hops = [at];
+  L.gap = { a, b };
+  // Let go in the air and you fly on just the same, so a full-speed launch must take you over the edge.
+  const p = runPath(L, b + 14), from = island ? L.spring : at, n = p.air.findIndex((f, k) => f > 0 && p.s[k] >= from - 1e-6);
+  const flat = n > 0 ? stopPoint(L, p, n + 1) - 0.3 : Infinity;
+  // Then the far bit is as long as the window wants, up to that, as in a run.
+  const far = ticksToReach(L, p, b + 1e-6);
+  let post = Math.round(FAR_MS * TICKS_PER_MS);
+  while (far + post < p.s.length - 1 && stopPoint(L, p, far + post) - b < 0.75) post++;
+  L.edge = Math.min(stopPoint(L, p, far + post), flat);
+  L.gold = Math.max(b + 0.25, L.edge - 0.35);
+}
+const FAR_MS = 110; // how long the finger may come up and still land on the far bit
+/** Where a run first comes down from a throw or a bounce, still running (as levels.js). */
+function landing(p) {
+  for (let n = 1; n < p.s.length; n++) if (p.air[n - 1] > 0 && !(p.air[n] > 0)) return p.s[n];
+  return p.s.at(-1);
+}
+/** After a Net, as in a run: the brink just before where its throw comes down, so the throw lands you on the island. Let go in the air and you slam down short. */
+function brinkAtThrow(L) { L.cliff = Math.max(L.cliff, landing(runPath(L, L.cliff + 14)) - 0.7); }
+/**
+ * Net hop, as levels.js builds it: the Net in the lane throws you onto an island. Ride it out, keep running, and a second net
+ * on the island's far lip throws you over a hole to the plank: let go in that throw for the gold. Let go on the island and the
+ * second net catches you, a safe stop.
+ */
+export function netHopPlank(L) {
+  brinkAtThrow(L);
+  const full = runPath(L, L.cliff + 14), land = Math.max(landing(full), L.cliff + 0.3);
+  const at = land + 1.15, a = at + 0.08;
+  L.nets = [at];
+  const p0 = runPath(L, at + 0.01), flight = (p0.v.at(-1) + 0.3 * (L.wind ?? 0)) * AIR_TICKS * TICK, b = at + flight * 0.4;
+  L.gap = { a, b };
+  const p = runPath(L, at + flight + 2), far = ticksToReach(L, p, b + 1e-6);
+  let post = Math.round(FAR_MS * TICKS_PER_MS);
+  while (far + post < p.s.length - 1 && stopPoint(L, p, far + post) - b < 0.75) post++;
+  const down = p.s.findIndex((x, n) => n > far && p.air[n] === 0 && x > b); // ride the second throw all the way down and you are past the end
+  L.edge = Math.min(stopPoint(L, p, far + post), (down > 0 ? p.s[down] : at + flight) - 0.6);
+  L.gold = Math.max(b + 0.3, L.edge - 0.35);
+}
+/** A hole `w` long in the plank. The near bit is the safe stop, and the gold is the whole far bit. */
+export function gapPlank(L, w) {
+  const a = L.cliff + 0.95, b = a + w;
+  L.gap = { a, b };
+  L.gold = b;
+  // As long as the window wants: off a zipline or a net you come down sliding.
+  const p = runPath(L, b + 12), far = ticksToReach(L, p, b);
+  L.edge = Math.max(stopPoint(L, p, far + Math.round(GAP_MS * TICKS_PER_MS)), b + 0.6);
+}
+const GAP_MS = 70;
+
+/** Trick stages: starter courses in the maker, one for each stunt. Every one is beatable (the tests check). */
+export const TRICK_STAGES = [
+  { name: 'Springboard', line: 'Jump the hole', world: 0, tiles: 'gg', plank: 'j', speed: 1, weather: 0 },
+  { name: 'Island hop', line: 'Bounce, bounce', world: 3, tiles: 'gw', plank: 'i', speed: 1, weather: 0 },
+  { name: 'Zip drop', line: 'Hang on, drop', world: 2, tiles: 'gug', plank: 'w', speed: 1, weather: 0 },
+  { name: 'Net leap', line: 'Fly the gap', world: 5, tiles: 'gq', plank: 'w', speed: 1, weather: 0 },
+  { name: 'Long jump', line: 'Boost it', world: 6, tiles: 'gz', plank: 'w', speed: 1, weather: 0 },
+  { name: 'Mega leap', line: 'A huge hole', world: 1, tiles: 'gzg', plank: 'k', speed: 1, weather: 0 },
+  { name: 'Net hop', line: 'Net, then net', world: 5, tiles: 'gq', plank: 'q', speed: 1, weather: 0 },
+  { name: 'Net to board', line: 'Fly, land, skid', world: 4, tiles: 'gq', plank: 'j', speed: 1, weather: 0 },
+];
 export const SPEEDS = ['Slow', 'Normal', 'Fast'];
 export const WEATHER = ['No wind', 'Wind behind', 'Wind ahead', 'Lights out'];
 export const MAX_TILES = 7, MAX_LENGTH = 23;
 const PLANK = Object.keys(PLANKS);
 
-const make = (id, name, world, tiles, o = {}) => { const c = { id, name, world, tiles, plank: 'n', speed: 1, weather: 0, ...o }; if (needsNew(c)) c.v7 = true; return c; };
+const make = (id, name, world, tiles, o = {}) => { const c = { id, name, world, tiles, plank: 'n', speed: 1, weather: 0, ...o }; if (needsNew(c)) c.v7 = true; if (needsStunts(c)) c.stunt = true; return c; };
 /** Chapters of the picker, in the order they are shown. `need`: stars it takes to open one. */
 export const PACKS = [
   { id: 'start', name: 'Learner Lane', line: 'One new trick at a time', need: 0 },
@@ -158,6 +280,7 @@ export function courseLedge(c) {
     if (t === 'a') L.giant = a + 0.5;
     if (t === 'r') L.barrel = { at: a + 0.6 };
     if (t === 'q') L.net = a + 0.9;
+    tilePart(t)?.build(L, a);
     x = b;
   }
   const end = c.tiles.at(-1);
@@ -170,7 +293,11 @@ export function courseLedge(c) {
   if (c.plank === 'h') { L.gap = { a: L.cliff + 0.95, b: L.cliff + 1.75 }; L.gold = L.gap.b; L.edge = L.gap.b + 0.6; }
   if (c.plank === 'v') L.slide = { amp: 0.75, period: 3.2, phase: 0 };
   if (c.plank === 'p' && !L.portal) { const a = L.cliff + 1, b = a + 1.7; L.portal = { a, b }; L.gap = { a, b }; L.gold = b; L.edge = b + 0.7; } // a wormhole over a long hole
+  plankPart(c.plank)?.build(L, c); // a stunt plank: it sets the edge and gold itself
   if (c.plank === 'y') { const at = L.cliff + 0.6; L.hay = { at, cost: 0.35 * targetSpeed(L, at) ** 2 }; L.edge = L.cliff + 2.1; L.gold = L.edge - 0.35; } // a haystack that catches the slow
+  if (L.zip) L.zip.b = Math.max(L.edge, L.gap?.b ?? 0) + 0.9; // the zipline's far post, out past the plank
+  const piece = partsOf(c).map((p) => (typeof p.piece === 'function' ? p.piece(c) : p.piece)).find(Boolean);
+  if (piece) L.piece = piece; // its banner and the coach line at the bottom
   L.edge0 = L.edge; L.gold0 = L.gold;
   const path = runPath(L, L.edge + 1);
   L.safeTicks = [ticksToReach(L, path, L.cliff), ticksToReach(L, path, L.gap?.a ?? L.edge)];
@@ -182,17 +309,54 @@ export function courseLedge(c) {
 export function problem(c) {
   if (!c.tiles.length) return 'Add something to run over';
   if (c.plank === 'p' && c.tiles.includes('p')) return 'One portal is enough: take one out or change the plank';
+  const clash = partProblem(c);
+  if (clash) return clash;
   const L = courseLedge(c), path = runPath(L, L.edge + 1.5);
   if (path.s.at(-1) < L.edge + 1) return 'Nobody would ever get there';
   let before = -1, on = 0, close = 0;
   for (let n = 60; n < path.s.length; n += 2) {
     const s = stopPoint(L, path, n);
-    if (s < before - 1e-6) return 'Those two don’t work side by side';
+    if (s < before - 1e-6) return L.zip ? 'Put some grass right after the zipline' : 'Those two don’t work side by side';
     before = s;
     if (s >= L.cliff && s <= L.edge) { on += 2; if (L.edge - s < 0.24) close += 2; }
   }
+  const stunt = needsStunts(c) ? stuntProblem(L) : ''; // the courses from before stunt parts are judged as they always were
+  if (stunt) return stunt;
   // At least a twentieth of a second to land in, and somewhere near the edge you can really stop.
   if (on / TICKS_PER_MS < 55 || close / TICKS_PER_MS < 6) return 'Nobody could stop on that plank. Change the end';
+  return '';
+}
+
+/** What a stunt part can't share a course with, or its own check. */
+function partProblem(c) {
+  for (const p of partsOf(c)) {
+    const t = [...c.tiles].find((q) => p.clash?.tiles?.includes(q) && q !== p.key), k = p.clash?.planks?.includes(c.plank) ? c.plank : null;
+    if (t) return `${p.name} and ${TILES[t].name} don’t go together: take one out`;
+    if (k) return `${p.name} and ${PLANKS[k]} don’t go together: pick one`;
+    const why = p.check?.(c);
+    if (why) return why;
+  }
+  return '';
+}
+/**
+ * A stunt course is judged as a person would land it (physics.js judge): a stop in the hole is a fall, so there must be a real
+ * window to stop safe in, a gold you can hit, and room past the hole. Says what to change when there isn't.
+ */
+function stuntProblem(L) {
+  const path = runPath(L, L.edge + 4);
+  let safe = 0, gold = 0, over = 0, past = 0;
+  for (let n = 30; n < path.s.length; n += 2) {
+    const s = stopPoint(L, path, n), v = judge(L, s);
+    if (v === 'safe' || v === 'perfect') safe += 2;
+    if (v === 'perfect') gold += 2;
+    if (L.gap && s >= L.gap.b) { over += 2; if (v !== 'fall') past += 2; }
+  }
+  if (L.zip) { const grab = path.s.findIndex((s) => s >= L.zip.a) + 1; if (grab > 0 && stopPoint(L, path, grab) > L.edge) return 'The zipline is too near the plank: put something after it'; }
+  if (L.gap && !over) return 'Nobody can make it over the hole. Try it faster, or add a Boost';
+  if (L.gap && L.edge - L.gap.b < 0.45) return 'No room to land past the hole. Try it slower';
+  if (L.gap && !past) return 'Only a flat-out jump clears that hole. Try it faster';
+  if (safe / TICKS_PER_MS < 55) return 'Nobody could stop on that plank. Change the end';
+  if (gold / TICKS_PER_MS < 12) return 'The gold is too hard to hit. Try it slower';
   return '';
 }
 
@@ -214,8 +378,10 @@ const unpack = (s) => new TextDecoder('utf-8', { fatal: true }).decode(Uint8Arra
 export function courseHash(c, cm = null) {
   return `#course-${c.world}${c.plank}${c.speed}${c.weather}${c.tiles}${cm == null ? '' : `.${Math.round(cm * 10)}`}~${pack(cleanName(c.name) || 'My course')}`;
 }
+// Built from the parts, so a new one is in the links too. A course from before stunt parts reads exactly as it did.
+const LINK = new RegExp(`^#course-([0-6])([${PLANK.join('')}])([0-2])([0-3])([${Object.keys(TILES).join('')}]{1,${MAX_TILES}})(?:\\.(\\d{1,4}))?~([\\w-]{1,110})$`);
 export function parseCourse(hash) {
-  const m = /^#course-([0-6])([nslhevpy])([0-2])([0-3])([gwimhdfbzcpotkarq]{1,7})(?:\.(\d{1,4}))?~([\w-]{1,110})$/.exec(hash ?? '');
+  const m = LINK.exec(hash ?? '');
   if (!m) return null;
   let name = '';
   try { name = cleanName(unpack(m[7])); } catch { /* a broken name is no reason not to play */ }

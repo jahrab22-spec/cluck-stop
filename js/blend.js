@@ -5,7 +5,7 @@
 // something new are left as they are, so the game still teaches itself.
 // No graphics here, so tests and the simulator use it too. levels.js builds what this deals, and checks it is fair.
 import { hashString, makeRng } from './rng.js';
-import { PIECES, PIECE_IDS, isBlend } from './pieces.js';
+import { PIECES, piecesFor, isBlend, isNetSeed } from './pieces.js';
 import { clashes, debutsFor, welcomes } from './levels.js';
 
 /** The floors a room or a run can pick. 'mix' is each style as it always was, except Hard, which gets the blend. */
@@ -19,6 +19,8 @@ export const RUN_CRAZY = [
   ['loop'], ['loop', 'chili'], ['loop', 'gap'],
   ['spring', 'hop'], ['hop', 'ice'], ['hop', 'water'], ['zip'], ['zip', 'water'], ['zip', 'ice'], ['warp', 'ice'],
 ];
+/** And on a y seed (since the net stunts), the net stunts too: a second net, a net onto a springboard, a gold cart to slam onto. */
+export const NET_CRAZY = [['net', 'nethop'], ['net', 'nethop', 'wind'], ['net', 'hop'], ['net', 'hop', 'long'], ['net', 'cart'], ['net', 'cart', 'chili']];
 /** On Easy, Crazy is gentler: one thing to learn at a time, and nothing that has to be timed in the air. */
 export const EASY_CRAZY = [['spring'], ['spring', 'water'], ['spring', 'hill'], ['portal'], ['portal', 'water'], ['portal', 'wind'], ['loop'], ['zip'], ['hop']];
 /** What a Chaos ledge piles up. */
@@ -32,6 +34,9 @@ export const chaosPool = (three = true) => { chaos2 ??= combos(2).filter(fits); 
 export const STUNT_TIPS = {
   hop: 'Springboard: skid onto it to jump the hole. Faster is further',
   zip: 'Zipline: hold to ride it, let go to drop. You fly on, so let go early',
+  nethop: 'Net hop: ride the first net all the way down. Let go in the air off the second',
+  netboard: 'Net to springboard: ride the net down, then let go so you skid onto the board',
+  cart: 'Cart catch: the gold rolls on a cart. Let go in the air to slam down on it',
 };
 
 /**
@@ -66,7 +71,7 @@ const RECENT_PIECES = 4, RECENT_FLOORS = 6;
 
 const keyOf = (f) => [...f].sort().join();
 /** The pool a Crazy or Chaos ledge is dealt from, for this style. */
-const poolOf = (kind, style) => (kind === 'crazy' ? (style === 'easy' ? EASY_CRAZY : RUN_CRAZY) : chaosPool(style !== 'easy'));
+const poolOf = (kind, style, seed) => (kind === 'crazy' ? (style === 'easy' ? EASY_CRAZY : isNetSeed(seed) ? [...RUN_CRAZY, ...NET_CRAZY] : RUN_CRAZY) : chaosPool(style !== 'easy'));
 
 /**
  * What ledge i deals, or null when the blend has nothing to do with it (then it is built exactly as it always was).
@@ -111,13 +116,13 @@ function walk(seed, i, style, w, picked) {
       d = { kind: Object.keys(open).find((k) => (at -= open[k]) <= 0) ?? 'plain' };
     }
     if (d.kind === 'piece') { // the ones you haven't had this run first, and never one of the last few
-      const ok = PIECE_IDS.filter((id) => PIECES[id].min <= n && !pieces.includes(id)), weigh = (id) => (had.has(id) ? 1 : 3);
+      const ok = piecesFor(seed).filter((id) => PIECES[id].min <= n && !pieces.includes(id)), weigh = (id) => (had.has(id) ? 1 : 3);
       let at = rng.next() * ok.reduce((a, id) => a + weigh(id), 0);
       const id = ok.find((q) => (at -= weigh(q)) <= 0) ?? ok.at(-1);
       if (id) { d.piece = id; pieces = [id, ...pieces].slice(0, RECENT_PIECES); had.add(id); } else d = { kind: 'plain' };
     }
     if (d.kind === 'crazy' || d.kind === 'chaos') {
-      const pool = poolOf(d.kind, style).filter((f) => !floors.includes(keyOf(f)));
+      const pool = poolOf(d.kind, style, seed).filter((f) => !floors.includes(keyOf(f)));
       d.features = rng.pick(pool);
       floors = [keyOf(d.features), ...floors].slice(0, RECENT_FLOORS);
     }
@@ -137,5 +142,5 @@ export function dealFeatures(deal, seed, i, k = 0) {
 
 /** A few words for the banner on a Chaos finale or a Crazy burst. */
 const NAMES = { water: 'Water', ice: 'Ice', mud: 'Mud', hill: 'Hills', boost: 'Boost', wind: 'Wind', belt: 'Belt', chili: 'Chilli', crates: 'Crates', gap: 'Broken plank', slide: 'Moving plank', giant: 'Mega bird',
-  spring: 'Trampoline', net: 'Bouncy net', portal: 'Portals', loop: 'Loop', hop: 'Springboard', zip: 'Zipline', hay: 'Haystack', warp: 'Wormhole' };
+  spring: 'Trampoline', net: 'Bouncy net', portal: 'Portals', loop: 'Loop', hop: 'Springboard', zip: 'Zipline', hay: 'Haystack', warp: 'Wormhole', nethop: 'Second net', cart: 'Gold cart' };
 export const dealLine = (features) => features.filter((f) => NAMES[f]).map((f) => (f === 'gap' && features.includes('long') ? 'Long jump' : NAMES[f])).join(' + ');

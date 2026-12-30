@@ -5,12 +5,17 @@ import { hashString, makeRng } from './rng.js';
 
 /**
  * Seeds made since set pieces: an x and ten letters or digits. Older games made six, so an old seed is never one of these.
- * Since the Hard blend, new runs and rooms get a z instead (runSeed). An x seed still deals exactly what it always did.
+ * Since the Hard blend, new runs and rooms got a z instead, and since the net stunts a y (runSeed). An x seed still deals
+ * exactly what it always did, and so does a z seed: only a y seed deals the net stunts (NET_STUNTS).
  */
-export const isFresh = (seed) => typeof seed === 'string' && /^[xz][a-z0-9]{10}$/.test(seed);
+export const isFresh = (seed) => typeof seed === 'string' && /^[xyz][a-z0-9]{10}$/.test(seed);
 /** A seed made since the Hard blend: on Hard it deals set pieces, Crazy and Chaos ledges in a mix of its own. */
-export const isBlend = (seed) => typeof seed === 'string' && /^z[a-z0-9]{10}$/.test(seed);
-export const runSeed = (random = Math.random) => freshSeed(random, 'z');
+export const isBlend = (seed) => typeof seed === 'string' && /^[yz][a-z0-9]{10}$/.test(seed);
+/** A seed made since the net stunts: its blend deals them too. A phone from before them builds a y seed's ledges as an old one. */
+export const isNetSeed = (seed) => typeof seed === 'string' && /^y[a-z0-9]{10}$/.test(seed);
+/** The letter new run seeds start with. 'z' makes one an older phone (from before the net stunts) builds the same. */
+export const RUN_LEAD = 'y';
+export const runSeed = (random = Math.random, lead = RUN_LEAD) => freshSeed(random, lead);
 export function freshSeed(random = Math.random, lead = 'x') {
   const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
   let s = lead;
@@ -63,12 +68,40 @@ export const PIECES = {
     intro: ['Zipline!', 'Grab it running. Let go to drop'], coach: ['Hold on to ride it', 'Let go early: you fly on'] },
   zipdrop: { name: 'Zip drop', min: 11, parts: ['zip', 'gap', 'long'], extra: [[], ['ice'], ['water']],
     intro: ['Zip drop!', 'Drop past the hole for the gold'], coach: ['Drop short: safe', 'Past the hole: gold'] },
+  // Net stunts (y seeds only, see isNetSeed). Each wants something new of your finger.
+  nethop: { name: 'Net hop', min: 8, parts: ['net', 'nethop'], extra: [[], [], ['wind'], ['hill'], ['chili']],
+    intro: ['Net hop!', 'Ride the first net. Let go on the second'], coach: ['Ride the first net', 'Let go on the second'] },
+  netboard: { name: 'Net to springboard', min: 9, parts: ['net', 'hop'], extra: [[], [], ['long'], ['wind'], ['hill']],
+    intro: ['Net to springboard!', 'Ride the net down, then let go to skid onto the board'], coach: ['Keep holding in the air', 'Landed? Let go!'] },
+  bullseye: { name: 'Cart catch', min: 7, parts: ['net', 'cart'], extra: [[], [], ['wind'], ['hill'], ['chili']],
+    intro: ['Cart catch!', 'The gold rolls on a cart. Slam down on it'], coach: ['Hold until it throws you', 'Let go over the cart'] },
 };
 export const PIECE_IDS = Object.keys(PIECES);
 /** The set pieces an x seed deals, in the order they came: those seeds must always deal what they always did. */
 export const FIRST_PIECES = ['wormhole', 'leap', 'island', 'longjump', 'haystack', 'barrel', 'beltgate', 'crumbleleap', 'farmyard', 'barrelgap', 'boostsaw', 'loophay'];
 /** The stunts, new with the blend. They also have to leave a gold window that is a real decision (pieceLedge). */
-export const STUNTS = ['islandhop', 'springboard', 'zipline', 'zipdrop'];
+export const STUNTS = ['islandhop', 'springboard', 'zipline', 'zipdrop', 'nethop', 'netboard', 'bullseye'];
+/** The stunts only a y seed deals. Every other seed deals the set pieces it always did (BLEND_PIECES). */
+export const NET_STUNTS = ['nethop', 'netboard', 'bullseye'];
+/** The set pieces a z seed's blend deals, in the order they came: those seeds must always deal what they always did. */
+export const BLEND_PIECES = PIECE_IDS.filter((id) => !NET_STUNTS.includes(id));
+/** The set pieces the blend may deal on this seed. */
+export const piecesFor = (seed) => (isNetSeed(seed) ? PIECE_IDS : BLEND_PIECES);
+
+/**
+ * Every stunt, as parts a course maker can offer as tiles: makeLedge(seed, i, { features }) builds one. `line` is what the
+ * finger does, for a card. Each is checked fair by windows (levels.js) when a run deals it; a course should check too.
+ */
+export const STUNT_PARTS = [
+  { id: 'springboard', name: 'Springboard', features: ['hop'], line: 'Let go before it and skid on: faster is further' },
+  { id: 'islandhop', name: 'Island hop', features: ['spring', 'hop'], line: 'Bounce onto the island, then skid onto the board' },
+  { id: 'zipline', name: 'Zipline', features: ['zip'], line: 'Hold to grab it, let go to drop and fly on' },
+  { id: 'zipdrop', name: 'Zip drop', features: ['zip', 'gap', 'long'], line: 'Drop past the hole for the gold' },
+  { id: 'netleap', name: 'Net leap', features: ['net', 'gap', 'long'], line: 'Hold into the net, let go in the air past the hole' },
+  { id: 'nethop', name: 'Net hop', features: ['net', 'nethop'], line: 'Ride the first net, let go in the air off the second' },
+  { id: 'netboard', name: 'Net to springboard', features: ['net', 'hop'], line: 'Ride the net down, then let go to skid onto the board' },
+  { id: 'bullseye', name: 'Cart catch', features: ['net', 'cart'], line: 'Let go in the air to slam down on the rolling gold' },
+];
 
 /** What to build piece `id` from on ledge i of a seed. `k` counts retries, each its own deal. */
 export function pieceFeatures(id, seed, i, k = 0) {

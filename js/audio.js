@@ -231,8 +231,13 @@ export const sound = {
     // The newer ones keep low and soft: a clanking lift hill and a rumble, a twang, a breeze.
     if (kind === 'coaster') { for (let i = 0; i < 9; i++) tone({ type: 'triangle', f: 118, f2: 92, t: i * 0.14, a: 0.004, d: 0.06, v: 0.2, filter: ['lowpass', 500, 1] }); hiss({ f: 240, f2: 420, q: 0.6, t: 1.2, a: 0.4, d: 4, v: 0.4, type: 'lowpass' }); tone({ f: 48, f2: 64, t: 1.2, a: 0.4, d: 3.8, v: 0.26 }); }
     if (kind === 'sling') sound.twang();
+    if (kind === 'snowboard') { hiss({ f: 420, f2: 260, q: 0.6, a: 0.4, d: 5, v: 0.26, type: 'lowpass' }); tone({ type: 'triangle', f: 98, f2: 82, a: 0.3, d: 1.2, v: 0.14 }); }
+    if (kind === 'trampoline') sound.sproing(1);
+    if (kind === 'hotair') { hiss({ f: 260, f2: 480, q: 0.6, a: 0.12, d: 1.3, v: 0.3, type: 'lowpass' }); [0, 2, 4].forEach((s, i) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.3 + i * 0.16, 0.2, sfx)); }
     if (kind === 'swing') { hiss({ f: 300, f2: 700, q: 0.6, a: 0.5, d: 4.5, v: 0.24, type: 'lowpass' }); [0, 2, 4].forEach((s, i) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.1 + i * 0.12, 0.22, sfx)); }
   }),
+  /** A trampoline bed throwing you up: a soft, round boing that climbs a little with each good bounce. Low and muffled. */
+  sproing: run((n = 1) => { const p = 1 + Math.min(5, n) * 0.12; tone({ type: 'triangle', f: 90 * p, f2: 250 * p, a: 0.01, d: 0.24, v: 0.34, filter: ['lowpass', 760, 0.7] }); tone({ f: 60 * p, f2: 120 * p, a: 0.01, d: 0.18, v: 0.2 }); }),
   /** Coaster brakes: a low, soft rub. */
   brake: run(() => { hiss({ f: 520, f2: 300, q: 0.8, a: 0.03, d: 0.45, v: 0.22, type: 'lowpass' }); tone({ type: 'triangle', f: 92, f2: 70, a: 0.03, d: 0.35, v: 0.2 }); }),
   bonk: run(() => { tone({ type: 'triangle', f: 330, f2: 110, d: 0.11, v: 0.55 }); tone({ f: 620, f2: 590, d: 0.3, v: 0.2 }); hiss({ f: 800, q: 1.5, d: 0.04, v: 0.3 }); cluck(0.75, 0.1, 0.14, 0.45); }),

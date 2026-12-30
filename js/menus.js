@@ -1,5 +1,5 @@
 // The course picker, the course maker and the party menu. They only show things and call back into the game.
-import { COURSES, PACKS, TILES, WORLDS, PLANKS, PLANK_KINDS, SPEEDS, WEATHER, STARS, STAR_PAY, starsFor, courseKey, fits, problem, cleanName, MAX_TILES } from './courses.js';
+import { COURSES, PACKS, TILES, WORLDS, PLANKS, PLANK_KINDS, SPEEDS, WEATHER, STARS, STAR_PAY, starsFor, courseKey, fits, problem, cleanName, MAX_TILES, PART, TRICK_STAGES, partsOf } from './courses.js';
 import { store, save } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -13,7 +13,7 @@ function strip(c) {
   s.style.background = SKY[c.world];
   for (const t of c.tiles) { const i = el('i'); i.style.cssText = `background:${TILES[t].color};flex:${TILES[t].w}`; s.append(i); }
   const p = el('i', `plank ${c.plank}`);
-  p.style.flex = c.plank === 's' ? 1 : c.plank === 'l' ? 3 : 2;
+  p.style.flex = c.plank === 's' ? 1 : 'lkiwq'.includes(c.plank) ? 3 : 2;
   s.append(p);
   return s;
 }
@@ -84,6 +84,15 @@ export function showNext() {
   list.scrollTop = low - from(top) <= list.clientHeight ? from(top) : from(row) - list.clientHeight / 3;
 }
 
+/** Old planks' colours on the plank buttons. Stunt planks bring their own (courses.js MAKER_PARTS). */
+const PLANK_COLORS = { n: '#d99a55', s: '#e8b778', l: '#b97a3f', h: '#5a3d2b', e: '#ff3d9a', v: '#59607c', p: '#9a6bff', y: '#f2c94c' };
+/** A tile's button: a stunt part has its icon and a gold star. */
+function tileButton(t, cls = '') {
+  const info = TILES[t], b = el('button', `tile${info.stunt ? ' stunt' : ''}${cls ? ` ${cls}` : ''}`, info.stunt ? `${info.icon} ${info.name}` : info.name);
+  b.dataset.tile = t;
+  b.style.setProperty('--c', info.color);
+  return b;
+}
 /** The maker. `on.change(course)` redraws the 3D view, `on.test(course)` plays it, `on.leave()` goes back. */
 export function openMaker(from, on) {
   const c = { world: 0, plank: 'n', speed: 1, weather: 0, tiles: 'gg', name: '', id: `m${Date.now().toString(36)}`, ...structuredClone(from ?? {}) };
@@ -91,12 +100,12 @@ export function openMaker(from, on) {
   const name = $('m-name');
   name.value = c.name;
   name.oninput = () => { c.name = cleanName(name.value); };
+  let tab = 'lane'; // what the palette shows: the lane's tiles, the planks, or the trick stages to start from
   const show = (redraw = true) => {
     const row = $('m-row');
     row.replaceChildren();
     [...c.tiles].forEach((t, k) => {
-      const b = el('button', `tile${k === at ? ' sel' : ''}`, TILES[t].name);
-      b.style.setProperty('--c', TILES[t].color);
+      const b = tileButton(t, k === at ? 'sel' : '');
       b.onclick = () => { at = at === k ? -1 : k; show(false); };
       row.append(b);
     });
@@ -108,9 +117,8 @@ export function openMaker(from, on) {
     $('m-why').textContent = at >= 0 ? `${TILES[c.tiles[at]].name}: move it or take it out` : bad || (c.cm == null ? 'Try it. Land it once to keep it and share it' : `Yours: ${fmt(c.cm)} cm. Change it or share it`);
     $('m-why').classList.toggle('bad', !!bad && at < 0);
     $('m-test').disabled = !!bad;
-    for (const b of $('m-tiles').children) b.disabled = !fits(c, b.dataset.tile);
+    fillPalette();
     $('m-world').lastChild.textContent = WORLDS[c.world];
-    $('m-plank').lastChild.textContent = PLANKS[c.plank];
     $('m-speed').lastChild.textContent = SPEEDS[c.speed];
     $('m-weather').lastChild.textContent = WEATHER[c.weather];
     if (redraw) on.change(c, bad);
@@ -120,16 +128,59 @@ export function openMaker(from, on) {
   $('m-left').onclick = edit(() => move(-1));
   $('m-right').onclick = edit(() => move(1));
   $('m-out').onclick = edit(() => { c.tiles = c.tiles.slice(0, at) + c.tiles.slice(at + 1); at = -1; });
-  const tiles = $('m-tiles');
-  tiles.replaceChildren(...Object.entries(TILES).map(([t, info]) => {
-    const b = el('button', 'tile', info.name);
-    b.dataset.tile = t;
-    b.style.setProperty('--c', info.color);
-    b.onclick = edit(() => { if (fits(c, t)) { c.tiles = at < 0 ? c.tiles + t : c.tiles.slice(0, at + 1) + t + c.tiles.slice(at + 1); if (at >= 0) at++; } });
-    return b;
-  }));
+  /** The palette for the tab that is open. Tiles go in after the one you tapped, or at the end. */
+  const fillPalette = () => {
+    const pal = $('m-tiles');
+    pal.className = tab;
+    for (const b of $('m-tabs').children) { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }
+    $('m-tabs').children[0].lastChild.textContent = `${c.tiles.length} of ${MAX_TILES}`;
+    $('m-tabs').children[1].lastChild.textContent = PLANKS[c.plank];
+    if (tab === 'lane') pal.replaceChildren(...Object.keys(TILES).map((t) => {
+      const b = tileButton(t);
+      b.disabled = !fits(c, t);
+      b.onclick = edit(() => { if (!fits(c, t)) return; c.tiles = at < 0 ? c.tiles + t : c.tiles.slice(0, at + 1) + t + c.tiles.slice(at + 1); if (at >= 0) at++; teach(PART[`tile:${t}`]); });
+      return b;
+    }));
+    if (tab === 'plank') pal.replaceChildren(...PLANK_KINDS.map((k) => {
+      const part = PART[`plank:${k}`], b = el('button', `tile${part ? ' stunt' : ''}${k === c.plank ? ' sel' : ''}`, part ? `${part.icon} ${PLANKS[k]}` : PLANKS[k].replace(' plank', ''));
+      b.dataset.plank = k;
+      b.style.setProperty('--c', part?.color ?? PLANK_COLORS[k]);
+      b.onclick = edit(() => { c.plank = k; teach(part); });
+      return b;
+    }));
+    if (tab === 'tricks') pal.replaceChildren(...TRICK_STAGES.map((t) => {
+      const part = partsOf(t)[0], b = el('button', 'trick');
+      b.append(el('b', '', `${part.icon} ${t.name}`), el('small', '', t.line));
+      b.style.setProperty('--c', part.color);
+      b.onclick = edit(() => {
+        const was = TRICK_STAGES.some((q) => q.name === c.name);
+        Object.assign(c, { world: t.world, tiles: t.tiles, plank: t.plank, speed: t.speed, weather: t.weather });
+        if (!c.name || was) name.value = c.name = t.name; // your own name stays
+        at = -1;
+        teach(part, `${t.name} stage! ${part.hint}. Then change anything you like`);
+      });
+      return b;
+    }));
+  };
+  for (const b of $('m-tabs').children) b.onclick = () => { on.tap(); tab = b.dataset.tab; at = -1; show(false); };
+  /** The first time someone picks a stunt part (and on every trick stage), what it does, in a bubble over the panel. */
+  let teachTimer = 0;
+  const teach = (part, line = null) => {
+    if (!part) return;
+    const key = `maker:${part.at}:${part.key}`;
+    if (!line && store.seen?.[key]) return;
+    store.seen ??= {};
+    store.seen[key] = true;
+    save();
+    const t = $('m-teach');
+    t.replaceChildren(el('b', '', `${part.icon} ${part.name}`), el('span', '', line ?? `${part.hint}. Try it to see the coach.`));
+    t.hidden = false;
+    clearTimeout(teachTimer);
+    teachTimer = setTimeout(() => { t.hidden = true; }, 6500);
+  };
+  $('m-teach').hidden = true;
+  $('m-teach').onclick = () => { $('m-teach').hidden = true; };
   $('m-world').onclick = edit(() => { c.world = (c.world + 1) % WORLDS.length; });
-  $('m-plank').onclick = edit(() => { c.plank = PLANK_KINDS[(PLANK_KINDS.indexOf(c.plank) + 1) % PLANK_KINDS.length]; });
   $('m-speed').onclick = edit(() => { c.speed = (c.speed + 1) % SPEEDS.length; });
   $('m-weather').onclick = edit(() => { c.weather = (c.weather + 1) % WEATHER.length; });
   $('m-test').onclick = () => { name.blur(); c.name ||= `Course ${store.courses.mine.length + 1}`; on.test(c); };

@@ -1,7 +1,7 @@
 // Cluck Stop: the game loop, rules, camera and screens.
 import { THREE, Builder, SHAPES, makeBackdrop, makeSea, makeStars, setSky, bloomSky, updateSky, setResolution } from './gfx.js';
 import { spring } from './motion.js';
-import { runPath, skidPath, flapPath, stopPoint, ticksToReach, flightHeight, setPlank, judge, edgeCm, isZero, surfaceAt, slopeAt, gateDrop, gateHit, CM_PER_UNIT, TICKS_PER_MS, FLAP_REACH, AIR_TICKS, PAD_HEIGHT, GATE_REACH, springHeight, beltAt, along, LOOP_R } from './physics.js';
+import { runPath, skidPath, flapPath, stopPoint, ticksToReach, flightHeight, setPlank, judge, edgeCm, isZero, surfaceAt, slopeAt, gateDrop, gateHit, CM_PER_UNIT, TICKS_PER_MS, FLAP_REACH, AIR_TICKS, PAD_HEIGHT, GATE_REACH, springHeight, beltAt, along, LOOP_R, airOf } from './physics.js';
 import { makeLedge, dailyLedge, todayKey, dailyNumber, DAILY_LEDGES, debutsFor } from './levels.js';
 import { buildLedge, biomeFor, makeClouds, cornShape, BACK, GAP, WORLD, BIOMES } from './world.js';
 import { warmGear } from './gear.js';
@@ -191,12 +191,12 @@ let dark = 0; // how far the lights have gone down
 let thudded = false, bubbled = false; // stopped against a raised drawbridge; gone into a slow-mo bubble
 
 /** A fresh set of ledges, picked so the first ride is one you've been on least, and the early ledges show you something new. */
-function newSeed() {
+function newSeed(lead) {
   const times = (s) => store.rode[rideFor(s, WORLD)] ?? 0;
   const news = (s) => Object.entries(debutsFor(s)).filter(([at, f]) => at < 16 && !store.seen[f]).length;
   let best = null;
   for (let k = 0; k < 30; k++) {
-    const s = runSeed(); // marked, so only these deal the Hard blend. Older seeds build what they always did
+    const s = runSeed(Math.random, lead); // marked, so only these deal the Hard blend. Older seeds build what they always did
     if (best === null || times(s) < times(best) || (times(s) === times(best) && news(s) > news(best))) best = s;
     if (k > 9 && !times(best)) break;
   }
@@ -384,6 +384,7 @@ const RIDE_LESSONS = 3, SLAM_LESSONS = 3, // rides are counted one by one: each 
 function updateCoach() {
   const L = cur.ledge;
   if (state === 'voyage' && voyage && ((store.rode[voyage.kind] ?? 0) < RIDE_LESSONS || voyage.kind === 'phoenix')) coach(...voyage.coach(held));
+  else if (netCoach()) coach(...netCoach());
   else if (state === 'run' && L.net != null && store.slams < SLAM_LESSONS) {
     if (flying && onTarget) coach('', 'Let go now!', 1, 'big');
     else coach(flying ? 'Wait for the gold ring' : 'Keep holding', '', 0, 'down');
@@ -526,9 +527,9 @@ function setTwist(l, kind = null) {
 /** Set pieces: the hint at the bottom, the first two times you meet each one. */
 const PIECE_LESSONS = 2;
 function pieceHint() {
-  if (!cur || !run || run.alone || document.body.dataset.screen !== 'play' || !['ready', 'run'].includes(state)) return null;
+  if (!cur || !run || (run.alone && !cur.ledge.course) || document.body.dataset.screen !== 'play' || !['ready', 'run'].includes(state)) return null;
   const id = cur.ledge.piece;
-  if (!id || (store.pieces?.[id] ?? 0) >= PIECE_LESSONS) return null;
+  if (!id || !PIECES[id] || ((store.pieces?.[id] ?? 0) >= PIECE_LESSONS && !run.test)) return null; // a stunt part in the maker: every test play
   const [a, b] = PIECES[id].coach;
   return [a, b, state === 'run' ? 1 : 0, ''];
 }
@@ -544,6 +545,7 @@ function twistHint() {
 function twistPay(gold, cm) {
   const L = cur.ledge;
   if (L.piece) { store.pieces ??= {}; store.pieces[L.piece] = (store.pieces[L.piece] ?? 0) + 1; } // set pieces: lessons left
+  if (netStunt(L)) store.netStunts = (store.netStunts ?? 0) + 1; // net stunts: the finger at the bottom, the first few times
   store.twists ??= {};
   for (const f of TWISTS) if (L[f]) store.twists[f] = (store.twists[f] ?? 0) + 1;
   if (gold && L.cart) { cur.gear.cart.win(); run.carts = (run.carts ?? 0) + 1; checkGoal(); }
@@ -989,7 +991,8 @@ function dealBanner(f) {
 /** A Crazy ledge on a run: what to do on it, said at the bottom the first three times each thing turns up (as in duels). */
 function teachRun(L) {
   if (L.deal !== 'crazy' || run?.alone) return;
-  const tips = { ...AIR_TIPS, ...STUNT_TIPS }, kind = L.features.find((f) => tips[f] && (store.airTips?.[f] ?? 0) < 3);
+  const tips = { ...AIR_TIPS, ...STUNT_TIPS }, own = L.features.includes('net') && L.features.includes('hop') ? ['netboard'] : L.features.filter((f) => f === 'nethop' || f === 'cart'); // net stunts: their own tip first
+  const kind = [...own, ...L.features].find((f) => tips[f] && (store.airTips?.[f] ?? 0) < 3);
   if (!kind) return;
   store.airTips = { ...(store.airTips ?? {}), [kind]: (store.airTips?.[kind] ?? 0) + 1 };
   save();
@@ -1409,18 +1412,22 @@ const footing = () => { const L = cur.ledge; return Math.max(L.cliff + 0.1, (L.g
 const lip = () => { const L = cur.ledge; return L.gap && stop < L.gap.b ? L.gap.a : L.edge; };
 
 /** Follows a flight off a trampoline or a net. `air` is how many ticks of it are left. */
-function flight(air) {
-  const L = cur.ledge, net = L.net != null;
+function flight(air, bounce = false) {
+  const L = cur.ledge;
   if (air === ZIP) return; // hanging from the zipline: see hang()
+  // Net stunts: a trampoline on a ledge with a net is a trampoline's flight (bounce: one off a skid, which is always one).
+  const a = airOf(L, air), net = a.kind === 'net' && !bounce;
+  air = a.kind === 'spring' ? a.left : air;
   const hop = !net && !!L.hops?.some((at) => Math.abs(birdS - at) < 0.6); // stunts: the trampoline on the plank
   if (air > 0 && !flying) {
     flying = true;
-    if (hop) cur.gear.hops?.bounce(birdS); else cur.spring();
+    const second = net && L.nets?.find((at) => Math.abs(birdS - at) < 0.6); // net stunts: the net on the island
+    if (hop) cur.gear.hops?.bounce(birdS); else if (second != null) cur.gear.nets?.bounce(second); else cur.spring();
     buzz('heavy');
     if (net) {
       sound.twang();
       shake = Math.max(shake, 0.12);
-      const x = wx(L.net) + 0.5, y = cur.y + PAD_HEIGHT;
+      const x = wx(second ?? L.net) + 0.5, y = cur.y + PAD_HEIGHT;
       fx.puff(x, y, 0, 8, '#ffffff', 1);
       fx.confetti(x, y, 0, 8);
       pop('Boiiing!', '', 'gold');
@@ -1432,7 +1439,7 @@ function flight(air) {
   } else if (air <= 0 && flying) {
     flying = false;
     flip = 0;
-    if (net) thump(0.6); // rode it all the way down without letting go
+    if (net) { thump(0.6); if (L.nets && birdS < L.nets[0]) pop('Keep holding!', 'Next net', 'gold'); } // rode it all the way down without letting go (net hop: onto the island)
     else {
       sound.land();
       fx.dust(wx(birdS), cur.y, 0, 6, birdS > L.cliff ? '#d9a368' : cur.biome.top[1]);
@@ -1467,13 +1474,25 @@ function thump(power) {
 }
 
 let onTarget = false;
+/** A net stunt: a second net, a net onto a springboard, or a gold cart to slam onto. Its ring turns gold for the gold only. */
+const netStunt = (L) => L.net != null && !!(L.nets || L.hops || L.cart);
+/** What to say at the bottom on a net stunt, the first times: they each want something new of your finger. */
+function netCoach() {
+  const L = cur.ledge;
+  if (!netStunt(L) || state !== 'run' || !run || run.alone || (store.netStunts ?? 0) >= SLAM_LESSONS) return null;
+  const off = L.nets?.[0] ?? L.hops?.[0] ?? Infinity;
+  if (flying && birdS < off - 0.5 && (L.nets || L.hops)) return ['Keep holding!', 'Ride it down', 0, 'down']; // the first throw: don't let go
+  if (L.hops && !flying && birdS > L.cliff && birdS < off) return ['', 'Let go now!', 1, 'big']; // landed on the island
+  if (flying && onTarget) return ['', 'Let go now!', 1, 'big'];
+  return [flying ? (L.cart ? 'Wait until you are over the cart' : 'Wait for the gold ring') : 'Keep holding', '', 0, 'down'];
+}
 /** Shows where you would stop if you let go now. */
 function aim(n) {
   const L = cur.ledge;
   target.visible = flying && L.net != null && state === 'run';
   if (!target.visible) { onTarget = false; return; }
   const s = stopPoint(L, path, n);
-  const end = judge(L, s), on = end === 'safe' || end === 'perfect'; // not over a hole in the plank either
+  const end = judge(L, s), on = end === 'perfect' || (end === 'safe' && !netStunt(L)); // not over a hole in the plank either (net stunts: gold only)
   if (on && !onTarget) sound.ding();
   onTarget = on;
   target.position.set(wx(s) - 0.1, cur.y + (s < L.cliff ? cur.height(s) : 0) + 0.03, 0);
@@ -2501,7 +2520,7 @@ function playCourse(course, opts = {}) {
   $('t-replay').hidden = true;
   $('t-back').lastChild.textContent = opts.test ? 'Edit' : '';
   run.test = opts.test ?? null;
-  banner(course.name, 'intro', run.mark != null ? `A friend stopped ${fmt(run.mark)} cm from the edge` : 'How close dare you go?');
+  banner(course.name, 'intro', run.mark != null ? `A friend stopped ${fmt(run.mark)} cm from the edge` : PIECES[cur.ledge.piece]?.intro[1] ?? 'How close dare you go?'); // a stunt says what to do
 }
 /** A link that carries a course, or an invitation to a duel. */
 function openLink() {
@@ -3366,8 +3385,10 @@ const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or T
  * band: computer birds in Endless and the races are dealt by the host a ledge at a time ('xt'), with the rubber band
  * (pack.js bandTempo). bot2: duel computer birds on the gentler rubber band on the score (duo.js botAim rule 2). The host
  * uses each only when every phone in the room says so, so an older phone still plays the same computer birds as the rest.
+ * nets: builds a y seed's ledges with the net stunts (pieces.js isNetSeed). The host deals a y seed only if every phone says so.
+ * parts: can build the maker's stunt parts (courses.js MAKER_PARTS). A course with any is only dealt when every phone says so.
  */
-const CAN = ['ko2', 'ghost', 'band', 'bot2'];
+const CAN = ['ko2', 'ghost', 'band', 'bot2', 'nets', 'parts'];
 /** Who won games in this room, by name, so an end card can say "Series: You 2 · Ann 1". People only: computer birds change. */
 const series = { games: 0, wins: new Map() };
 let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, hostVer = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
@@ -3865,7 +3886,8 @@ function sendPlan(s, wins, out, ko = duo?.ko ?? [], hp = duo?.hp ?? null) {
 function hostMatch(fresh, fill = false) {
   if (fresh) {
     dropInvites(); // it has started: invites nobody answered go
-    const set = setupOf(store), seed = newSeed();
+    // A y seed deals the net stunts, which a phone from before them would build differently: only if every phone says it can.
+    const set = setupOf(store), seed = newSeed(seats.every((s) => s.slot === 0 || s.bot || s.can?.includes('nets')) ? undefined : 'z');
     seats = seats.filter((s, k) => k === 0 || s.bot || (!s.gone && room.isUp(s.who)));
     for (const s of seats) if (s.bot) s.bird = s.name = null; // a rematch deals the computer birds afresh, so no two matches look alike
     for (const s of seats) if (s.bot) dressBot(s);
@@ -4110,10 +4132,14 @@ function finishParty(title, why, nums, rows, rematch, corn = 0) {
   go('over');
 }
 
+/** Can every phone in the room build this course? The new courses need protocol 7, and stunt parts need 'parts' (CAN). */
+function buildable(c) {
+  const v7 = seats.every((q) => q.bot || (q.ver ?? 0) >= 7), parts = seats.every((q) => q.slot === 0 || q.bot || q.can?.includes('parts'));
+  return (v7 || !c.v7) && (parts || !c.stunt);
+}
 function startPass(n) {
   finish.forget();
-  const v7 = seats.every((q) => q.bot || (q.ver ?? 0) >= 7); // an older phone can't build the new courses
-  const picks = COURSES.filter((c) => c.pack !== 'expert' && (v7 || !c.v7)).sort(() => Math.random() - 0.5).slice(0, PASS_ROUNDS); // pass-the-phone stays friendly: no Expert courses
+  const picks = COURSES.filter((c) => c.pack !== 'expert' && buildable(c)).sort(() => Math.random() - 0.5).slice(0, PASS_ROUNDS); // pass-the-phone stays friendly: no Expert courses
   passOn({ n, turn: 0, round: 0, picks, birds: crew(n), totals: Array(n).fill(0), marks: [] });
 }
 function passOn(pass) {
@@ -4273,8 +4299,8 @@ function turnTick() {
 }
 /** The host: pick the courses and start everybody off. */
 function hostTurns() {
-  const v7 = seats.every((q) => q.bot || (q.ver ?? 0) >= 7); // an older phone can't build the new courses
-  const picks = turnsPicks(COURSES, duoPlan.mix, PASS_ROUNDS, Math.random, (c) => v7 || !c.v7).map((c) => courseHash(c)); // the floors row picks which courses
+  const forced = window.__cluck?.turnsWith?.filter(buildable); // tests only (tools/turns-online.mjs STUNTS=1): these courses, if every phone can build them
+  const picks = (forced?.length ? forced : turnsPicks(COURSES, duoPlan.mix, PASS_ROUNDS, Math.random, buildable)).map((c) => courseHash(c)); // the floors row picks which courses
   const info = { n: match.n, seed: duoPlan.seed, courses: picks, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots: seats.filter((q) => q.bot).map((q) => q.slot) };
   for (const s of seats.slice(1)) if (!s.bot && !s.away && !s.gone) room.sendTo(s.who, 'tp', { ...info, you: s.slot });
   startTurns({ ...info, you: 0, courses: picks.map(courseOf) });
@@ -5134,8 +5160,8 @@ function step(dt, now, gap) {
         return;
       }
     }
-    if ((L.spring != null || L.hops) && !flapping) {
-      flight(skid.air[n]);
+    if ((L.spring != null || L.hops) && !flapping && !(skid.slam && n < skid.slam)) {
+      flight(skid.air[n], L.net != null);
       if (flying) {
         screech(0);
         poseBird(dt, 'air');
@@ -5234,6 +5260,7 @@ function step(dt, now, gap) {
         if (by && !napping()) { caught('short'); run.cause = by; }
         else if (run.i === 0 && run.mode !== 'daily') { toast('Hold a bit longer. Reach the plank'); sound.cluck(0.8); go('rewind'); } else if (napping()) stirs(); else caught('short');
       } else {
+        if (L.nets?.some((at) => Math.abs(stop - at) < 1e-9)) { cur.gear.nets?.bounce(stop); sound.flop?.(); pop('Caught!', 'The net held you'); } // net hop: skidded into the second net
         if (L.hay && Math.abs(stop - L.hay.at) < 1e-9) { cur.gear.hay?.catch(); sound.hay(false); buzz('light'); pop('Caught!', 'The hay held you'); } // set pieces: the haystack
         run.grabbed = verdict === 'safe' && grabBait();
         if (inReach()) startLunge(); else landSafe();

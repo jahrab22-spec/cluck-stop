@@ -195,7 +195,10 @@ export function makeLedge(seed, i, opts = {}) {
     const run = runPath(ledge, at);
     ledge.net = at;
     const flight = (run.v.at(-1) + 0.3 * wind) * AIR_TICKS * TICK;
-    ledge.cliff = cliff = at + flight * rng.range(0.42, 0.56);
+    // Net stunts: the throw lands you on an island (the near bit), so the brink is just before where it comes down.
+    // Ride it out: let go in the air and you mostly slam down short of it.
+    if (has('nethop') || has('hop')) ledge.cliff = cliff = at + flight - rng.range(0.5, 0.85);
+    else ledge.cliff = cliff = at + flight * rng.range(0.42, 0.56);
   }
 
   if (has('loop')) {
@@ -335,15 +338,18 @@ export function makeLedge(seed, i, opts = {}) {
     const full = runPath(ledge, cliff + 12);
     let land = cliff + 0.15;
     if (spring != null) { const n = full.s.findIndex((x) => x >= spring); land = Math.max(land, spring + full.v[n] * SPRING_TICKS * TICK); }
+    if (ledge.net != null) land = Math.max(land, landing(full)); // net stunts: where the throw puts you down, still running
     // After a first trampoline the island is short, so a launch from it still has some go in it; you choose before it.
-    const at = land + (spring != null ? rng.range(0.45, 0.75) : rng.range(0.75, 1.1)), a = at + HOP_PAD;
-    const b = a + (has('long') ? rng.range(1.25, 1.6) : spring != null ? rng.range(0.7, 1) : rng.range(0.8, 1.15));
+    const two = spring != null || ledge.net != null;
+    const at = land + (two ? rng.range(0.45, 0.75) : rng.range(0.75, 1.1)), a = at + HOP_PAD;
+    const b = a + (has('long') ? rng.range(1.25, 1.6) : two ? rng.range(0.7, 1) : rng.range(0.8, 1.15));
     ledge.hops = [at];
     ledge.gap = { a, b };
     const p = runPath(ledge, b + 14), far = ticksToReach(ledge, p, b + 1e-6);
     // Let go in the air and you fly on just the same, so where that takes you has to be over the edge: a full-speed launch
     // is always too much. Then the far bit is as long as the window wants, up to that.
-    const flat = stopPoint(ledge, p, p.air.findIndex((x) => x > 0) + 1) - 0.3;
+    const up = ledge.net != null ? p.air.findIndex((x, n) => x > 0 && p.s[n] >= at - 1e-9) : p.air.findIndex((x) => x > 0); // after a net: off the trampoline, not the throw
+    const flat = stopPoint(ledge, p, up + 1) - 0.3;
     let post = Math.round(safeMs * 0.8 * TICKS_PER_MS);
     while (stopPoint(ledge, p, far + post) - b < MIN_PLANK) post++;
     ledge.edge = ledge.edge0 = Math.min(stopPoint(ledge, p, far + post), flat);
@@ -353,11 +359,39 @@ export function makeLedge(seed, i, opts = {}) {
     ledge.goldTicks = [ticksToReach(ledge, p, ledge.gold0), far + post];
     ledge.tiny = false;
   }
+  if (has('nethop') && ledge.net != null) {
+    // Net hop: the net on the grass throws you onto an island. Ride it out (let go in the air and you slam down short of it),
+    // keep running, and a second net on the island's far lip throws you over a hole to the plank. Let go in that throw for the
+    // gold. Let go on the island instead and the second net catches you: a safe stop.
+    const full = runPath(ledge, cliff + 14), land = landing(full);
+    const at = land + rng.range(1, 1.35), a = at + 0.08;
+    ledge.nets = [at];
+    const p0 = runPath(ledge, at + 0.01), u = p0.v.at(-1), flight = (u + 0.3 * wind) * AIR_TICKS * TICK;
+    const b = at + flight * rng.range(0.36, 0.44);
+    ledge.gap = { a, b };
+    const p = runPath(ledge, at + flight + 2), far = ticksToReach(ledge, p, b + 1e-6);
+    let post = Math.round(safeMs * 0.75 * TICKS_PER_MS);
+    while (stopPoint(ledge, p, far + post) - b < MIN_PLANK) post++;
+    // Ride the second throw all the way down and you are past the end.
+    const down = p.s.findIndex((x, n) => n > far && p.air[n] === 0 && x > b);
+    ledge.edge = ledge.edge0 = Math.min(stopPoint(ledge, p, far + post), (down > 0 ? p.s[down] : at + flight) - 0.6);
+    post = Math.min(post, ticksToReach(ledge, p, ledge.edge0) - far);
+    ledge.gold = ledge.gold0 = Math.max(b + 0.3, Math.min(stopPoint(ledge, p, far + post - gold), ledge.edge0 - MIN_GOLD));
+    ledge.safeTicks = [ticksToReach(ledge, p, cliff), far + post];
+    ledge.goldTicks = [ticksToReach(ledge, p, ledge.gold0), far + post];
+    ledge.tiny = false;
+  }
   if (ledge.zip) ledge.zip.b = Math.max(ledge.edge0, ledge.gap?.b ?? 0) + 0.9; // the far post, out past the plank
   ledge.dark = has('dark');
   if (has('chicks')) ledge.chicks = chickTrail(ledge);
   if (has('pins')) ledge.pins = pinRows(ledge);
   return ledge;
+}
+
+/** Where a run first comes down from a throw or a bounce, still running. */
+function landing(p) {
+  for (let n = 1; n < p.s.length; n++) if (p.air[n - 1] > 0 && !(p.air[n] > 0)) return p.s[n];
+  return p.s.at(-1);
 }
 
 /** How far behind your toes each chick is. It is home if that puts it on the plank. A gold stop always brings home all three. */
@@ -436,7 +470,7 @@ export function windows(L, step = 2) {
 /** Fair enough to deal: a later let-go always stops further on, there is room to land and a gold, and holding on falls. */
 const dealable = (L) => { const w = windows(L); return w.monotone && w.lastFalls && w.safeMs >= 55 && w.goldMs >= 14 && L.edge - L.cliff <= 7.5 && stuntFair(L, w); };
 /** And for the stunts: a gold that is a real decision (no long stretch where it makes no odds when you let go), and room to land past the hole. */
-const stuntFair = (L, w) => w.goldMs <= 190 && (!(L.hops || L.zip) || !L.gap || L.edge0 - L.gap.b >= 0.7);
+const stuntFair = (L, w) => w.goldMs <= 190 && (!(L.hops || L.zip || L.nets) || !L.gap || L.edge0 - L.gap.b >= 0.7);
 
 /** A Crazy or Chaos ledge from the blend (blend.js), or null if none of a few tries came out fair. */
 function dealtLedge(seed, i, deal) {

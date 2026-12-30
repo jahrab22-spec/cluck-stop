@@ -29,6 +29,9 @@ export const RIDES = {
   sling: { name: 'slingshot', verb: 'Sling yourself to', tip: 'Hold to pull back. Let go when the dots turn gold' },
   swing: { name: 'balloon swing', verb: 'Swing to', tip: 'Hold to hook a balloon. Let go to fly' },
   coaster: { name: 'rollercoaster', verb: 'Coast to', tip: 'Hold to brake on the red. Let go on the gold' },
+  snowboard: { name: 'snowboard', verb: 'Board to', tip: 'Hold in the air to flip. Let go to land flat' },
+  trampoline: { name: 'trampolines', verb: 'Bounce to', tip: 'Tap as you land on each one. Never in the air' },
+  hotair: { name: 'hot-air balloon', verb: 'Float to', tip: 'Tap to drop a sandbag on each basket. Drop early!' },
 };
 export const KINDS = Object.keys(RIDES);
 /** What the newer rides' moments sound and look like: a sound from audio.js (and what to pass it), a buzz, a shake, a pop. */
@@ -44,6 +47,23 @@ export const CUES = {
   fling: { sound: 'whoosh' },
   great: { sound: 'trick', arg: 2, buzz: 'heavy', pop: 'Great swing!', cls: 'gold' },
   bounce: { sound: 'hay', arg: true, buzz: 'light' },
+  // The snowboard: off the kicker, each flip round, and how you came down.
+  ollie: { sound: 'whoosh' },
+  flip: { sound: 'tap' },
+  stomp1: { sound: 'trick', arg: 1, buzz: 'heavy', pop: 'Backflip!', cls: 'gold' },
+  stomp2: { sound: 'trick', arg: 3, buzz: 'win', shake: 0.25, pop: 'Double backflip!', cls: 'gold' },
+  short: { sound: 'land', buzz: 'light', pop: 'Big ones want two flips' },
+  plain: { sound: 'land', pop: 'Hold in the air to flip' },
+  wipe: { sound: 'poof', buzz: 'lose', shake: 0.35, pop: 'Wipeout!', cls: 'bad' },
+  // The trampolines: each good bounce goes higher.
+  ...Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`boing${n}`, { sound: 'sproing', arg: n, buzz: n > 2 ? 'heavy' : 'light', pop: n > 1 ? (n === 5 ? 'Sky high!' : `Bounce ×${n}`) : '', cls: 'gold' }])),
+  sag: { sound: 'hay' },
+  flop: { sound: 'flop', buzz: 'lose', pop: 'Too soon! Tap as you land', cls: 'bad' },
+  // The hot-air balloon.
+  drop: { sound: 'clunk' },
+  hit: { sound: 'hay', arg: true, buzz: 'heavy', shake: 0.12, pop: 'Got it!', cls: 'gold' },
+  bullseye: { sound: 'trick', arg: 2, buzz: 'win', shake: 0.15, pop: 'Bullseye!', cls: 'gold' },
+  miss: { sound: 'splat' },
 };
 
 /** Which ride waits before ledge i. All of them come round before any repeats, in an order set by the seed. */
@@ -800,6 +820,316 @@ const GAMES = {
       view: { from: [-12, 3.4, 3], ahead: 4.6, z: 0.9, side: 0.6 }, // from behind, a little to one side: on a phone the next balloon is up ahead
     };
   },
+
+  /**
+   * Down a ribbon of snow and over four kickers. Hold in the air to backflip; let go to open out and land flat.
+   * Come down with the finger still on, or crooked, and you wipe out. Small kickers want one flip, the big ones two.
+   * The corn waits on each landing, and only comes to you if you land your flips clean.
+   */
+  snowboard(way, s) {
+    const { r } = way, T = 6.6, rate = 1 / T, G = 40, W = 14, SPIN = 25, OPEN = 15, FLAT = 1.1, AIM = 0.5, KL = 0.03, AHEAD = 0.2;
+    // gravity, how fast you flip, how fast it winds up and how fast it stops once you let go, how far off flat still lands,
+    // where a perfect player aims (a little short), how long a kicker is, and how early a perfect player holds before one
+    const y = (u) => way.y(u) - Math.sin(Math.PI * u) * 2.4 + Math.sin(TAU * 2 * u) * 0.3;
+    const ramps = [];
+    let lip = 0.1;
+    for (const [n, big] of (r.chance(0.5) ? [false, true, false, true] : [true, false, false, true]).entries()) {
+      if (n === 2) lip = Math.max(lip, 0.57); // a run on the snow while the clouds part
+      const h = big ? 1 : 0.6, v = big ? 20 : 12.5;
+      // Jump it once at full pace, to find where you come down and how high you go.
+      let yy = y(lip) + h, vv = v, u = lip, top = { u: lip, y: yy };
+      for (let q = 0; q < 600; q++) { vv -= G / 120; yy += vv / 120; u += rate / 120; if (yy > top.y) top = { u, y: yy }; if (vv < 0 && yy <= y(u)) break; }
+      ramps.push({ lip, h, v, need: big ? 2 : 1, land: u, top, rings: [], corn: [] });
+      lip = u + 0.045;
+    }
+    const kick = (u) => { for (const q of ramps) if (u > q.lip - KL && u < q.lip) return q.h * ((u - q.lip + KL) / KL) ** 2; return 0; };
+    const ground = (u) => y(u) + kick(u);
+    // The snow, the kickers on it, and banks of snow along both sides.
+    const snow = new Builder(), Z = 2.4;
+    for (let k = 0; k < 90; k++) { const a = -0.02 + (k / 90) * 0.95, b = a + 0.95 / 90; snow.quad([way.x(a), y(a), Z], [way.x(b), y(b), Z], [way.x(b), y(b), -Z], [way.x(a), y(a), -Z], k % 2 ? '#e9f3ff' : '#d3e6fa'); } // a touch blue, so it shows against the clouds
+    const torus = way.own(new THREE.TorusGeometry(1, 0.07, 8, 28).rotateY(Math.PI / 2));
+    for (const q of ramps) {
+      for (let k = 0; k < 8; k++) {
+        const a = q.lip - KL + (k / 8) * KL, b = a + KL / 8, xa = way.x(a), xb = way.x(b), ya = y(a), yb = y(b), ta = ya + kick(a + 1e-6), tb = yb + (k === 7 ? q.h : kick(b));
+        snow.quad([xa, ta, 1.3], [xb, tb, 1.3], [xb, tb, -1.3], [xa, ta, -1.3], k % 2 ? '#d3eaff' : '#c4e2ff');
+        for (const z of [1.3, -1.3]) snow.quad([xa, ya, z], [xb, yb, z], [xb, tb, z], [xa, ta, z], '#9cc8ee');
+      }
+      const X = way.x(q.lip), Y = y(q.lip);
+      snow.quad([X, Y, 1.3], [X, Y + q.h, 1.3], [X, Y + q.h, -1.3], [X, Y, -1.3], '#9cc8ee');
+      snow.add('box', GOLD, [X - 0.05, Y + q.h, 0], [0.14, 0.08, 2.64]);
+      way.mind('kicker', X, Y + q.h, 0);
+      // A gold ring to flip through for each flip it wants. They light up as you go round.
+      for (let n = 0; n < q.need; n++) {
+        const m = new THREE.Mesh(torus, glow('#ffffff'));
+        m.position.set(way.x(q.top.u) + (q.need > 1 ? (n - 0.5) * 2.2 : 0), q.top.y + 0.7, 0);
+        m.scale.setScalar(1.45);
+        way.all.add(m);
+        q.rings.push(m);
+      }
+      for (let n = 0; n < q.need + 1; n++) { const u = q.land + 0.012 + n * 0.014; q.corn.push(way.corn_(way.x(u), y(u) + 0.25, 0, u, true)); }
+    }
+    way.all.add(snow.mesh({ cast: false, material: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }) }));
+    way.puffs(80, (k, o) => { const u = (k / 80) * 0.93, side = k % 2 ? 1 : -1; o.position.set(way.x(u) + r.range(-0.6, 0.6), y(u) - 0.3, side * r.range(2.6, 3.3)); o.scale.set(r.range(0.9, 1.5), r.range(0.4, 0.65), r.range(0.5, 0.8)); });
+
+    let k = 0, air = false, ya = 0, va = 0, a = 0, w = 0, base = 0, rest = 0, stun = 0, wob = 0, turns = 0;
+    const final = () => a + w / OPEN - base; // how far round you will have gone, if you let go now
+    const left = () => (va + Math.sqrt(Math.max(0, va * va + 2 * G * (ya - y(s.u))))) / G; // seconds until you come down
+    const land = (held) => {
+      const q = ramps[k - 1], f = final(), n = Math.round(f / TAU), clean = !held && Math.abs(f - n * TAU) < FLAT;
+      air = false; w = 0;
+      way.dip(Math.max(-3, va * 0.1));
+      if (!clean) {
+        rest = base + Math.round((a - base) / TAU) * TAU; stun = 0.55; wob = 1;
+        if (!way.magnet) for (const c of q.corn) { c.tied = true; c.m.visible = false; }
+        for (const g of q.rings) g.material.color.set('#8a90b8');
+        way.fx?.puff(s.x, s.y + 0.3, 0, 16, '#ffffff', 1.8);
+        way.emit('wipe');
+        return;
+      }
+      rest = base + n * TAU;
+      const earn = n >= q.need ? q.corn.length : n === 1 ? 1 : 0;
+      q.corn.forEach((c, m) => { if (m < earn) c.fly = true; else if (!way.magnet) c.m.visible = false; });
+      q.rings.forEach((g, m) => { if (m < n) g.userData.pop = true; });
+      way.fx?.puff(s.x, s.y, 0, 8, '#ffffff', 1.2);
+      way.emit(n >= 2 ? 'stomp2' : n === 1 ? (q.need > 1 ? 'short' : 'stomp1') : 'plain');
+    };
+    return {
+      seconds: T, y, tally: 0.94, early: 1.3,
+      step(dt, held, t) {
+        stun = Math.max(0, stun - dt); wob = Math.max(0, wob - dt * 2);
+        s.u = Math.min(1, s.u + way.pace(dt) * rate * (stun ? 0.6 : 1));
+        const q = ramps[k];
+        if (!air && q && s.u >= q.lip) { // off the lip
+          air = true; k++; ya = y(q.lip) + q.h; va = q.v; base = rest; a = rest; turns = 0;
+          way.emit('ollie');
+          way.fx?.puff(s.x, s.y, 0, 6, '#ffffff', 1);
+        }
+        if (air) {
+          for (let n = 0; n < 2; n++) { const h = dt / 2; va -= G * h; ya += va * h; w += ((held ? W : 0) - w) * (1 - Math.exp(-(held ? SPIN : OPEN) * h)); a += w * h; }
+          const on = ramps[k - 1];
+          if (a - base > (turns + 1) * TAU - 0.4) { const g = on.rings[turns++]; if (g) g.material.color.set(GOLD); way.emit('flip'); }
+          if (va < 0 && ya <= y(s.u)) land(held);
+        } else a += (rest - a) * (1 - Math.exp(-(stun ? 9 : 18) * dt));
+        s.x = way.x(s.u); s.y = air ? Math.max(ya, y(s.u)) : ground(s.u); s.z = 0;
+        s.tilt = air ? Math.atan2(va, way.speed(s.u) * rate) * 0.35 : Math.atan(way.slope(ground, s.u)) * 0.9;
+        s.flip = a; s.air = air;
+        s.roll = air ? 0 : Math.sin(t * 2.3) * 0.1;
+        s.shudder = wob ? Math.sin(t * 50) * 0.3 * wob : 0;
+        for (const p of ramps) for (const g of p.rings) if (g.userData.pop && g.visible) { g.scale.multiplyScalar(1 + dt * 3); if (g.scale.x > 6) g.visible = false; }
+      },
+      coach(held) {
+        if (air) {
+          const q = ramps[k - 1], f = final();
+          if (!held) return ['Hold: flip', 'Let go: land flat', 1, ''];
+          return f >= q.need * TAU - FLAT + 0.2 ? ['', 'Let go!', 1, 'big'] : [q.need > 1 && final() < TAU ? 'Hold: two flips' : 'Keep holding…', 'Let go to land', 0, 'down'];
+        }
+        const q = ramps[k];
+        return q && (q.lip - s.u) / rate < 0.55 ? [q.need > 1 ? 'Big one! Hold to flip twice' : 'Hold as you jump', '', 0, 'down'] : ['Hold in the air: flip', 'Let go: land flat', held ? 0 : 1, ''];
+      },
+      want() {
+        if (air) return final() < ramps[k - 1].need * TAU - AIM && left() > 0.2 ? 'down' : 'up';
+        const q = ramps[k];
+        return q && (q.lip - s.u) / rate < AHEAD ? 'down' : 'up';
+      },
+      view: { from: [-11, 3.4, 6], ahead: 4.4, z: 0.92, side: 0.6 }, // from the side, so you see yourself go round
+    };
+  },
+
+  /**
+   * A row of trampolines across the sky. Tap as you land on each one and the next bounce goes higher; tap in the air
+   * and you flop. The corn hangs where a chain of good bounces takes you, so every bounce counts.
+   */
+  trampoline(way, s) {
+    const { r, dock, end } = way, G = 50, TOP = 5, EARLY = 0.08, DOWN = 0.11, C = 0.3;
+    const H = (L) => 1.5 + 1.2 * L; // how high a bounce goes at each level
+    const pads = [{ g: way.mount, top: new THREE.Vector3(dock.x, dock.y + 0.05, 0) }];
+    for (const f of [0.165, 0.33, 0.5, 0.665, 0.81]) {
+      const g = BUILD.trampoline(true), p = new THREE.Vector3(lerp(dock.x, end.x, f), way.y(f) + r.range(-0.7, 1.1), 0);
+      g.root.position.copy(p); way.all.add(g.root);
+      way.mind('trampoline', p.x, p.y, 0);
+      pads.push({ g, top: p.clone().setY(p.y + 0.05) });
+    }
+    pads.push({ g: null, top: end.clone() });
+    const LAST = pads.length - 2; // the hop off the last one, onto the new world
+    const flight = (k, L) => {
+      const a = pads[k].top, b = pads[k + 1].top;
+      if (k === LAST) { const h = 2.4, D = 0.9; return { k, L: 0, a, b, h, D, x0: a.x + C, x1: b.x, up: (2 * (b.y - a.y) + 6.75 * h) / D, down: 0, off: true }; } // up, over, and down soft onto the new world
+      const h = H(L), D = Math.sqrt((8 * h) / G);
+      return { k, L, a, b, h, D, x0: a.x + C, x1: b.x - C, up: (b.y - a.y + 4 * h) / D, down: (b.y - a.y - 4 * h) / D };
+    };
+    const arc = (f, q, out) => out.set(lerp(f.x0, f.x1, q), f.off ? f.a.y + (f.b.y - f.a.y) * (2 * q - q * q) + 6.75 * f.h * q * (1 - q) ** 2 : lerp(f.a.y, f.b.y, q) + 4 * f.h * q * (1 - q), 0);
+    const at = new THREE.Vector3();
+    for (let k = 0; k < LAST; k++) { const f = flight(k, k + 1); for (const q of [0.36, 0.64]) { arc(f, q, at); way.corn_(at.x, at.y, 0, clamp01((at.x - dock.x) / (end.x - dock.x))); } }
+
+    let k = 0, onBed = true, decided = false, first = true, done = false, clock = 0, L = 0, tapped = false, early = false, f = null, A = 0.75, Dn = 0.42, D2 = 0, depth = 0;
+    const foxAt = new THREE.Vector3(dock.x - 1.2, dock.y - 0.7, 0), lead = new THREE.Vector3();
+    s.x = pads[0].top.x; s.y = pads[0].top.y; s.z = 0; s.pose = 'ride'; s.fox = foxAt;
+    const bottom = () => { // as low as it goes: how you tapped sets how high you go
+      decided = true;
+      if (tapped && !early) { L = Math.min(TOP, L + 1); way.emit(`boing${L}`); }
+      else if (early) { L = 0; way.emit('flop'); }
+      else { L = Math.max(0, L - 1); way.emit('sag'); }
+      s.chain = L;
+      f = flight(k, L);
+      D2 = (A * Math.PI) / (2 * f.up);
+    };
+    const now = () => (onBed && !decided && !tapped) || (!onBed && f && k < LAST && !tapped && !early && f.D - clock <= EARLY);
+    return {
+      seconds: 6.5, middle: { y: pads[3].top.y + 3, z: 0 }, room: 7.5, early: 1.45,
+      press() {
+        if (done) return;
+        if (onBed && !decided) { tapped = true; return; }
+        if (onBed) return; // on the way back up: too late for this one, too soon for the next
+        if (f.D - clock <= EARLY) tapped = true;
+        else if (k < LAST && !tapped) early = true;
+      },
+      step(dt, held, t) {
+        clock += dt;
+        if (onBed) {
+          const pad = pads[k];
+          if (!decided) {
+            const q = clamp01(clock / Dn);
+            depth = first ? A * smooth(q) : A * Math.sin((Math.PI / 2) * q);
+            s.x = lerp(pad.top.x - (first ? 0 : C), pad.top.x, q);
+            if (clock >= Dn) { clock -= Dn; bottom(); }
+          }
+          if (decided) {
+            const q = clamp01(clock / D2);
+            depth = A * Math.cos((Math.PI / 2) * q);
+            s.x = lerp(pad.top.x, pad.top.x + C, q);
+            if (clock >= D2) { clock -= D2; onBed = false; tapped = early = first = false; depth = 0; }
+          }
+          s.y = pad.top.y - depth;
+          pad.g.sink(depth);
+          s.squash = 1 - depth * 0.22; s.pose = 'ride'; s.tilt = 0; s.spin = 0;
+        }
+        if (!onBed && !done) {
+          const q = clamp01(clock / f.D);
+          arc(f, q, at); s.x = at.x; s.y = at.y;
+          s.squash = 1; s.pose = 'air';
+          const trick = smooth(clamp01((q - 0.15) / 0.7)); // high bounces turn tricks: a flip, then a twist on top
+          s.tilt = way.calm || f.L < 3 ? 0 : -TAU * trick;
+          s.spin = way.calm || f.L < TOP ? 0 : TAU * trick;
+          if (q >= 1) {
+            clock -= f.D; k++;
+            if (k > LAST) done = true;
+            else { onBed = true; decided = false; A = Math.max(0.3, (-f.down * DOWN * 2) / Math.PI); Dn = DOWN; }
+          }
+        }
+        s.u = done ? 1 : Math.min(0.999, clamp01((s.x - dock.x) / (end.x - dock.x)));
+        lead.set(s.x - 1.5, s.y - 0.4, s.z - 0.9); // the fox bounces along behind, a little late
+        foxAt.lerp(lead, 1 - Math.exp(-6 * dt));
+        s.foxSpin = 1 + Math.sin(t * 7) * 0.3;
+        for (const p of pads) p.g?.update(t, 0, dt);
+      },
+      coach: () => (done || (!onBed && k === LAST) ? [] : now() ? ['Now!', '', 0, 'tap big'] : [L ? `Tap as you land · ×${L}` : 'Tap as you land', '', 0, '']),
+      want: () => ((onBed && !decided && !tapped) || (!onBed && f && k < LAST && !tapped && !early && f.D - clock <= 0.05) ? 'tap' : 'up'),
+      get high() { return L; },
+      view: { from: [-12, 3.2, 4.5], ahead: 4.2, z: 0.98 },
+    };
+  },
+
+  /**
+   * A hot-air balloon over a sea of cloud, with baskets riding on it. Tap to drop a sandbag: it flies on as it falls,
+   * so drop it well before you get there. Every bag you drop makes you lighter and higher, so the next one falls longer.
+   */
+  hotair(way, s) {
+    const { r, dock, end } = way, T = 6.8, G = 22, DRAG = 0.5, HIT = 2.2, LIFT = 0.5, BAGS = 7, BAG = -0.5;
+    const x = (u) => lerp(dock.x, end.x, u - Math.sin(TAU * u) * 0.04); // a steadier speed than most, for aiming
+    const cruise = (u) => way.y(u) + Math.sin(Math.PI * u) * 2.6;
+    const deck = (xx) => { const u = clamp01((xx - dock.x) / (end.x - dock.x)); return way.y(u) - 5.8 + Math.sin(TAU * 1.5 * u) * 0.4; };
+    const targets = [0.18, 0.28, 0.37, 0.72, 0.84].map((f, k) => { // well clear of the clouds: you drop long before you get there
+      const X = x(f), A = k < 2 ? 0 : r.range(1.2, 2) * r.pick([-1, 1]), w = r.range(1.4, 1.9), ph = r.range(0, TAU); // the first two sit still
+      const b = new Builder();
+      for (const [dx, dy, dz, q] of [[0, -0.5, 0, 1.4], [1.1, -0.6, 0.6, 1], [-1.1, -0.55, -0.5, 1.05], [0.4, -0.7, -1.1, 0.9], [-0.5, -0.65, 1.1, 0.95]]) b.add('blob', '#ffffff', [dx, dy, dz], [q, q * 0.6, q]);
+      b.add('tube', '#b5803a', [0, 0.1, 0], [0.95, 0.6, 0.95]).add('tube', '#7a4526', [0, 0.42, 0], [1.02, 0.09, 1.02]);
+      for (const yy of [-0.05, 0.22]) b.add('tube', '#9a5b2e', [0, yy, 0], [0.97, 0.06, 0.97]);
+      b.add('tube', '#e2392f', [0, 0.47, 0], [0.88, 0.03, 0.88]).add('tube', '#ffffff', [0, 0.48, 0], [0.58, 0.03, 0.58]).add('tube', '#e2392f', [0, 0.49, 0], [0.28, 0.03, 0.28]);
+      const g = b.mesh(), y0 = deck(X);
+      g.position.set(X, y0, 0);
+      way.all.add(g);
+      way.mind('basket', X, y0, 0);
+      const own = [-0.35, 0.35].map((dx) => way.corn_(X + dx, y0 + 0.15, 0, f, true));
+      return { g, own, y0, ph, hit: false, aimed: false, burst: 0, off: -99, was: -99, at: (tt) => X + A * Math.sin(w * tt + ph) };
+    });
+    way.puffs(60, (k, o) => { const u = 0.08 + (k / 60) * 0.84; o.position.set(x(u) + r.range(-1, 1), deck(x(u)) - r.range(0.8, 1.6), (k % 2 ? 1 : -1) * r.range(1.5, 6)); o.scale.set(r.range(1.4, 2.4), r.range(0.5, 0.8), r.range(1, 1.6)); });
+    // Where a bag let go now would come down: a ring on the clouds.
+    const ring = new THREE.Mesh(way.own(new THREE.TorusGeometry(0.9, 0.1, 6, 24).rotateX(Math.PI / 2)), glow('#e2392f', 0.9)); // red, like the targets, to show on the white
+    ring.visible = false;
+    way.all.add(ring);
+    const bagGeo = way.own(new Builder().add('ball', '#c8a46a', [0, 0, 0], [0.24, 0.28, 0.24]).add('tube', '#7a4526', [0, 0.26, 0], [0.08, 0.1, 0.08]).mesh().geometry);
+    let tt = 0, bags = BAGS, liftTo = 0, lastX = dock.x, lastY = dock.y;
+    const vel = new THREE.Vector3(), lift = spring(0, 3, 0.8), falling = [], pred = { x: 0, t: 0 };
+    way.mount.bags(BAGS);
+    const predict = () => {
+      let tf = 0.8, px = s.x;
+      for (let n = 0; n < 3; n++) { px = s.x + (vel.x * (1 - Math.exp(-DRAG * tf))) / DRAG; const h = s.y + BAG - (deck(px) + 0.45); tf = (vel.y + Math.sqrt(Math.max(0, vel.y * vel.y + 2 * G * h))) / G; }
+      pred.x = px; pred.t = tf;
+      return pred;
+    };
+    const ready = () => bags > 0 && s.u < 0.86 && tt > 0.15;
+    return {
+      // The islands sit far below the cloud deck, out of the way of the baskets. The last corn comes up late.
+      seconds: T, x, y: (u) => way.y(u) - 10, tally: 0.93, middle: { y: cruise(0.5) - 2, z: 0 }, room: 8, early: 1.5,
+      press() {
+        if (!ready()) return;
+        bags--; way.mount.bags(bags); way.mount.burn();
+        const m = new THREE.Mesh(bagGeo, paint);
+        m.position.set(s.x, s.y + BAG, s.z);
+        way.all.add(m);
+        const p = predict(), q = targets.find((g) => !g.hit && !g.aimed && Math.abs(p.x - g.at(tt + p.t)) < HIT);
+        if (q) q.aimed = true;
+        falling.push({ m, v: vel.clone(), q, done: false });
+        liftTo += LIFT; // lighter, so up you go
+        way.dip(1.4);
+        way.emit('drop');
+      },
+      step(dt, held, t) {
+        tt += dt;
+        s.u = Math.min(1, s.u + way.pace(dt) / T);
+        const settle = 1 - smooth(clamp01((s.u - 0.84) / 0.16)); // and down again, onto the new world
+        s.x = x(s.u); s.y = cruise(s.u) + lift.to(liftTo, dt) * settle; s.z = 0;
+        if (dt) vel.set((s.x - lastX) / dt, (s.y - lastY) / dt, 0);
+        lastX = s.x; lastY = s.y;
+        s.tilt = Math.sin(t * 1.3) * 0.05; s.roll = Math.sin(t * 0.9) * 0.07;
+        for (const q of targets) {
+          const xx = q.at(tt), yy = q.y0 + Math.sin(t * 1.7 + q.ph) * 0.12;
+          q.g.position.set(xx, yy, 0);
+          q.own.forEach((c, n) => { if (!c.fly && !c.got) c.m.position.set(xx + (n ? 0.35 : -0.35), yy + 0.75, 0); });
+          if (q.burst) { q.burst = Math.max(0, q.burst - dt * 3); q.g.scale.setScalar(1 + Math.sin(q.burst * Math.PI) * 0.25); }
+        }
+        for (const b of falling) {
+          if (b.done) continue;
+          for (let n = 0; n < 2; n++) { const h = dt / 2; b.v.x *= Math.exp(-DRAG * h); b.v.y -= G * h; b.m.position.x += b.v.x * h; b.m.position.y += b.v.y * h; }
+          b.m.rotation.z -= dt * 3;
+          const p = b.m.position;
+          if (p.y > deck(p.x) + 0.45) continue;
+          b.done = true; b.m.visible = false;
+          let best = null, gap = HIT;
+          for (const q of targets) { const d = Math.abs(p.x - q.at(tt)); if (!q.hit && d < gap) { best = q; gap = d; } }
+          if (best) {
+            best.hit = true; best.burst = 1;
+            for (const c of best.own) c.fly = true;
+            way.fx?.confetti(p.x, p.y + 0.6, 0, 10);
+            way.emit(gap < 0.6 ? 'bullseye' : 'hit');
+          } else {
+            if (b.q) b.q.aimed = false;
+            way.fx?.puff(p.x, p.y + 0.3, 0, 10, '#ffffff', 1.3);
+            way.emit('miss');
+          }
+        }
+        const p = predict();
+        ring.position.set(p.x, deck(p.x) + 0.5, 0);
+        ring.visible = ready();
+        for (const q of targets) { q.was = q.off; q.off = p.x - q.at(tt + p.t); } // how far past each basket a bag let go now would land
+      },
+      coach: () => (!bags || s.u > 0.84 ? [] : bags === BAGS ? ['Tap: drop a bag', 'Drop it early', 0, 'tap'] : [`Tap: drop a bag`, `${bags} left`, 0, 'tap']),
+      // The frame a bag let go would come down on a basket (where it will be by then).
+      want: () => (ready() && targets.some((q) => !q.hit && !q.aimed && q.off >= -0.14 && q.was < -0.14) ? 'tap' : 'up'),
+      get bags() { return bags; },
+      view: { from: [-8.5, 6.2, 6.5], ahead: 5.5, z: 1.05, lens: 42 }, // up and back, looking down: the baskets ahead stay on a phone screen however high you go
+    };
+  },
 };
 const clamp = (k, m) => Math.max(-m, Math.min(m, k));
 
@@ -818,7 +1148,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
   const x1 = x0 + LENGTH, y1 = y0 + rise; // where the next world's first ledge begins
   const end = new THREE.Vector3(x1 - 2.6, y1 + 2.5, 0);
   const geo = cornShape().mesh().geometry;
-  const corn = [], hazards = [], owned = [geo], banks = [], events = [];
+  const corn = [], hazards = [], owned = [geo], banks = [], events = [], pressed = [];
   const bird = { p: new THREE.Vector3(), q: new THREE.Quaternion(), pose: 'air', show: true, squash: 1 };
   const fox = { p: new THREE.Vector3(), q: new THREE.Quaternion(), pose: 'leap', show: true };
   const s = { u: 0, x: dock.x, y: dock.y, z: 0, tilt: 0, roll: 0, yaw: 0, spin: 0, twirl: 0, shudder: 0 };
@@ -981,7 +1311,8 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
     coach: (held) => (phaseName === 'ride' && s.u < 0.88 ? game.coach(held) : []),
     want: () => (phaseName === 'ride' ? game.want() : 'up'),
     set magnet(on) { way.magnet = on; },
-    press() { if (phaseName === 'ride') game.press?.(); },
+    /** What a press sets off (a boost, a swap, a bag let go) is kept for the next frame's events, so it isn't lost. */
+    press() { if (phaseName !== 'ride') return; const n = events.length; game.press?.(); pressed.push(...events.splice(n)); },
     begin(b, f) { while (jobs.length) jobs.shift()(); phaseName = 'board'; clock = 0; from0 = b.clone(); fox0 = f.clone(); bird.p.copy(b); },
     /** It banks away to the left and out of sight, so nothing hangs over the lane you have to read. */
     leave() { phaseName = 'leave'; clock = 0; away = rootDrift.clone(); back = 0; dip.kick(-3); wall.done = true; wall.bank.visible = false; },
@@ -989,6 +1320,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
     /** Moves everything on a frame. Returns what happened, as a list of names. */
     update(dt, t, held, fx) {
       events.length = 0;
+      events.push(...pressed.splice(0));
       way.fx = fx;
       clock += dt;
       if (wall.on) wall.since += dt;
@@ -1056,7 +1388,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
       const before = s.u;
       go = Math.min(1, 0.4 + clock * 1.2);
       game.step(dt, held, t);
-      bird.squash = puff.to(1, dt);
+      bird.squash = puff.to(s.squash ?? 1, dt);
       if (v.stays) { // the bird is the cannonball
         hang(dt, t);
         bird.show = !s.hide;
@@ -1101,7 +1433,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
         events.push('corn');
       }
       const crossed = (k) => before < k && s.u >= k;
-      if (crossed(0.89)) events.push('tally');
+      if (crossed(game.tally ?? 0.89)) events.push('tally'); // some rides land their last corn late
       if (s.u >= 1) events.push('arrive');
       return events;
     },
@@ -1122,6 +1454,9 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
       if (kind === 'coaster') { if (s.brake) for (const q of [-0.5, 0.5]) fx.trail(x - 0.6, y + 0.05, z + q, Math.random() < 0.5 ? '#ffe066' : '#ff9d2e', 0.07, 0.25, 0.3); else if ((s.boost ?? 0) > 0.3) fx.trail(x - 1.2, y + 0.5, z, '#ffffff', 0.12, 0.4, 0.2); }
       if (kind === 'sling' && phaseName === 'ride' && !game.still) fx.trail(x - 0.5, y + 0.2, z, ['#ffffff', '#ffe066', '#ff9ec4'][Math.floor(Math.random() * 3)], 0.13, 0.5, 0.15);
       if (kind === 'swing' && s.air) fx.trail(x - 0.3, y + 0.4, z, Math.random() < 0.5 ? '#ffffff' : '#ffe9a3', 0.1, 0.5, 0.2);
+      if (kind === 'snowboard' && phaseName === 'ride') { if (!s.air) fx.trail(x - 1.1, y + 0.1, z + (Math.random() - 0.5) * 0.8, Math.random() < 0.6 ? '#ffffff' : '#dcecff', 0.2, 0.5, 0.45); else if (Math.random() < 0.4) fx.trail(x, y + 0.4, z, '#ffffff', 0.1, 0.4, 0.3); }
+      if (kind === 'trampoline' && phaseName === 'ride' && (game.high ?? 0) >= 3 && bird.pose === 'air') fx.trail(x - 0.3, y + 0.5, z, Math.random() < 0.5 ? GOLD : '#ffffff', 0.12, 0.5, 0.25);
+      if (kind === 'hotair' && phaseName === 'ride' && Math.random() < 0.25) fx.trail(x, y + 4.6, z, '#ffffff', 0.12, 0.8, 0.3);
       if (kind === 'phoenix') { fx.flame(x - 1.8, y - 0.5, z); fx.trail(x - 0.3, y, z + (Math.random() < 0.5 ? -2 : 2), Math.random() < 0.5 ? '#ff4a1c' : '#ffb01f', 0.15, 0.6, 0.3); }
     },
 

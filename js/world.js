@@ -413,8 +413,9 @@ export function buildLedge(ledge, seed) {
     if (see) lay(ledge.cliff, see.hold, ['#ef4a3c', '#ffffff'], true); // neither end of a see-saw will hold you
     // A drawbridge's far part, and a gold cart, are drawn on their own (gear.js)
     const end = ledge.bridge?.at ?? ledge.edge0, from = ledge.cart ? end : Math.min(ledge.gold0, end);
-    const isle = ledge.hops && ledge.gap ? ['#74c94a', '#63b83c'] : wood; // a stunt's near bit is a grassy island: safe to stop on, and the trampoline on its lip throws you on
+    const isle = (ledge.hops || ledge.nets) && ledge.gap ? ['#74c94a', '#63b83c'] : wood; // a stunt's near bit is a grassy island: safe to stop on, and the trampoline on its lip throws you on
     lay(see?.hold ?? ledge.cliff, ledge.gap?.a ?? from, isle);
+    if (ledge.gap && from > ledge.gap.b + 0.05) lay(ledge.gap.b, from, wood); // the far bit before its gold tip: wood you can stop on
     if (from < end) lay(from, end, GOLD);
     if (see) lay(ledge.edge0, ledge.edge0 + see.far, ['#ef4a3c', '#ffffff'], true);
     if (ledge.gap) { snapOff(ledge.gap.a, 1, isle); snapOff(ledge.gap.b, -1, GOLD); }

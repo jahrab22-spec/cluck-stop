@@ -1,7 +1,7 @@
-// How the stunts look: a trampoline at the lip of a hole in the plank (island hop, springboard) and the zipline.
-// Models and movement only. How they play is in physics.js (ledge.hops, ledge.zip).
+// How the stunts look: a trampoline at the lip of a hole in the plank (island hop, springboard), the zipline, and the
+// second net of a net hop. Models and movement only. How they play is in physics.js (ledge.hops, ledge.zip, ledge.nets).
 import { Builder } from './gfx.js';
-import { zipHeight, ZIP_HANG } from './physics.js';
+import { zipHeight, ZIP_HANG, PAD_HEIGHT } from './physics.js';
 
 const clamp01 = (k) => Math.max(0, Math.min(1, k));
 const sagAt = (ledge, plank, x) => { const k = clamp01((x - ledge.cliff) / Math.max(0.01, ledge.edge - ledge.cliff)); return -(plank?.bounce ?? 0) * k * k; };
@@ -33,6 +33,53 @@ function hops(ledge, b) {
         p.kick = Math.max(0, p.kick - dt * 2.4);
         p.pad.scale.y = 1 + Math.sin(p.kick * 16) * p.kick * 1.6 + Math.sin(t * 5 + p.at) * 0.12;
         p.pad.position.y = sagAt(ledge, plank, p.at);
+      }
+    },
+  };
+}
+
+/* ---------- the second net (net hop) ---------- */
+
+/**
+ * A net on the island's far lip, out over the hole, in the same pink as the one on the grass so you know it throws you too.
+ * Gold arrows run up to it across the island: keep running! Its far posts stand down in the hole.
+ */
+function nets(ledge, b) {
+  const nx = 0.8, nz = 1.05, dip = (x, z) => -0.18 * (1 - (x / nx) ** 2) * (1 - (z / nz) ** 2);
+  const all = ledge.nets.map((at) => {
+    const mid = at + 0.55;
+    for (const x of [-nx, nx]) for (const z of [-nz, nz]) {
+      const foot = x < 0 ? 0 : -2.2; // the far posts go down into the hole
+      b.add('tube', '#ffffff', [mid + x, (foot + 0.6) / 2, z], [0.075, 0.6 - foot, 0.075]);
+      b.add('tube', '#ff3d9a', [mid + x, 0.3, z], [0.085, 0.16, 0.085]);
+      b.add('ball', '#ff3d9a', [mid + x, 0.63, z], 0.12);
+    }
+    for (let k = 0; k < 3; k++) for (const s of [-1, 1]) { // arrows on the island: keep running into it
+      const ax = at - 0.35 - k * 0.42;
+      if (ax > ledge.cliff + 0.15) b.add('box', k ? '#ffffff' : '#ffcf1f', [ax, 0.012, s * 0.2], [0.36, 0.014, 0.12], [0, s * 0.72, 0]);
+    }
+    const nb = new Builder();
+    for (const z of [-nz, nz]) nb.add('box', '#ff3d9a', [0, 0, z], [nx * 2, 0.09, 0.09]);
+    for (const x of [-nx, nx]) nb.add('box', '#ff3d9a', [x, 0, 0], [0.09, 0.09, nz * 2]);
+    const N = 6, u = (n, h) => -h + (2 * h * n) / N;
+    const rope = (x0, z0, x1, z1) => {
+      const h0 = dip(x0, z0), h1 = dip(x1, z1), len = Math.hypot(x1 - x0, z1 - z0), a = Math.atan2(h1 - h0, len), c = [(x0 + x1) / 2, (h0 + h1) / 2, (z0 + z1) / 2];
+      if (z0 === z1) nb.add('box', '#ffffff', c, [len * 1.05, 0.035, 0.045], [0, 0, a]); else nb.add('box', '#ffffff', c, [0.045, 0.035, len * 1.05], [-a, 0, 0]);
+    };
+    for (let q = 1; q < N; q++) for (let k = 0; k < N; k++) { rope(u(k, nx), u(q, nz), u(k + 1, nx), u(q, nz)); rope(u(q, nx), u(k, nz), u(q, nx), u(k + 1, nz)); }
+    const pad = nb.mesh();
+    pad.position.set(mid, PAD_HEIGHT + 0.06, 0);
+    return { pad, at, kick: 0 };
+  });
+  return {
+    meshes: all.map((n) => n.pad),
+    /** Somebody hit the one nearest x: thrown, or caught. */
+    bounce(x) { const n = all.reduce((a, q) => (Math.abs(q.at - x) < Math.abs(a.at - x) ? q : a)); n.kick = 1; },
+    reset() { for (const n of all) { n.kick = 0; n.pad.scale.set(1, 1, 1); } },
+    update(dt, t) {
+      for (const n of all) {
+        n.kick = Math.max(0, n.kick - dt * 2.4);
+        n.pad.scale.y = 1 - Math.sin(n.kick * 22) * n.kick * 3.4 + Math.sin(t * 4 + n.at) * 0.12; // flings from a dip to a dome, as the first one does
       }
     },
   };
@@ -97,6 +144,7 @@ export function makeStuntGear(ledge, b, y) {
   const all = {};
   if (ledge.hops) all.hops = hops(ledge, b);
   if (ledge.zip) all.zip = zip(ledge, b, y);
+  if (ledge.nets) all.nets = nets(ledge, b);
   return all;
 }
 /** Keeps scenery away from the zipline's near post. */

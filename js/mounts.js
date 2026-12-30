@@ -212,4 +212,73 @@ export const BUILD = {
     b.add('tube', '#ffcf1f', [0, 1.66, 0], [0.13, 0.08, 0.13]);
     return { root: group(b.mesh()), seat: [0, 0.07, 0], tail: [0, -0.05, -0.72], dock: [3.2, -0.65], update() {} };
   },
+  /** A snowboard, turned up at both ends. The fox hangs on to the back of it by its teeth, on the far side, so the bird stays in view. */
+  snowboard() {
+    const b = new Builder(), deck = '#3fa9ff';
+    b.add('box', deck, [0, 0.08, 0], [2.2, 0.1, 0.62]);
+    for (const x of [-1, 1]) { b.add('tube', deck, [x * 1.1, 0.08, 0], [0.31, 0.1, 0.31]); b.add('box', deck, [x * 1.32, 0.2, 0], [0.42, 0.08, 0.56], [0, 0, x * 0.55]); }
+    b.add('box', '#ffcf1f', [0, 0.14, 0], [1.9, 0.03, 0.16]);
+    b.add('box', '#ffffff', [0, 0.14, 0.2], [1.6, 0.03, 0.06]).add('box', '#ffffff', [0, 0.14, -0.2], [1.6, 0.03, 0.06]);
+    for (const x of [-0.42, 0.42]) { b.add('box', '#2a1a3a', [x, 0.22, 0], [0.24, 0.12, 0.52]); b.add('box', '#e2392f', [x - 0.1, 0.3, 0], [0.06, 0.18, 0.5]); }
+    return { root: group(b.mesh()), seat: [0, 0.2, 0], tail: [-1.35, 0.6, -0.6], dock: [3.2, -0.6], update() {} };
+  },
+  /**
+   * A trampoline. The first stands on its own rock, just past the plank; the rest float on clouds.
+   * sink(d) stretches the bed down that far, under a bird bouncing on it.
+   */
+  trampoline(floating = false) {
+    const b = new Builder();
+    if (floating) for (const [x, y, z, s] of [[-0.9, -1.45, -0.6, 1.05], [0.8, -1.5, 0.7, 1.1], [0.1, -1.7, -1.0, 0.85], [-0.4, -1.65, 1.0, 0.9], [1.1, -1.55, -0.5, 0.8]]) b.add('blob', '#ffffff', [x, y, z], [s, s * 0.7, s]);
+    else { b.add('blob', '#c9523c', [0, -2.1, 0], [1.6, 1.3, 1.45]); b.add('blob', '#ac4034', [0.2, -3.3, 0.1], [1, 1.4, 0.95]); b.add('tube', '#ffcf6b', [0, -1.02, 0], [1.55, 0.22, 1.45]); }
+    for (let k = 0; k < 16; k++) { const a = (k / 16) * TAU; b.add('bead', k % 2 ? '#ffcf1f' : '#3fa9ff', [Math.cos(a) * 1.5, 0, Math.sin(a) * 1.5], [0.34, 0.2, 0.34], [0, -a, 0]); }
+    for (let k = 0; k < 4; k++) { const a = (k / 4) * TAU + TAU / 8; b.add('tube', '#39405e', [Math.cos(a) * 1.35, -0.5, Math.sin(a) * 1.35], [0.08, 1, 0.08]); }
+    const bed = new Builder().add('tube', '#2a2f55', [0, 0, 0], [1.34, 0.05, 1.34]).add('tube', '#ffffff', [0, 0.012, 0], [0.55, 0.05, 0.55]).add('tube', '#2a2f55', [0, 0.02, 0], [0.42, 0.05, 0.42]).mesh({ cast: false });
+    const springs = Array.from({ length: 12 }, (_, k) => { const m = new THREE.Mesh(SHAPES.tube, springMetal); m.userData.a = (k / 12) * TAU; return m; });
+    const Y = new THREE.Vector3(0, 1, 0), d = new THREE.Vector3();
+    const self = {
+      root: group(b.mesh(), bed, ...springs), seat: [0, 0.05, 0], tail: [-1.2, 0.05, 0], dock: [3.4, -0.85], stays: true, open: true,
+      sink(depth) {
+        bed.position.y = -depth;
+        bed.scale.set(1 - depth * 0.08, 1, 1 - depth * 0.08);
+        for (const m of springs) { // from the frame down to the edge of the bed
+          const a = m.userData.a, r = 1.3 * bed.scale.x;
+          d.set(Math.cos(a) * (r - 1.45), -depth, Math.sin(a) * (r - 1.45));
+          m.position.set(Math.cos(a) * 1.45 + d.x / 2, d.y / 2, Math.sin(a) * 1.45 + d.z / 2);
+          m.scale.set(0.035, Math.max(0.02, d.length()), 0.035);
+          m.quaternion.setFromUnitVectors(Y, d.normalize());
+        }
+      },
+      update() {},
+      fire() {},
+    };
+    self.sink(0);
+    return self;
+  },
+  /** A hot-air balloon with a basket to stand in, and sandbags round the side to drop. bags(n) shows how many are left. */
+  hotair() {
+    const b = new Builder(), cloth = '#ef3b36', stripe = '#ffcf1f';
+    b.add('ball', cloth, [0, 3.75, 0], [1.9, 2.1, 1.9]);
+    for (let n = 0; n < 4; n++) b.add('ball', stripe, [0, 3.75, 0], [1.92, 2.12, 0.34], [0, (n * Math.PI) / 4, 0]);
+    b.add('cone', cloth, [0, 1.78, 0], [1.15, 1.25, 1.15], [Math.PI, 0, 0]);
+    b.add('tube', stripe, [0, 1.2, 0], [0.52, 0.12, 0.52]);
+    for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.add('tube', '#d9c08a', [x * 0.44, 0.82, z * 0.44], [0.025, 0.95, 0.025]);
+    b.add('box', '#9a5b2e', [0, -0.02, 0], [1.05, 0.7, 1.05]).add('box', '#7a4526', [0, 0.34, 0], [1.12, 0.1, 1.12]);
+    for (const y of [-0.2, 0.1]) b.add('box', '#b5803a', [0, y, 0], [1.07, 0.07, 1.07]);
+    b.add('tube', '#39405e', [0, 1.05, 0], [0.16, 0.18, 0.16]);
+    const flame = new Builder().add('cone', '#ff7a1c', [0, 0, 0], [0.22, 0.6, 0.22]).add('cone', '#ffe066', [0, -0.06, 0], [0.13, 0.4, 0.13]).mesh({ cast: false, receive: false });
+    flame.position.set(0, 1.42, 0);
+    const bags = [[0.6, 0.3], [0.6, -0.3], [-0.6, 0.3], [-0.6, -0.3], [0.3, 0.6], [-0.3, 0.6], [0, -0.6]].map(([x, z]) => {
+      const m = new Builder().add('ball', '#c8a46a', [0, 0, 0], [0.2, 0.24, 0.2]).add('tube', '#7a4526', [0, 0.22, 0], [0.07, 0.08, 0.07]).mesh();
+      m.position.set(x * 1.0, -0.12, z * 1.0);
+      return m;
+    });
+    let burn = 0;
+    return {
+      root: group(b.mesh(), flame, ...bags), seat: [0, 0.04, 0], tail: [0.25, -0.3, -0.45], dock: [3.4, -0.25], // stood up tall, to see over the side
+      update(t, go, dt = 0) { burn = Math.max(0, burn - dt * 2.5); const k = 0.35 + go * 0.4 + burn * 0.8; flame.scale.set(k * (1 + Math.sin(t * 40) * 0.1), k * (1 + Math.sin(t * 31) * 0.15), k); },
+      bags(n) { bags.forEach((m, k) => { m.visible = k < n; }); },
+      burn() { burn = 1; },
+    };
+  },
 };
+const springMetal = new THREE.MeshLambertMaterial({ color: '#c9d3e6' });

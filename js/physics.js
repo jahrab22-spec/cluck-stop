@@ -142,8 +142,23 @@ export function zipHeight(zip, s) {
   const k = Math.max(0, Math.min(1, (s - zip.a) / (zip.b - zip.a)));
   return zip.top - 0.45 * k - 0.25 * Math.sin(Math.PI * k);
 }
-/** Touching down in the hole a hop or a drop was meant to clear: you are in it (a plain broken plank you can skid across). */
-const inHole = (ledge, x) => !!(ledge.hops || ledge.zip) && !!ledge.gap && x > ledge.gap.a && x < ledge.gap.b;
+/** Touching down in the hole a hop, a drop or a throw was meant to clear: you are in it (a plain broken plank you can skid across). */
+const inHole = (ledge, x) => !!(ledge.hops || ledge.zip || ledge.nets) && !!ledge.gap && x > ledge.gap.a && x < ledge.gap.b;
+
+/* ---------- net stunts: a second net (ledge.nets), and a trampoline on a ledge with a net ---------- */
+// ledge.nets [at, ...]  more nets, past the first (ledge.net). Each throws you if you are still holding, and catches you
+//                       (you stop dead at it) if you skid into it. Let go in a throw and you slam down; slam into a hole
+//                       and you are in it.
+// A trampoline (ledge.hops) on a ledge with a net: run onto it still holding and it is a trampoline's short hop, not a
+// net's throw. path.air says so by counting it above AIR_TICKS, so letting go in it flies on as off any trampoline.
+/** A flight off a trampoline on a ledge with a net, as path.air counts it. Every other flight is counted as it always was. */
+export const HOP_AIR = AIR_TICKS;
+/** What kind of flight path.air is on this ledge: 'net', 'spring' (a trampoline) or '' on the ground, and the ticks left. */
+export function airOf(ledge, air) {
+  if (!(air > 0)) return { kind: '', left: 0 };
+  if (ledge.net != null && air > HOP_AIR) return { kind: 'spring', left: air - HOP_AIR };
+  return { kind: ledge.net != null ? 'net' : 'spring', left: air };
+}
 
 const beltGrip = (c) => (c > 0 ? 0.65 : c < 0 ? 1.6 : 1); // carried along, or fighting it
 
@@ -163,6 +178,7 @@ function trackOf(ledge) {
   if (ledge.boosts) for (const at of ledge.boosts) t.push({ at, kind: 'boost' });
   if (ledge.belt) t.push({ at: ledge.belt.a, kind: 'belt' }, { at: ledge.belt.b, kind: 'belt' });
   if (ledge.hops) for (const at of ledge.hops) t.push({ at, kind: 'spring' });
+  if (ledge.nets) for (const at of ledge.nets) t.push({ at, kind: 'net' });
   return t.length > 1 ? t.sort((p, q) => p.at - q.at) : t;
 }
 const kicked = (u, energy) => Math.sqrt(Math.max(0, u * u + energy));
@@ -190,6 +206,7 @@ export function runPath(ledge, until, from = 0) {
   let k = 0;
   const zip = ledge.zip;
   let hang = false;
+  let hop = false; // on a ledge with a net: this flight is a trampoline's, not a throw
   for (let n = 0; n < 480 * 12 && x < until; n++) {
     if (zip && !hang && fly <= 0 && turn <= 0 && x >= zip.a && x < zip.b) { hang = true; u = Math.max(ZIP_MIN, u * ZIP_KICK); }
     if (hang) { // carried along the line, at the speed you grabbed it
@@ -200,7 +217,7 @@ export function runPath(ledge, until, from = 0) {
     }
     if (fly > 0) {
       fly--;
-      x += (net ? airSpeed(ledge, u) : u) * TICK;
+      x += (net && !hop ? airSpeed(ledge, u) : u) * TICK;
     } else if (turn > 0) {
       u = Math.max(u, Math.min(targetSpeed(ledge, x), u + ACCEL * TICK));
       turn += u * TICK;
@@ -214,8 +231,9 @@ export function runPath(ledge, until, from = 0) {
       if (hit) { // it acts on the speed you had right there
         u = was + ((u - was) * (hit.at - x)) / (to - x);
         x = hit.at;
+        hop = false;
         if (hit.kind === 'net') fly = AIR_TICKS;
-        else if (hit.kind === 'spring') fly = SPRING_TICKS;
+        else if (hit.kind === 'spring') { fly = SPRING_TICKS; hop = net; }
         else if (hit.kind === 'loop') turn = 1e-9;
         else if (hit.kind === 'portal') x = ledge.portal.b;
         else if (hit.kind === 'boost') u = kicked(u, BOOST);
@@ -226,7 +244,7 @@ export function runPath(ledge, until, from = 0) {
     }
     s.push(x);
     v.push(u);
-    air.push(fly);
+    air.push(hop && fly > 0 ? fly + HOP_AIR : fly);
     arc.push(turn);
   }
   return { s, v, air, arc };
@@ -240,7 +258,8 @@ function slide(ledge, s0, v0, fly, turn, out) {
   let grip = 1;
   let k = 0;
   const log = () => { if (out) { out.s.push(x); out.v.push(u); out.air.push(fly); out.arc.push(turn); } };
-  if (net && fly > 0) {
+  if (net && fly > HOP_AIR) fly -= HOP_AIR; // let go off a trampoline on a ledge with a net: you fly on, as off any trampoline
+  else if (net && fly > 0) {
     fly = 0;
     const vx = airSpeed(ledge, v0);
     for (let q = SLAM_TICKS - 1; q >= 0; q--) {
@@ -249,6 +268,7 @@ function slide(ledge, s0, v0, fly, turn, out) {
     }
     u = vx * 0.35;
     grip = 1.6; // a belly flop doesn't slide far
+    if (ledge.nets && inHole(ledge, x)) { log(); return x; } // slammed down into the hole
   }
   if (ledge.zip && fly === ZIP) { // let go of the zipline: drop, flying on as fast as you were going, and land in a roll
     fly = 0;
@@ -323,7 +343,7 @@ function slide(ledge, s0, v0, fly, turn, out) {
 /** Skid path after letting go at (s0, v0). Carries on past the edge; the caller judges it. */
 export function skidPath(ledge, s0, v0, fly = 0, turn = 0) {
   const drop = ledge.zip && fly === ZIP ? DROP_TICKS : 0; // off the zipline: shown as a drop from the line
-  const slam = ledge.net != null && fly > 0 ? SLAM_TICKS : drop;
+  const slam = ledge.net != null && fly > 0 && fly <= HOP_AIR ? SLAM_TICKS : drop;
   const out = { s: [s0], v: [v0], air: [slam || fly], arc: [turn], slam, from: drop ? zipHeight(ledge.zip, s0) - ZIP_HANG : slam ? flightHeight(fly) : 0, drop: !!drop };
   slide(ledge, s0, v0, fly, turn, out);
   return out;
