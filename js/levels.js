@@ -1,9 +1,10 @@
 // Ledge generator. Difficulty is set in milliseconds of release window, then the
 // physics is solved backwards to find how long the safe plank has to be.
 import { hashString, makeRng } from './rng.js';
-import { runPath, stopPoint, ticksToReach, targetSpeed, TICK, AIR_TICKS, TICKS_PER_MS, BOOST } from './physics.js';
+import { runPath, stopPoint, ticksToReach, targetSpeed, TICK, AIR_TICKS, TICKS_PER_MS, BOOST, SPRING_TICKS } from './physics.js';
 import { BUBBLE_SLOW, setCart } from './twists.js';
-import { isFresh, pieceFor, pieceFeatures } from './pieces.js';
+import { isFresh, pieceFor, pieceFeatures, STUNTS } from './pieces.js';
+import { dealFor, dealFeatures } from './blend.js';
 
 export const DAILY_LEDGES = 5;
 export const WORLD = 10; // ledges in each world
@@ -18,6 +19,7 @@ export function difficulty(i) {
 
 const MIN_PLANK = 0.75; // the bird has to visibly fit on it
 const MIN_GOLD = 0.22; // and the gold tip has to be big enough to see and aim for
+export const HOP_PAD = 0.45; // a trampoline on the plank, from where it throws you to the lip of its hole
 
 const snap = (x) => Math.round(x * 2) / 2;
 
@@ -57,7 +59,10 @@ const CLASHES = [['slide', 'crumble'], ['slide', 'fog'], ['crumble', 'fog'], ['c
   ...['seesaw', 'gap', 'slide', 'crumble', 'fog', 'dark', 'spring', 'net', 'loop', 'elastic', 'pins', 'chicks', 'bubble'].map((f) => ['cart', f]), ['cart', 'bridge'],
   ...['seesaw', 'gap', 'slide', 'crumble', 'fog', 'dark', 'spring', 'net', 'loop', 'elastic', 'pins', 'bubble'].map((f) => ['bridge', f]),
   // slow motion stretches the moment you decide in, so nothing else may keep its own time there
-  ...['fog', 'dark', 'slide', 'crumble', 'gate', 'net', 'spring', 'loop', 'portal', 'gap'].map((f) => ['bubble', f])];
+  ...['fog', 'dark', 'slide', 'crumble', 'gate', 'net', 'spring', 'loop', 'portal', 'gap'].map((f) => ['bubble', f]),
+  // stunts: a trampoline at a hole in the plank, and the zipline. Each owns the plank, and you have to see it all
+  ...['gap', 'seesaw', 'slide', 'crumble', 'fog', 'dark', 'net', 'loop', 'elastic', 'pins', 'chicks', 'cart', 'bridge', 'bubble', 'tide', 'hay', 'warp', 'giant', 'barrel', 'mud', 'zip'].map((f) => ['hop', f]),
+  ...['spring', 'net', 'loop', 'portal', 'belt', 'boost', 'crates', 'hay', 'barrel', 'gate', 'hill', 'seesaw', 'slide', 'crumble', 'elastic', 'chicks', 'pins', 'tide', 'cart', 'bridge', 'bubble', 'fog', 'dark', 'giant', 'chili', 'warp'].map((f) => ['zip', f])];
 export const clashes = (a, b) => CLASHES.some((p) => p.includes(a) && p.includes(b));
 
 export function debutsFor(seed) {
@@ -100,8 +105,17 @@ export const featuresFor = (seed, i) => featuresUpTo(seed, i, debutsFor(seed))[i
 
 /** opts: { level, features, length (run-up to the brink), size (plank, 1 normal) }, all optional. */
 export function makeLedge(seed, i, opts = {}) {
+  // A run seed made since the Hard blend (or a room that picked its floors) deals its own mix: set pieces, Crazy and Chaos
+  // ledges between the usual ones. Anything that doesn't come out fair is dealt as usual instead.
+  // dealFor says null when none of that applies, and 'plain' for a ledge of the usual kind.
+  const deal = !opts.features && opts.level == null ? dealFor(seed, i, opts) : null;
+  if (deal && deal.kind !== 'plain') {
+    const L = deal.kind === 'piece' ? pieceLedge(seed, i, deal.piece) : dealtLedge(seed, i, deal);
+    if (L) return Object.assign(L, deal.burst ? { burst: deal.burst } : {}, deal.finale ? { finale: true } : {});
+    if (deal.kind === 'grass') return makeLedge(seed, i, { features: [] });
+  }
   // A fresh Hard seed (newer phones only) now and then deals a set piece instead. Everything else is built as it always was.
-  if (opts.style === 'hard' && !opts.features && opts.level == null && isFresh(seed)) {
+  if (opts.style === 'hard' && !opts.features && opts.level == null && isFresh(seed) && !deal) {
     const piece = pieceFor(seed, i, debutsFor(seed));
     if (piece) {
       const L = pieceLedge(seed, i, piece);
@@ -145,7 +159,7 @@ export function makeLedge(seed, i, opts = {}) {
   if (has('barrel')) spans.push({ type: 'barrel', w: 0.7, after: rng.range(0.4, 0.8) }); // behind everything else: bump it, then slide on with what it left you
   const tide = has('tide') ? { lo: rng.range(0.3, 0.45), hi: rng.range(2.3, 2.8), period: rng.range(3.5, 4.3), phase: rng.range(0, 6.28), locked: false } : null;
   const pad = has('spring') ? rng.range(0.9, 1.5) : 0; // the trampoline sits just before the brink
-  const need = start + (pad ? pad + 0.9 : 0) + spans.reduce((sum, p) => sum + p.w + p.after, 0) + (has('portal') ? 1.8 : 0) + (tide ? tide.hi + 0.4 : 0); // a portal cuts the run short
+  const need = start + (pad ? pad + 0.9 : 0) + spans.reduce((sum, p) => sum + p.w + p.after, 0) + (has('portal') ? 1.8 : 0) + (tide ? tide.hi + 0.4 : 0) + (has('zip') ? 9 : 0); // a portal cuts the run short; a zipline needs a long one
   let cliff = Math.max(opts.length ?? (level < 2 ? 8.5 + level : rng.range(7.5, 12)), need) + rng.range(0, 0.49); // opts.length: a run-up chosen elsewhere (the duel)
   const spring = pad ? cliff - pad : null;
   let to = pad ? spring - 0.6 : cliff;
@@ -192,6 +206,18 @@ export function makeLedge(seed, i, opts = {}) {
     // It throws you well clear, so it never stands between you and the plank.
     const off = Math.min(on + round * rng.range(0.42, 0.66), on + round - d.safeMs * 1.35 * TICKS_PER_MS - 20);
     ledge.cliff = cliff = Math.max(at + 3.5, stopPoint(ledge, runPath(ledge, at + 0.5), Math.round(off)));
+  }
+
+  if (has('zip')) {
+    // A zipline from a post on the run-up out over the plank. Grab it running and it carries you; let go and you drop, flying
+    // on, so you let go well before the plank. It starts far enough back that letting go the moment you grab it is short.
+    ledge.zip = { a: Math.max(start + 1.2, cliff - 7), b: cliff + 40, top: rng.range(2.3, 2.55) }; // its far post is set once the plank is
+    for (let k = 0; k < 4; k++) {
+      const p = runPath(ledge, ledge.zip.a + 1), grab = p.s.findIndex((x) => x >= ledge.zip.a) + 1;
+      const over = stopPoint(ledge, p, Math.min(grab, p.s.length - 1)) - (cliff - rng.range(0.7, 1.4));
+      if (over <= 0) break;
+      ledge.zip.a = Math.max(start + 1.2, ledge.zip.a - over);
+    }
   }
 
   if (has('seesaw')) { // only its middle will hold you, so that is what gets sized
@@ -273,8 +299,8 @@ export function makeLedge(seed, i, opts = {}) {
   if (has('gap')) {
     // A plank with a hole in it. The near part is the safe stop, and the gold is on the far side. A long one is a leap of faith.
     const a = ledge.edge0, b = a + (has('long') ? rng.range(1.5, 2.1) : rng.range(0.7, 1.05));
+    ledge.gap = { a, b }; // first: off a zipline, coming down in it is a fall (it changes nothing else)
     const far = ticksToReach(ledge, path, b), room = Math.round(d.goldMs * 1.25 * TICKS_PER_MS);
-    ledge.gap = { a, b };
     ledge.gold = ledge.gold0 = b;
     ledge.edge = ledge.edge0 = Math.max(stopPoint(ledge, path, far + room), b + 0.45);
     ledge.goldTicks = [far, ticksToReach(ledge, path, ledge.edge0) - 1];
@@ -302,6 +328,32 @@ export function makeLedge(seed, i, opts = {}) {
     ledge.crumble = { board, n, delay: 0.9, every: 0.55, most: Math.max(2, Math.floor((n * board - least) / board)) };
     ledge.tiny = false;
   }
+  if (has('hop')) {
+    // Stunts: a trampoline at the lip of a hole in the plank. Stop before it and you are safe on the near bit: an island, after
+    // a trampoline before the cliff that you can hit flat out. Skid onto it and it throws you over the hole, further the faster
+    // you reach it, so when you let go decides how far the second jump goes. Too weak and you come down in the hole.
+    const full = runPath(ledge, cliff + 12);
+    let land = cliff + 0.15;
+    if (spring != null) { const n = full.s.findIndex((x) => x >= spring); land = Math.max(land, spring + full.v[n] * SPRING_TICKS * TICK); }
+    // After a first trampoline the island is short, so a launch from it still has some go in it; you choose before it.
+    const at = land + (spring != null ? rng.range(0.45, 0.75) : rng.range(0.75, 1.1)), a = at + HOP_PAD;
+    const b = a + (has('long') ? rng.range(1.25, 1.6) : spring != null ? rng.range(0.7, 1) : rng.range(0.8, 1.15));
+    ledge.hops = [at];
+    ledge.gap = { a, b };
+    const p = runPath(ledge, b + 14), far = ticksToReach(ledge, p, b + 1e-6);
+    // Let go in the air and you fly on just the same, so where that takes you has to be over the edge: a full-speed launch
+    // is always too much. Then the far bit is as long as the window wants, up to that.
+    const flat = stopPoint(ledge, p, p.air.findIndex((x) => x > 0) + 1) - 0.3;
+    let post = Math.round(safeMs * 0.8 * TICKS_PER_MS);
+    while (stopPoint(ledge, p, far + post) - b < MIN_PLANK) post++;
+    ledge.edge = ledge.edge0 = Math.min(stopPoint(ledge, p, far + post), flat);
+    post = Math.min(post, ticksToReach(ledge, p, ledge.edge0) - far);
+    ledge.gold = ledge.gold0 = Math.max(b + 0.25, Math.min(stopPoint(ledge, p, far + post - gold), ledge.edge0 - MIN_GOLD));
+    ledge.safeTicks = [ticksToReach(ledge, p, cliff), ticksToReach(ledge, p, at) - 1]; // the near bit
+    ledge.goldTicks = [ticksToReach(ledge, p, ledge.gold0), far + post];
+    ledge.tiny = false;
+  }
+  if (ledge.zip) ledge.zip.b = Math.max(ledge.edge0, ledge.gap?.b ?? 0) + 0.9; // the far post, out past the plank
   ledge.dark = has('dark');
   if (has('chicks')) ledge.chicks = chickTrail(ledge);
   if (has('pins')) ledge.pins = pinRows(ledge);
@@ -381,14 +433,31 @@ export function windows(L, step = 2) {
   return out;
 }
 
+/** Fair enough to deal: a later let-go always stops further on, there is room to land and a gold, and holding on falls. */
+const dealable = (L) => { const w = windows(L); return w.monotone && w.lastFalls && w.safeMs >= 55 && w.goldMs >= 14 && L.edge - L.cliff <= 7.5 && stuntFair(L, w); };
+/** And for the stunts: a gold that is a real decision (no long stretch where it makes no odds when you let go), and room to land past the hole. */
+const stuntFair = (L, w) => w.goldMs <= 190 && (!(L.hops || L.zip) || !L.gap || L.edge0 - L.gap.b >= 0.7);
+
+/** A Crazy or Chaos ledge from the blend (blend.js), or null if none of a few tries came out fair. */
+function dealtLedge(seed, i, deal) {
+  if (deal.kind === 'grass') return null;
+  for (let k = 0; k < 5; k++) {
+    const { features, size } = dealFeatures(deal, seed, i, k);
+    const L = makeLedge(`${seed}/${deal.kind}${k || ''}`, i, { features, size });
+    if (dealable(L)) return Object.assign(L, { i, deal: deal.kind });
+  }
+  return null;
+}
+
 /** A set piece's ledge, or null if this one didn't come out fair (then the usual ledge is dealt). */
-function pieceLedge(seed, i, piece) {
+export function pieceLedge(seed, i, piece) {
   for (let k = 0; k < 6; k++) {
     const { features, size, tweak } = pieceFeatures(piece, seed, i, k);
     const L = makeLedge(`${seed}/${piece}${k || ''}`, i, { features, size });
     if (tweak && !tweak(L)) continue;
     const w = windows(L);
     if (!w.monotone || !w.lastFalls || w.safeMs < 55 || w.goldMs < 14 || L.edge - L.cliff > 7.5) continue;
+    if (STUNTS.includes(piece) && !stuntFair(L, w)) continue;
     return Object.assign(L, { i, piece });
   }
   return null;

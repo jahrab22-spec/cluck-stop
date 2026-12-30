@@ -1,5 +1,5 @@
-// The seven things you can ride between worlds. Just the models: how each one plays is in voyage.js.
-import { THREE, Builder } from './gfx.js';
+// The things you can ride between worlds. Just the models: how each one plays is in voyage.js.
+import { THREE, Builder, SHAPES } from './gfx.js';
 
 const TAU = Math.PI * 2;
 
@@ -147,5 +147,69 @@ export const BUILD = {
       return g;
     });
     return { root: group(b.mesh(), ...wings), seat: [-0.25, 0.48, 0], tail: [-2.4, 0.1, 0], dock: [3, -0.9], update(t, go) { const k = Math.sin(t * (4 + go * 5)); wings[0].rotation.x = 0.25 + k * 0.6; wings[1].rotation.x = -wings[0].rotation.x; } };
+  },
+  /** A rollercoaster car. Its middle sits on the rails, so it can follow them right round a loop. */
+  coaster() {
+    const b = new Builder();
+    b.add('box', '#ef3b36', [0, 0.5, 0], [1.9, 0.62, 1.15]);
+    b.add('ball', '#ef3b36', [0.95, 0.52, 0], [0.42, 0.33, 0.575]);
+    b.add('box', '#ffcf1f', [0.02, 0.36, 0], [1.98, 0.14, 1.2]);
+    b.add('box', '#ffffff', [1.04, 0.56, 0], [0.3, 0.12, 0.9]);
+    for (const z of [-1, 1]) b.add('ball', '#fff3b0', [1.28, 0.5, z * 0.32], [0.09, 0.09, 0.07]);
+    b.add('box', '#2a1a3a', [-0.1, 0.83, 0], [1.2, 0.08, 0.95]); // the seat
+    b.add('tube', '#39405e', [0.42, 1.12, 0], [0.05, 0.62, 0.05], [Math.PI / 2, 0, 0]); // the lap bar
+    for (const z of [-0.3, 0.3]) b.add('tube', '#39405e', [0.42, 0.97, z], [0.04, 0.3, 0.04]);
+    b.add('box', '#ffcf1f', [-1.02, 0.55, 0], [0.12, 0.4, 1.05]);
+    for (const x of [-0.62, 0.62]) for (const z of [-0.5, 0.5]) { b.add('tube', '#2b3048', [x, 0.12, z], [0.18, 0.14, 0.18], [Math.PI / 2, 0, 0]); b.add('tube', '#c9d3e6', [x, 0.12, z * 1.12], [0.07, 0.04, 0.07], [Math.PI / 2, 0, 0]); }
+    return { root: group(b.mesh()), seat: [-0.05, 0.87, 0], tail: [-1.15, 0.45, 0], dock: [3.4, -0.75], update() {} };
+  },
+  /**
+   * A giant slingshot. The first stands on its own rock, just past the plank; the rest float on clouds.
+   * pull(x, y) puts the pouch, as the game stretches it (along its own x, back is negative).
+   */
+  sling(floating = false) {
+    const b = new Builder(), wood = '#9a5b2e', dark = '#7a4526';
+    if (floating) for (const [x, y, z, s] of [[-0.7, -1.35, -0.5, 0.95], [0.6, -1.4, 0.6, 1.05], [0.1, -1.6, -0.9, 0.8], [-0.3, -1.55, 0.9, 0.85], [0.9, -1.45, -0.4, 0.75]]) b.add('blob', '#ffffff', [x, y, z], [s, s * 0.7, s]);
+    else { b.add('blob', '#c9523c', [0, -2.1, 0], [1.5, 1.3, 1.35]); b.add('blob', '#ac4034', [0.2, -3.3, 0.1], [0.95, 1.4, 0.9]); b.add('tube', '#ffcf6b', [0, -1.02, 0], [1.42, 0.22, 1.3]); }
+    b.add('tube', wood, [0, -0.2, 0], [0.24, 1.7, 0.24]);
+    for (const y of [-0.55, -0.3, -0.05]) b.add('tube', '#e2392f', [0, y, 0], [0.27, 0.12, 0.27]); // the grip
+    for (const z of [-1, 1]) {
+      b.add('tube', wood, [0, 0.95, z * 0.42], [0.2, 0.95, 0.2], [z * -0.62, 0, 0]);
+      b.add('tube', dark, [0, 1.7, z * 0.78], [0.19, 0.85, 0.19], [z * 0.12, 0, 0]);
+      b.add('ball', '#ffcf1f', [0, 2.12, z * 0.82], 0.2);
+    }
+    const band = new THREE.MeshLambertMaterial({ color: '#e2392f' });
+    const bands = [-1, 1].map(() => new THREE.Mesh(SHAPES.tube, band));
+    const pouch = new Builder().add('ball', '#5b3a24', [0, 0, 0], [0.32, 0.22, 0.62]).add('box', '#7a4a2c', [-0.1, 0, 0], [0.12, 0.3, 0.7]).mesh();
+    const m = b.mesh(), tip = new THREE.Vector3(), at = new THREE.Vector3(), d = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+    const self = {
+      root: group(m, pouch, ...bands), seat: [0.12, 2.0, 0], tail: [-0.6, 2, 0], dock: [3.3, -1.9], stays: true, open: true,
+      rest: [0.12, 2.0], at: [0.12, 2.0], pop: 0,
+      pull(x, y) { self.at[0] = x; self.at[1] = y; },
+      update(t, go, dt) {
+        self.pop = Math.max(0, self.pop - (dt ?? 0) * 3);
+        m.scale.setScalar(1 + self.pop * 0.12);
+        pouch.position.set(self.at[0], self.at[1], 0);
+        bands.forEach((q, k) => { // each band runs from its prong to the pouch
+          tip.set(0, 2.12, (k ? 1 : -1) * 0.82); at.set(self.at[0], self.at[1], (k ? 1 : -1) * 0.3);
+          d.subVectors(at, tip);
+          q.position.copy(tip).addScaledVector(d, 0.5);
+          q.scale.set(0.075, d.length(), 0.075);
+          q.quaternion.setFromUnitVectors(Y, d.normalize());
+        });
+      },
+      fire() { self.pop = 1; },
+    };
+    self.update(0, 0, 0);
+    return self;
+  },
+  /** A trapeze bar. The rope up to the balloon is drawn by the game, as it reels in and lets go. */
+  swing() {
+    const b = new Builder();
+    b.add('tube', '#ffffff', [0, 0, 0], [0.09, 1.5, 0.09], [Math.PI / 2, 0, 0]);
+    for (const z of [-0.5, -0.2, 0.1, 0.4]) b.add('tube', '#e2392f', [0, 0, z + 0.05], [0.1, 0.13, 0.1], [Math.PI / 2, 0, 0]);
+    for (const z of [-1, 1]) { b.add('tube', '#d9c08a', [0, 0.85, z * 0.36], [0.035, 1.75, 0.035], [z * 0.45, 0, 0]); b.add('ball', '#ffcf1f', [0, 0, z * 0.76], 0.11); }
+    b.add('tube', '#ffcf1f', [0, 1.66, 0], [0.13, 0.08, 0.13]);
+    return { root: group(b.mesh()), seat: [0, 0.07, 0], tail: [0, -0.05, -0.72], dock: [3.2, -0.65], update() {} };
   },
 };

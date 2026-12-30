@@ -117,6 +117,11 @@ export function flightHeight(air) {
 // seesaw { hold, far }   a ramp up to its middle. Stop before `hold` and you slide back down it; pass the edge (its middle) and it tips
 // hay    { at, cost }    a haystack on the plank. Reach it slowly and it catches you; fast, and you burst through it with less
 // barrel { at }          a barrel in the lane. Bump it and it rolls off with part of your speed, running or skidding
+// hops   [at, ...]       more trampolines (stunts: island hop, springboard). They sit at the lip of a hole in the plank
+//                        (ledge.gap): touch down in the hole and you are in it, so a hop too weak to cross it is a fall
+// zip    { a, b, top }   a zipline. Reach a still holding and you hang from it, carried along at the speed you grabbed it
+//                        (a little faster). Let go and you drop, flying on, and land in a roll. Never let go and it takes
+//                        you to its far post, past the plank, and off. While you hang, path.air is ZIP (-1)
 export const BOOST = 13; // speed squared
 export const LOOP_R = 1.3;
 export const BARREL_KEEP = 0.62; // the share of your speed you keep when you bump the barrel
@@ -124,6 +129,21 @@ export const LOOP_LENGTH = 2 * Math.PI * LOOP_R;
 const LOOP_CRAWL = 1.3; // once over the top, you always come down the other side
 const LOOP_THROW = 42; // speed squared
 const loopDrag = (ledge, turn) => (ledge.giant != null ? 0.6 : 1) * (4.6 + 0.6 * Math.sin(turn / LOOP_R));
+
+/* ---------- stunts: more trampolines, and the zipline ---------- */
+export const ZIP = -1; // path.air while hanging from the zipline
+export const ZIP_KICK = 1.1; // grabbing it gives you a little more speed
+export const ZIP_MIN = 4.5; // and never less than this, so a slow grab still flies
+export const DROP_TICKS = 150; // the fall from the line to the ground
+export const ZIP_HANG = 1.15; // from the line down to your toes
+export const ZIP_LAND = 0.6; // the share of your speed you keep as you land and roll. Still always further than letting go just before it
+/** How high the line is at s, above the ground at its posts. It sags a little in the middle. */
+export function zipHeight(zip, s) {
+  const k = Math.max(0, Math.min(1, (s - zip.a) / (zip.b - zip.a)));
+  return zip.top - 0.45 * k - 0.25 * Math.sin(Math.PI * k);
+}
+/** Touching down in the hole a hop or a drop was meant to clear: you are in it (a plain broken plank you can skid across). */
+const inHole = (ledge, x) => !!(ledge.hops || ledge.zip) && !!ledge.gap && x > ledge.gap.a && x < ledge.gap.b;
 
 const beltGrip = (c) => (c > 0 ? 0.65 : c < 0 ? 1.6 : 1); // carried along, or fighting it
 
@@ -142,6 +162,7 @@ function trackOf(ledge) {
   if (ledge.barrel) t.push({ at: ledge.barrel.at, kind: 'barrel' });
   if (ledge.boosts) for (const at of ledge.boosts) t.push({ at, kind: 'boost' });
   if (ledge.belt) t.push({ at: ledge.belt.a, kind: 'belt' }, { at: ledge.belt.b, kind: 'belt' });
+  if (ledge.hops) for (const at of ledge.hops) t.push({ at, kind: 'spring' });
   return t.length > 1 ? t.sort((p, q) => p.at - q.at) : t;
 }
 const kicked = (u, energy) => Math.sqrt(Math.max(0, u * u + energy));
@@ -167,7 +188,16 @@ export function runPath(ledge, until, from = 0) {
   let fly = 0;
   let turn = 0;
   let k = 0;
+  const zip = ledge.zip;
+  let hang = false;
   for (let n = 0; n < 480 * 12 && x < until; n++) {
+    if (zip && !hang && fly <= 0 && turn <= 0 && x >= zip.a && x < zip.b) { hang = true; u = Math.max(ZIP_MIN, u * ZIP_KICK); }
+    if (hang) { // carried along the line, at the speed you grabbed it
+      x += u * TICK;
+      while (k < track.length && track[k].at <= x) k++; // nothing on the ground can reach you up there
+      s.push(x); v.push(u); air.push(ZIP); arc.push(0); // past its far post you are off the end of it, and falling
+      continue;
+    }
     if (fly > 0) {
       fly--;
       x += (net ? airSpeed(ledge, u) : u) * TICK;
@@ -220,11 +250,22 @@ function slide(ledge, s0, v0, fly, turn, out) {
     u = vx * 0.35;
     grip = 1.6; // a belly flop doesn't slide far
   }
+  if (ledge.zip && fly === ZIP) { // let go of the zipline: drop, flying on as fast as you were going, and land in a roll
+    fly = 0;
+    for (let q = DROP_TICKS - 1; q >= 0; q--) {
+      x += u * TICK;
+      if (out) { out.s.push(x); out.v.push(u); out.air.push(q); out.arc.push(0); }
+    }
+    if (inHole(ledge, x)) { log(); return x; } // dropped into the hole
+    u *= ZIP_LAND;
+    while (k < track.length && track[k].at <= x) k++;
+  }
   while (u > 0 || beltAt(ledge, x)) {
     while (k < track.length && track[k].at <= x) k++;
     if (fly > 0) {
       fly--;
       x += u * TICK;
+      if (!fly && inHole(ledge, x)) { u = 0; log(); break; } // came down in the hole
     } else if (turn > 0) {
       const a = loopDrag(ledge, turn), over = turn > LOOP_LENGTH / 2;
       const slower = Math.max(over ? LOOP_CRAWL : 0, u - a * TICK);
@@ -257,6 +298,7 @@ function slide(ledge, s0, v0, fly, turn, out) {
         u = slower;
         x = to;
         if (c < 0 && x <= ledge.belt.a) { x = ledge.belt.a; u = 0; log(); break; } // dragged all the way back
+        if (inHole(ledge, x)) { x = ledge.gap.a + 1e-6; u = 0; log(); break; } // slid into the hole: in at its lip
       }
     }
     if (ledge.wall != null && x >= ledge.wall) { x = ledge.wall; u = 0; log(); break; } // a raised drawbridge: thud, and there you stay
@@ -280,8 +322,9 @@ function slide(ledge, s0, v0, fly, turn, out) {
 
 /** Skid path after letting go at (s0, v0). Carries on past the edge; the caller judges it. */
 export function skidPath(ledge, s0, v0, fly = 0, turn = 0) {
-  const slam = ledge.net != null && fly > 0 ? SLAM_TICKS : 0;
-  const out = { s: [s0], v: [v0], air: [slam || fly], arc: [turn], slam, from: slam ? flightHeight(fly) : 0 };
+  const drop = ledge.zip && fly === ZIP ? DROP_TICKS : 0; // off the zipline: shown as a drop from the line
+  const slam = ledge.net != null && fly > 0 ? SLAM_TICKS : drop;
+  const out = { s: [s0], v: [v0], air: [slam || fly], arc: [turn], slam, from: drop ? zipHeight(ledge.zip, s0) - ZIP_HANG : slam ? flightHeight(fly) : 0, drop: !!drop };
   slide(ledge, s0, v0, fly, turn, out);
   return out;
 }

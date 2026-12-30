@@ -171,6 +171,8 @@ export function makeGhosts({ scene, ledgeOf }) {
     hide,
     /** Which ledge a person is on, from their last go. */
     ledgeOf: (k) => live[k]?.i ?? null,
+    /** Bird k's go on ledge v.i and how far into it they are, for watching them as the full bird (spectate.js). v: { i, now, vt }. */
+    goFor: (k, v) => (game && k !== game.me ? goOf(k, v) : null),
     /**
      * A go from another phone, already checked for shape. True if it was new. yh: holding (i, seq, from). yl: let go
      * (i, seq, n, end, how, cm). yf: it ended elsewhere after all (i, seq, end, how, cm). yc: never mind (i, seq).

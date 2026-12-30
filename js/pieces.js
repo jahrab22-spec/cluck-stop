@@ -3,11 +3,17 @@
 // No graphics here, so tests use it too. How each one is built is a list of features for makeLedge (levels.js).
 import { hashString, makeRng } from './rng.js';
 
-/** Seeds made since set pieces: an x and ten letters or digits. Older games made six, so an old seed is never one of these. */
-export const isFresh = (seed) => typeof seed === 'string' && /^x[a-z0-9]{10}$/.test(seed);
-export function freshSeed(random = Math.random) {
+/**
+ * Seeds made since set pieces: an x and ten letters or digits. Older games made six, so an old seed is never one of these.
+ * Since the Hard blend, new runs and rooms get a z instead (runSeed). An x seed still deals exactly what it always did.
+ */
+export const isFresh = (seed) => typeof seed === 'string' && /^[xz][a-z0-9]{10}$/.test(seed);
+/** A seed made since the Hard blend: on Hard it deals set pieces, Crazy and Chaos ledges in a mix of its own. */
+export const isBlend = (seed) => typeof seed === 'string' && /^z[a-z0-9]{10}$/.test(seed);
+export const runSeed = (random = Math.random) => freshSeed(random, 'z');
+export function freshSeed(random = Math.random, lead = 'x') {
   const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  let s = 'x';
+  let s = lead;
   while (s.length < 11) s += abc[Math.floor(random() * abc.length)];
   return s;
 }
@@ -48,8 +54,21 @@ export const PIECES = {
     intro: ['Launch-saw!', 'Boosts fling you at a see-saw'], coach: ['Boosts kick you on', 'Stop in the middle'] },
   loophay: { name: 'Hay loop', min: 12, parts: ['loop', 'hay'], extra: [[]],
     intro: ['Hay loop!', 'Out of the loop and into the hay'], coach: ['Let go in the loop', 'Burst the hay'] },
+  // Stunts (run seeds since the Hard blend only, see blend.js): a trampoline on the plank, and the zipline.
+  islandhop: { name: 'Island hop', min: 6, parts: ['spring', 'hop'], extra: [[], [], ['wind'], ['ice'], ['water']],
+    intro: ['Island hop!', 'Bounce onto the island, then bounce again'], coach: ['Let go before the first', 'It sets the second jump'] },
+  springboard: { name: 'Springboard', min: 5, parts: ['hop'], extra: [[], ['ice'], ['water'], ['long'], ['wind']],
+    intro: ['Springboard!', 'Skid onto it to jump the hole'], coach: ['Stop short: safe', 'Faster onto it: further'] },
+  zipline: { name: 'Zipline', min: 6, parts: ['zip'], extra: [[], [], ['ice'], ['water'], ['mud']],
+    intro: ['Zipline!', 'Grab it running. Let go to drop'], coach: ['Hold on to ride it', 'Let go early: you fly on'] },
+  zipdrop: { name: 'Zip drop', min: 11, parts: ['zip', 'gap', 'long'], extra: [[], ['ice'], ['water']],
+    intro: ['Zip drop!', 'Drop past the hole for the gold'], coach: ['Drop short: safe', 'Past the hole: gold'] },
 };
 export const PIECE_IDS = Object.keys(PIECES);
+/** The set pieces an x seed deals, in the order they came: those seeds must always deal what they always did. */
+export const FIRST_PIECES = ['wormhole', 'leap', 'island', 'longjump', 'haystack', 'barrel', 'beltgate', 'crumbleleap', 'farmyard', 'barrelgap', 'boostsaw', 'loophay'];
+/** The stunts, new with the blend. They also have to leave a gold window that is a real decision (pieceLedge). */
+export const STUNTS = ['islandhop', 'springboard', 'zipline', 'zipdrop'];
 
 /** What to build piece `id` from on ledge i of a seed. `k` counts retries, each its own deal. */
 export function pieceFeatures(id, seed, i, k = 0) {
@@ -70,7 +89,7 @@ export function pieceFor(seed, i, debuts = {}) {
     if (n >= 5 && n % 10 !== 0 && !debuts[n]) {
       const rng = makeRng(hashString(`deal/${seed}/${n}`));
       if (rng.chance(prev ? 0.4 : 0.7)) {
-        const open = PIECE_IDS.filter((id) => PIECES[id].min <= n && !recent.includes(id)), weigh = (id) => (had.has(id) ? 1 : 3);
+        const open = FIRST_PIECES.filter((id) => PIECES[id].min <= n && !recent.includes(id)), weigh = (id) => (had.has(id) ? 1 : 3);
         let at = rng.next() * open.reduce((a, id) => a + weigh(id), 0);
         got = open.find((id) => (at -= weigh(id)) <= 0) ?? open.at(-1) ?? '';
       }

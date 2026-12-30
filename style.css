@@ -121,8 +121,14 @@ h1 i{grid-area:1/1;z-index:1;font-style:normal;font-weight:400;color:#fff;font-s
 #o-nums .num{font-size:82px}#o-nums .unit{margin-top:-2px;font:400 15px/1 "Titan One",sans-serif;letter-spacing:.14em;text-transform:uppercase}
 #o-nums p{font-size:17px}
 #o-nums .new{display:inline-block;background:var(--corn);border-radius:9px;padding:1px 11px;margin-top:4px}
-#o-photo{width:43%;max-width:168px;transform:rotate(4deg);border-radius:5px;box-shadow:0 3px 0 rgb(42 26 58/.35),0 0 0 2px var(--ink)}
+#o-photo{display:block;width:100%;transform:rotate(4deg);border-radius:5px;box-shadow:0 3px 0 rgb(42 26 58/.35),0 0 0 2px var(--ink)}
 #o-photo:not([src]){display:none}
+#o-pic{width:43%;max-width:168px;flex:none;display:flex;flex-direction:column;align-items:center;gap:3px;padding:0;border:0;background:none;color:var(--ink);font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}#o-pic[hidden]{display:none}#o-pic.off{pointer-events:none}#o-pic.off b,#o-pic.off small{display:none}
+#o-pic .shot{position:relative;display:block;width:100%;transition:transform .12s}#o-pic:active .shot{transform:scale(.96)}
+#o-pic .go{display:none;position:absolute;left:50%;top:46%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:rgb(42 26 58/.72);border:3px solid #fff;box-shadow:0 3px 0 rgb(42 26 58/.4);animation:nudge 2.4s ease-in-out infinite}#o-pic .go::before{content:"";position:absolute;left:18px;top:13px;border-style:solid;border-width:10px 0 10px 16px;border-color:transparent transparent transparent #fff}#o-pic.play .go{display:block}
+@keyframes nudge{0%,70%,100%{transform:scale(1)}82%{transform:scale(1.1)}}@media (prefers-reduced-motion:reduce){#o-pic .go{animation:none}}
+#o-pic em{display:none;font-style:normal;font-size:14px;line-height:1.15;text-align:center;aspect-ratio:600/740;width:100%;place-content:center;padding:10px;border:3px dashed rgb(42 26 58/.35);border-radius:8px;transform:rotate(4deg);color:rgb(42 26 58/.7)}#o-pic.none em{display:grid}
+#o-pic b{margin-top:6px;font:400 12px/1.1 "Titan One",sans-serif;letter-spacing:.06em;text-transform:uppercase}#o-pic small{font-size:13px;line-height:1.15;text-align:center}#o-pic small.new{background:var(--corn);border-radius:8px;padding:1px 8px}
 #o-days{display:grid;gap:6px;margin-bottom:14px}#o-days:empty{display:none}
 #o-days div{display:grid;grid-template-columns:22px 1fr 74px;align-items:center;gap:9px;font-size:16px}
 #o-days i{height:16px;border-radius:8px;background:#e6eaf1;overflow:hidden;display:block}
@@ -226,7 +232,7 @@ body[data-play=duo] #banner small{color:#fff}
 @media (max-width:380px){#home nav{gap:6px}#home nav .btn{gap:6px;padding-inline:5px}#home nav .btn:not(.icon){font-size:16px}#home nav .btn:not(.icon) svg{width:21px;height:21px}#home nav .btn.icon{width:48px}}
 @media (max-height:760px){h1 span{font-size:min(17vw,66px)}h1 b{width:min(30vw,112px)}h1 i{font-size:min(9vw,34px)}#goal{margin-top:10px}}
 @media (max-height:720px){#hud{top:calc(var(--top) + 10px)}#left{top:calc(var(--top) + 13px)}#score{font-size:54px}#under{height:20px;margin-top:6px;font-size:15px}#trip{height:10px;margin-top:3px;gap:4px}#trip i{width:7px;height:7px}#trip i:last-child{width:11px;height:11px;border-radius:3px}#feathers svg{width:26px;height:26px}#purse{font-size:23px}#purse svg{width:24px;height:24px}#clock{font-size:33px}}
-@media (max-height:640px){#hint{font-size:18px}#hint svg{width:34px;height:42px}#modes{margin-top:10px}#mode-line{margin-top:9px;font-size:15px}#home{padding-top:calc(var(--top) + 14px)}h1 span{font-size:58px}h1 b{width:104px}h1 i{font-size:31px}#o-nums .num{font-size:60px}#o-photo{max-width:120px}.card{padding:14px}}
+@media (max-height:640px){#hint{font-size:18px}#hint svg{width:34px;height:42px}#modes{margin-top:10px}#mode-line{margin-top:9px;font-size:15px}#home{padding-top:calc(var(--top) + 14px)}h1 span{font-size:58px}h1 b{width:104px}h1 i{font-size:31px}#o-nums .num{font-size:60px}#o-pic{max-width:120px}.card{padding:14px}}
 @media (prefers-reduced-motion:reduce){h1,.card,#hint svg,#o-next .bar i,body.fever::after,#clock.low,#coach.tap svg,#feathers.full svg{animation:none}}
 
 /* Rush: time flying onto the clock, the fuse, and the frozen clock */
@@ -261,7 +267,7 @@ body.paused #pause{display:flex}body.paused #hud,body.paused #left,body.paused #
 /* Friends */
 #more .btn{position:relative;flex-direction:column;gap:3px;padding:8px 4px 9px;font-size:16px;text-align:center}#more .btn span{text-align:center}#more .btn small{font-size:12px}
 .fr-badge{position:absolute;top:-8px;right:-6px;min-width:24px;height:24px;padding:0 6px;border:3px solid var(--ink);border-radius:12px;background:var(--red);color:#fff;font:400 14px/18px "Titan One",sans-serif;font-style:normal;text-align:center}.fr-badge[hidden]{display:none}
-#b-dares,#r-list{position:relative}.fr-badge.mute{display:none}#r-dare[hidden],#b-dares[hidden]{display:none}body.film #pads,body.film #reacts,body.film .bubble,body.film .tag,body.film #picks,body.film #banner{visibility:hidden}
+#b-dares,#r-list{position:relative}.fr-badge.mute{display:none}#r-dare[hidden],#r-list[hidden],#b-dares[hidden]{display:none}body.film #pads,body.film #reacts,body.film .bubble,body.film .tag,body.film #picks,body.film #banner{visibility:hidden}
 body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
 #fr-why{margin-top:12px;text-align:center;text-wrap:balance}#fr-name p{margin-top:10px}#fr-name .row{margin-top:10px}#fr-name .btn.big{margin-top:14px}
 #fr-name-in,#fr-add-in{flex:1;min-width:0;font:400 22px/1 "Titan One",sans-serif;color:var(--ink);border:3px solid var(--ink);border-radius:14px;background:#f4f6fa;height:52px;padding:0 12px;user-select:text;-webkit-user-select:text}#fr-add-in{text-transform:uppercase;letter-spacing:2px;text-align:center}#fr-add-in::placeholder{letter-spacing:0;text-transform:none;font-size:17px;color:rgb(42 26 58/.35)}
@@ -388,3 +394,31 @@ body.film #pf{display:none}
 #emo{position:fixed;inset:0;z-index:7;display:none;align-items:flex-end;justify-content:center;padding:12px 12px calc(var(--bot) + 14px);background:rgb(42 26 58/.45)}#emo.show{display:flex}#emo header{display:flex;align-items:center;justify-content:space-between}#emo h2{font-size:28px}
 #emo .emo-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:10px}#emo .emo-grid button{height:46px;padding:0;font-size:27px;line-height:1;border:0;border-radius:12px;background:#f4f6fa}#emo .emo-grid button:active{background:var(--corn);transform:scale(.9)}
 #emo input{flex:1;min-width:0;font:700 20px/1 "Baloo 2",system-ui,sans-serif;color:var(--ink);border:3px solid var(--ink);border-radius:14px;background:#f4f6fa;height:50px;padding:0 12px;user-select:text;-webkit-user-select:text}#emo input::placeholder{font-size:16px}#emo [data-add]:disabled{opacity:.5}#emo .emo-drop{width:100%;margin-top:10px}#emo .emo-drop[hidden]{display:none}
+/* quick phrases (phrases.js): 💬 opens the list over the bar; a phrase shows as a speech bubble */
+#reacts .rx-say{flex:none;background:#e3f1ff;font-size:22px}#reacts .rx-say.on{background:var(--corn)}
+#phrases{position:fixed;left:50%;bottom:calc(var(--bot) + 72px);transform:translateX(-50%);width:min(94vw,420px);display:none;flex-wrap:wrap;justify-content:center;gap:6px;padding:10px;background:var(--paper);border:3px solid var(--ink);border-radius:20px;box-shadow:0 5px 0 var(--ink);z-index:6;pointer-events:auto}#phrases.show{display:flex}
+body.chat[data-play=duo]:not(.roomchat) #phrases{bottom:calc(23vh + 6px)}body.chat[data-play=close]:not(.roomchat) #phrases{bottom:calc(var(--bot) + 130px)}
+#phrases button{padding:6px 11px 7px;border:3px solid var(--ink);border-radius:14px;background:#fff;color:var(--ink);font:700 16px/1 "Baloo 2",system-ui,sans-serif;-webkit-user-select:none;user-select:none}#phrases button:active{background:var(--corn);transform:scale(.94)}
+.bubble.say{font:700 18px/1.15 "Baloo 2",system-ui,sans-serif;padding:7px 12px 6px;white-space:nowrap;max-width:72vw;overflow:hidden;text-overflow:ellipsis}
+.bubble.row{z-index:6;font-size:26px}.bubble.row.say{font-size:16px}
+.bubble.cheer::after{content:attr(data-name);display:block;margin-top:4px;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;font:700 12px/1 "Baloo 2",system-ui,sans-serif;color:var(--ink)}
+/* the room before and after a game: the bar sits at the bottom with the mic, the chat log just above it, the card above both */
+body.roomchat.chat[data-screen] #reacts{bottom:calc(var(--bot) + 8px);padding-right:82px;z-index:5}
+body.roomchat #voice{bottom:calc(var(--bot) + 6px);z-index:5}
+body.roomchat #online,body.roomchat #over{padding-bottom:calc(var(--bot) + 104px)}
+body.roomchat #toast{bottom:calc(var(--bot) + 108px)}
+#chatlog{position:fixed;left:10px;right:86px;bottom:calc(var(--bot) + 68px);display:none;z-index:5;max-height:30px;overflow:hidden;padding:4px 10px 3px;background:rgb(255 255 255/.94);border:2.500px solid var(--ink);border-radius:12px;font:700 14px/1.35 "Baloo 2",system-ui,sans-serif;color:var(--ink);pointer-events:auto;cursor:pointer}
+body.roomchat #chatlog:not([hidden]){display:block}#chatlog p{display:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#chatlog p:last-child{display:block}#chatlog b{color:color-mix(in srgb,var(--p) 70%,#000)}
+#chatlog:not(.open) p:last-child::before{content:"💬 "}#chatlog.open{max-height:min(44vh,260px);overflow-y:auto}#chatlog.open p{display:block}
+/* spectating (spectate.js): who you watch, above the bar; Leave over it on the left */
+#spec{position:fixed;left:50%;bottom:calc(var(--bot) + 70px);transform:translateX(-50%);display:none;align-items:center;gap:6px;z-index:3;width:min(80vw,320px);pointer-events:auto}
+body.spectating[data-screen=play] #spec,body.duelwatch[data-screen=play] #spec{display:flex}
+#spec p{flex:1;min-width:0;display:grid;justify-items:center;background:#fff;border:3px solid var(--ink);border-left:9px solid var(--p);border-radius:16px;box-shadow:0 3px 0 var(--ink);padding:3px 8px 4px;font:700 13px/1.1 "Baloo 2",system-ui,sans-serif;color:var(--ink)}
+#spec small{font-size:12px;opacity:.7}#spec b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 19px/1.15 "Titan One",sans-serif}#spec span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#spec button{flex:none;width:46px;height:46px;padding:0 0 5px;border:3px solid var(--ink);border-radius:50%;background:var(--corn);color:var(--ink);font:400 30px/1 "Titan One",sans-serif;box-shadow:0 3px 0 var(--ink)}#spec button:disabled{opacity:.35}#spec button:active{transform:translateY(2px)}
+#spec-leave{position:fixed;left:12px;bottom:calc(var(--bot) + 126px);display:none;z-index:3;min-height:44px;padding:4px 14px 6px;font-size:17px;box-shadow:0 4px 0 var(--ink)}
+body.spectating[data-screen=play] #spec-leave,body.duelwatch[data-screen=play] #spec-leave{display:block}
+body.duelwatch #spec{top:calc(var(--top) + 12px);bottom:auto;left:12px;transform:none;width:auto;max-width:calc(100vw - 120px)}body.duelwatch #spec button,body.duelwatch #spec small{display:none}body.duelwatch #spec p{display:block;text-align:left;padding:3px 10px 4px}body.duelwatch #spec b{display:block;font-size:16px}body.duelwatch #spec span{display:block;font-size:12px}body.duelwatch #spec-leave{left:auto;right:12px;top:calc(var(--top) + 12px);bottom:auto}
+body.spectating #b-pause,body.duelwatch #b-pause{display:none!important}
+body.spectating #score,body.spectating #under,body.spectating #trip,body.spectating #rival{display:none}body.spectating #feathers,body.spectating #freebie,body.spectating #left,body.spectating #ghostchip,body.spectating #coach,body.spectating #bank{visibility:hidden}
+#pack em{font-style:normal;font-size:12px}

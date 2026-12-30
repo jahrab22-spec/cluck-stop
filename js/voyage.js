@@ -6,6 +6,7 @@ import { islet, arch, cornShape, WORLD } from './world.js';
 import { BUILD } from './mounts.js';
 import { spring } from './motion.js';
 import { hashString, makeRng } from './rng.js';
+import { makeLandmark } from './landmarks.js';
 
 export const CORN = 10;
 const LENGTH = 88; // from one world to the next
@@ -25,10 +26,27 @@ export const RIDES = {
   rocket: { name: 'rocket', verb: 'Rocket to', tip: 'Tap as you pass through each ring' },
   comet: { name: 'shooting star', verb: 'Surf the star to', tip: 'Jump the meteors' },
   phoenix: { name: 'phoenix', verb: 'Ride the phoenix to', tip: 'It has your corn! Tap fast to shake it off' },
+  sling: { name: 'slingshot', verb: 'Sling yourself to', tip: 'Hold to pull back. Let go when the dots turn gold' },
+  swing: { name: 'balloon swing', verb: 'Swing to', tip: 'Hold to hook a balloon. Let go to fly' },
+  coaster: { name: 'rollercoaster', verb: 'Coast to', tip: 'Hold to brake on the red. Let go on the gold' },
 };
 export const KINDS = Object.keys(RIDES);
+/** What the newer rides' moments sound and look like: a sound from audio.js (and what to pass it), a buzz, a shake, a pop. */
+export const CUES = {
+  brake: { sound: 'brake' },
+  air: { sound: 'whoosh', buzz: 'light', pop: 'Airtime!', cls: 'gold' },
+  loop: { sound: 'loop', buzz: 'heavy', shake: 0.2, pop: 'Loop the loop!', cls: 'gold' },
+  stretch: { sound: 'stretch' },
+  twang: { sound: 'twang', buzz: 'heavy', shake: 0.25 },
+  huge: { sound: 'trick', arg: 3, buzz: 'win', shake: 0.3, pop: 'Full power!', cls: 'gold' },
+  catch: { sound: 'hay', buzz: 'light' },
+  hook: { sound: 'clunk', buzz: 'light' },
+  fling: { sound: 'whoosh' },
+  great: { sound: 'trick', arg: 2, buzz: 'heavy', pop: 'Great swing!', cls: 'gold' },
+  bounce: { sound: 'hay', arg: true, buzz: 'light' },
+};
 
-/** Which ride waits before ledge i. All seven come round before any repeats, in an order set by the seed. */
+/** Which ride waits before ledge i. All of them come round before any repeats, in an order set by the seed. */
 export function rideFor(seed, i) {
   const n = Math.floor(i / WORLD) - 1, r = makeRng(hashString(`rides/${seed}/${Math.floor(n / KINDS.length)}`));
   const left = [...KINDS], order = [];
@@ -395,12 +413,399 @@ const GAMES = {
       view: { from: [10.5, 4.6, 5.8], ahead: -0.55, z: 0.74 }, // face to face, with the fox on behind
     };
   },
+
+  /**
+   * A rollercoaster: a clanking lift hill, two drops, two bends and a loop. Hold to brake on the red track,
+   * or the bends throw you out wide of the corn; let go on the gold, and you fly up out of your seat over the tops.
+   */
+  coaster(way, s) {
+    const { r, dock, end } = way, turn = r.pick([-1, 1]), X0 = dock.x - 2.6, X1 = end.x; // turn: which bend swings wider (both swing away from the camera)
+    const xf = (f) => lerp(X0, X1, f), base = (x) => lerp(dock.y, end.y, clamp01((x - dock.x) / (end.x - dock.x)));
+    // Key by key, every one a top, a bottom or a flat, and the track eases from one to the next:
+    // [how far along, how high above the line between the worlds, how far out to the side]
+    const R = 3.1, LOOP = 0.845, ROLL = 3.2; // the loop: how big, where it starts, and how far on it comes out
+    const keys = [[0, 0, 0], [0.04, 0, 0], [0.11, 4.6, 0], [0.19, -0.8, 0], [0.255, 1.8, 0], [0.315, -0.2, 0], [0.37, 0.4, -3.6 - turn * 0.8], [0.425, 0.2, 0], [0.515, 3.4, 0],
+      [0.59, -1, 0], [0.655, 1.8, 0], [0.705, -0.3, 0], [0.765, 0.3, -3.6 + turn * 0.8], [0.81, -1.2, -0.6], [LOOP, -2.2, -0.6], [LOOP + ROLL / (X1 - X0), -2.2, 0.6], [0.94, -0.4, 0], [1, end.y - base(X1), 0]];
+    const ease = (a, b, k) => lerp(a, b, (1 - Math.cos(Math.PI * k)) / 2);
+    const pts = [], round = []; // round: how far round the loop, 0 before it and a whole turn after
+    for (let n = 0; n < keys.length - 1; n++) {
+      const [fa, ha, za] = keys[n], [fb, hb, zb] = keys[n + 1], xa = xf(fa), xb = xf(fb);
+      if (fa === LOOP) { // coming out a little to one side, so it misses itself
+        for (let k = 0; k < 96; k++) { const q = k / 96, a = TAU * q; pts.push(new THREE.Vector3(xa + ROLL * q + R * Math.sin(a), base(xa) + ha + R * (1 - Math.cos(a)), lerp(za, zb, smooth(q)))); round.push(a); }
+        continue;
+      }
+      const m = Math.max(4, Math.ceil((xb - xa) / 0.3));
+      for (let k = 0; k < m; k++) { const q = k / m, x = lerp(xa, xb, q); pts.push(new THREE.Vector3(x, base(x) + ease(ha, hb, q), ease(za, zb, q))); round.push(fa > LOOP ? TAU : 0); }
+    }
+    pts.push(new THREE.Vector3(X1, end.y, 0)); round.push(TAU);
+    const N = pts.length, looping = (k) => round[k] > 0 && round[k] < TAU;
+    // How far along each point is, which way the track runs there, and which way is up, banked into the bends.
+    const dist = [0], T = [], side = [], up = [], pitch = [], bend = [], out = [], air = [];
+    for (let k = 1; k < N; k++) dist.push(dist[k - 1] + pts[k].distanceTo(pts[k - 1]));
+    const S = dist[N - 1], Z = new THREE.Vector3(0, 0, 1), turnK = new THREE.Vector3();
+    for (let k = 0; k < N; k++) T.push(new THREE.Vector3().subVectors(pts[Math.min(N - 1, k + 1)], pts[Math.max(0, k - 1)]).normalize());
+    for (let k = 0; k < N; k++) {
+      const t = T[k], sd = Z.clone().addScaledVector(t, -t.dot(Z)).normalize(), u0 = new THREE.Vector3().crossVectors(sd, t);
+      const a = Math.min(N - 1, k + 3), b = Math.max(0, k - 3);
+      turnK.subVectors(T[a], T[b]).divideScalar(Math.max(0.01, dist[a] - dist[b]));
+      const lat = looping(k) ? 0 : turnK.dot(sd), bank = clamp(lat * 3.2, 0.62);
+      side.push(sd.clone().multiplyScalar(Math.cos(bank)).addScaledVector(u0, -Math.sin(bank)));
+      up.push(u0.clone().multiplyScalar(Math.cos(bank)).addScaledVector(sd, Math.sin(bank)));
+      bend.push(clamp01(Math.abs(lat) * 7)); out.push(lat > 0.004 ? -1 : lat < -0.004 ? 1 : 0);
+      const p = Math.atan2(t.y, t.x);
+      pitch.push(k ? pitch[k - 1] + Math.atan2(Math.sin(p - pitch[k - 1]), Math.cos(p - pitch[k - 1])) : p); // unwound, so a loop counts up a whole turn
+    }
+    const byX = (x) => { let k = 0; while (k < N - 1 && (pts[k + 1].x < x || looping(k))) k++; return k; };
+    const at = (d) => { // the two points either side of d, and how far between them
+      let lo = 0, hi = N - 1;
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (dist[m] <= d) lo = m; else hi = m; }
+      return [lo, hi, clamp01((d - dist[lo]) / Math.max(1e-6, dist[hi] - dist[lo]))];
+    };
+    // Lifting out of your seat over the two tops after the drops.
+    const crests = [0.255, 0.655].map((f) => byX(xf(f)));
+    for (let k = 0; k < N; k++) air.push(looping(k) ? 0 : crests.reduce((m, c) => Math.max(m, smooth(clamp01(1 - Math.abs(pts[k].x - pts[c].x + 0.5) / 3.4))), 0));
+    const along = (x) => { const k = byX(x); return dist[k] + clamp01((x - pts[k].x) / (pts[k + 1].x - pts[k].x)) * (dist[k + 1] - dist[k]); };
+    const d0 = along(dock.x), top = along(xf(0.11));
+    const loopIn = dist[round.findIndex((a) => a > 0)], loopOut = dist[round.findIndex((a) => a >= TAU)];
+    const zones = [0.37, 0.765].map((f) => { const k = byX(xf(f)); return { k, out: out[k] || 1, from: dist[k] - 4.2, to: dist[k] + 4.2 }; }); // brake through these
+
+    // The track: two rails, a spine and the sleepers. Red and white where you brake, gold where you fly.
+    const red = (d) => zones.some((z) => d > z.from - 1.5 && d < z.to + 0.5), gold = (k) => air[k] > 0.3;
+    const tube = (line, radius, color) => {
+      const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line), N * 2, radius, 6, false), c = new THREE.Color(), cols = [];
+      for (let k = 0; k <= N * 2; k++) { c.set(color(Math.min(N - 1, Math.round(k / 2)))); for (let q = 0; q <= 6; q++) cols.push(c.r, c.g, c.b); }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+      const m = new THREE.Mesh(way.own(g), paint);
+      m.receiveShadow = true;
+      way.all.add(m);
+    };
+    for (const q of [-0.5, 0.5]) tube(pts.map((p, k) => p.clone().addScaledVector(side[k], q)), 0.085, (k) => (red(dist[k]) ? (Math.floor(dist[k] / 1.2) % 2 ? '#ffffff' : '#e2392f') : gold(k) ? GOLD : '#c9d3e6'));
+    tube(pts.map((p, k) => p.clone().addScaledVector(up[k], -0.36)), 0.15, (k) => (red(dist[k]) ? '#b5262a' : gold(k) ? '#e0a21a' : '#39405e'));
+    const ties = new Builder(), basis = new THREE.Matrix4(), ex = new THREE.Euler(), put = (k, d) => pts[k].clone().addScaledVector(up[k], d).toArray();
+    for (let d = 0.6, n = 0; d < S - 0.3; d += 1.05, n++) {
+      const [k] = at(d);
+      basis.makeBasis(T[k], up[k], side[k]); ex.setFromRotationMatrix(basis);
+      ties.add('box', red(d) ? (n % 2 ? '#ffffff' : '#e2392f') : gold(k) ? '#ffe066' : '#8b5a33', put(k, -0.16), [0.2, 0.1, 1.28], [ex.x, ex.y, ex.z]);
+      ties.add('box', '#39405e', put(k, -0.27), [0.14, 0.2, 0.14], [ex.x, ex.y, ex.z]);
+    }
+    for (const z of zones) { // chevrons on the outside of the bend, before you get there
+      const [k] = at(z.from - 1.5), o = z.out, p = pts[k];
+      ties.add('tube', '#39405e', [p.x, p.y + 0.3, p.z + o * 1.3], [0.06, 1.6, 0.06]);
+      for (let n = 0; n < 3; n++) ties.add('box', n % 2 ? '#ffffff' : '#e2392f', [p.x - 0.02, p.y + 1.2, p.z + o * (1.0 + n * 0.3)], [0.06, 0.62, 0.26], [0, 0, 0]).add('box', n % 2 ? '#ffffff' : '#e2392f', [p.x - 0.02, p.y + 1.35, p.z + o * (1.0 + n * 0.3) + o * 0.1], [0.06, 0.22, 0.3], [o * 0.7, 0, 0]);
+    }
+    const props = [0.205, 0.33, 0.44, 0.6, 0.715, 0.94].map((f) => byX(xf(f)));
+    for (const k of props) ties.add('tube', '#c9d3e6', [pts[k].x, pts[k].y - 2.5, pts[k].z], [0.11, 4.2, 0.11]);
+    way.puffs(props.length * 3, (n, o) => { const p = pts[props[Math.floor(n / 3)]]; o.position.set(p.x + ((n % 3) - 1) * 0.8, p.y - 4.7 + r.range(-0.2, 0.2), p.z + r.range(-0.6, 0.6)); o.scale.set(r.range(0.9, 1.3), r.range(0.5, 0.7), r.range(0.8, 1.1)); });
+    ties.add('box', '#ffcf1f', [X1 + 0.2, end.y + 0.3, 0], [0.3, 0.55, 1.5]).add('box', '#2a1a3a', [X1 + 0.2, end.y + 0.3, 0], [0.32, 0.16, 1.52]); // buffers
+    way.all.add(ties.mesh());
+
+    // Corn: three then two over the tops, two then three tucked in on the inside of each bend.
+    [[0, [-1.3, 0, 1.3]], [1, [-1, 1]]].forEach(([n, xs]) => { for (const dx of xs) { const k = byX(pts[crests[n]].x + dx); way.corn_(pts[k].x, pts[k].y + 1.75, pts[k].z, (dist[k] - d0) / (S - d0)); } });
+    zones.forEach((z, n) => { for (const dd of n ? [-1, 0, 1] : [-0.7, 0.7]) { const [k] = at(dist[z.k] + dd); way.corn_(pts[k].x, pts[k].y + 0.05, pts[k].z - z.out * 0.3, (dist[k] - d0) / (S - d0)); } });
+
+    let d = d0, rode = 0, high = false, looped = false, thrown = 1;
+    const pace = spring(1, 5.5), lift = spring(0, 13, 0.55), wide = spring(0, 15, 0.7), _p = new THREE.Vector3();
+    s.pop = new THREE.Vector3();
+    /** How fast the car runs here, before the brakes: clanking up the lift hill, then gravity takes over. */
+    const speedAt = (k, dd) => {
+      const v = dd < top ? 10 : Math.max(looping(k) ? 15 : 0, 14 + 2.4 * (4.8 - (pts[k].y - base(pts[k].x))));
+      return v * lerp(1, 0.5, smooth(clamp01((dd - (S - 8)) / 8))); // and rolls in gently at the end
+    };
+    const want = () => (zones.some((z) => d > z.from - 7 && d < z.to) ? 'down' : 'up');
+    return {
+      seconds: 6.2, y: (u) => pts[byX(way.x(u))].y, early: 1.3,
+      press() { if (d > top) way.emit('brake'); },
+      step(dt, held) {
+        rode += dt;
+        pace.to(held && d > top ? 0.58 : 1, dt);
+        const [k, k2, q] = at(d), v = speedAt(k, d) * pace.x * smooth(clamp01(rode / 0.7));
+        d = Math.min(S, d + v * dt);
+        _p.lerpVectors(pts[k], pts[k2], q);
+        s.x = _p.x; s.y = _p.y; s.z = _p.z;
+        s.u = clamp01((d - d0) / (S - d0));
+        const a = lerp(round[k], round[k2], q), inLoop = looping(k);
+        s.flip = a; // straight on, so the turn never lags behind the track
+        s.tilt = lerp(pitch[k], pitch[k2], q) - a;
+        s.yaw = inLoop ? 0 : -Math.atan2(T[k].z, T[k].x);
+        // Too fast round a bend and it throws you out wide; fast over a top and you lift right out of your seat.
+        const z = zones.find((q) => d > q.from - 5.5 && d < q.to + 2), lean = wide.to(z ? smooth(clamp01((d - z.from + 5.5) / 2.5)) * smooth(clamp01((z.to + 2 - d) / 3)) * clamp01((pace.x - 0.72) / 0.2) : 0, dt), fly = lift.to(air[k] * clamp01((pace.x - 0.8) / 0.16) * 1.9, dt);
+        const o = z?.out ?? thrown;
+        thrown = o;
+        s.pop.set(0, fly + lean * 1.75, o * lean * 1.3);
+        s.roll = inLoop ? 0 : Math.asin(clamp(up[k].z, 0.99)) - o * lean * 0.45;
+        s.air = fly > 0.45 || lean > 0.4;
+        if (fly > 0.8 && !high) way.emit('air');
+        high = fly > 0.8;
+        if (!looped && d > loopIn - 1) { looped = true; way.emit('loop'); }
+        s.boost = held ? 0 : clamp01((v - 14) / 12) * 0.6;
+        s.brake = held && d > top;
+      },
+      coach: () => (want() === 'down' ? ['Hold: brake on the red', '', 0, 'down'] : ['Let go: fly on the gold', '', 0, '']),
+      want,
+      get view() { return d > loopIn - 7 && d < loopOut + 2 ? { from: [-7, 3.8, 9], ahead: 2, z: 1 } : { from: [-11.5, 5.4, 4.2], ahead: 4.4, z: 0.86, side: 0.7 }; },
+    };
+  },
+  /**
+   * Giant slingshots, sling to sling. Hold to pull back: the further back, the higher it throws you.
+   * Let go as the dots turn gold and you fly the arc the corn hangs on. The last one is a big one.
+   */
+  sling(way, s) {
+    const { r, dock, end } = way, side = r.pick([-1, 1]), PULL = 1.1, NEAR = 0.11; // power a second, and how close counts
+    const H = (p) => lerp(1, 7.6, p); // how high an arc that power throws you
+    const aim = [r.range(0.42, 0.58), r.range(0.3, 0.62), r.range(0.5, 0.72), r.range(0.9, 0.94)]; // the last one: nearly all the way
+    const roots = [0, 0.21, 0.41, 0.67].map((f, k) => (k ? new THREE.Vector3(lerp(dock.x, end.x, f), way.y(f) - 1.9 + r.range(0.4, 1.4), (k % 2 ? 1 : -1) * side * r.range(2.4, 3.2)) : dock.clone()));
+    const pouch = (k, back = 0, out = new THREE.Vector3()) => { // where the pouch is, pulled back that far
+      if (k > 3) return out.copy(end);
+      const g = slings[k], a = roots[k];
+      return out.set(a.x + Math.cos(g.face) * (0.12 - back * 1.7), a.y + 2 - back * 0.35, a.z + Math.sin(g.face) * (0.12 - back * 1.7));
+    };
+    const slings = roots.map((p, k) => {
+      const g = k ? BUILD.sling(true) : way.mount;
+      if (k) { g.root.position.copy(p); way.all.add(g.root); }
+      return { g, face: 0 };
+    });
+    const rest = roots.map((_, k) => pouch(k));
+    for (let k = 0; k < 4; k++) { // each one faces the next
+      const to = k < 3 ? rest[k + 1] : end;
+      slings[k].face = Math.atan2(to.z - rest[k].z, to.x - rest[k].x);
+      slings[k].g.root.rotation.y = -slings[k].face;
+      rest[k] = pouch(k);
+    }
+    rest.push(end.clone());
+    const arc = (k, q, h, from, out) => out.set(lerp(from.x, rest[k + 1].x, q), lerp(from.y, rest[k + 1].y, q) + Math.sin(q * Math.PI) * h, lerp(from.z, rest[k + 1].z, q));
+    const at = new THREE.Vector3();
+    [[0.3, 0.5, 0.7], [0.38, 0.62], [0.38, 0.62], [0.27, 0.5, 0.73]].forEach((qs, k) => { const from = pouch(k, aim[k]); for (const q of qs) { arc(k, q, H(aim[k]), from, at); way.corn_(at.x, at.y - 0.25, at.z, clamp01((at.x - dock.x) / (end.x - dock.x))); } });
+    // Dots show the arc you'd fly if you let go now. Gold when it runs through the corn.
+    const dots = Array.from({ length: 9 }, (_, n) => { const m = new THREE.Mesh(SHAPES.ball, glow('#ffffff')); m.scale.setScalar(0.22 - n * 0.013); m.visible = false; way.all.add(m); return m; });
+    let k = 0, clock = 0, p = 0, full = 0, pulling = false, flying = false, from = new THREE.Vector3(), h = 0, len = 1, catchV = 0, near = false;
+    const back = spring(0, 16, 0.7), give = spring(0, 10, 0.32), foxAt = new THREE.Vector3(), lead = new THREE.Vector3();
+    const tiltAt = (pp) => -0.25 - pp * 0.35; // leaning back into the band
+    s.yaw = -slings[0].face; s.tilt = tiltAt(0); s.pose = 'ride'; s.fox = foxAt;
+    pouch(0, 0, at); s.x = at.x; s.y = at.y; s.z = at.z; foxAt.set(at.x - 0.7, at.y - 0.8, at.z);
+    const fire = () => {
+      flying = true; clock = 0; pulling = false;
+      from.copy(pouch(k, back.x)); h = H(p); len = rest[k + 1].distanceTo(from);
+      near = Math.abs(p - aim[k]) < NEAR;
+      slings[k].g.fire(); back.kick(-28); // the pouch snaps forward and wobbles
+      way.emit(k ? 'twang' : 'go');
+      if (near && k) way.emit(k === 3 ? 'huge' : 'bull'); // not on the first: the ride's name is still up
+      for (const m of dots) m.visible = false;
+    };
+    return {
+      seconds: 9, middle: arc(2, 0.35, H(aim[2]), pouch(2, aim[2]), new THREE.Vector3()), room: 7.4,
+      press() { if (!flying && k < 4 && clock > 0.15) { pulling = true; way.emit('stretch'); } },
+      step(dt, held, t) {
+        clock += dt;
+        for (const q of slings) q.g.update(t, 0, dt);
+        if (k > 3) return;
+        if (!flying) {
+          if (!pulling && held && clock > 0.15) { pulling = true; way.emit('stretch'); } // still holding as it caught you
+          if (pulling && held && p < 1) { p = Math.min(1, p + dt * PULL); full = 0; }
+          else if (pulling && held && (full += dt) < 0.9) { /* stretched all the way: it can't hold for long */ }
+          else if (pulling || clock > 2.4) { if (!pulling) p = 0.12; fire(); } // let go, or the band slips
+          if (!flying) {
+            back.to(pulling ? p : 0, dt);
+            const g = give.to(0, dt);
+            pouch(k, back.x - g, at);
+            s.x = at.x; s.y = at.y; s.z = at.z;
+            s.tilt = lerp(s.tilt, tiltAt(back.x), 1 - Math.exp(-14 * dt)); s.yaw = -slings[k].face; s.spin = 0; s.pose = 'ride';
+            slings[k].g.pull(0.12 - (back.x - g) * 1.7, 2 - (back.x - g) * 0.35);
+            const on = pulling && Math.abs(p - aim[k]) < NEAR;
+            from.copy(at);
+            dots.forEach((m, n) => { arc(k, 0.07 + n * 0.06, H(p), from, m.position); m.visible = pulling && p > 0.04; m.material.color.set(on ? GOLD : '#ffffff'); });
+            if (on && !s.gold) way.emit('line');
+            s.gold = on;
+          }
+        }
+        if (flying) {
+          const d = 0.36 + len * 0.011 + h * 0.045, w = clamp01(clock / d);
+          const q = k === 3 ? w * (1.4 + w * (-0.1 - 0.3 * w)) : w * (1.3 + w * (-0.1 - 0.2 * w)); // off like a shot, slowing as the next pouch takes you (and the last one, to set you down)
+          arc(k, q, h, from, at);
+          lead.set(s.x, s.y, s.z);
+          s.x = at.x; s.y = at.y; s.z = at.z;
+          const slope = Math.cos(q * Math.PI) * h * Math.PI / Math.max(1, rest[k + 1].x - from.x);
+          s.tilt = lerp(lerp(tiltAt(p), Math.atan(slope) * 0.7, smooth(clamp01(w / 0.15))), tiltAt(0), smooth(clamp01((w - 0.85) / 0.15))); s.pose = 'fly';
+          s.yaw = -lerp(slings[k].face, slings[Math.min(3, k + 1)].face, smooth(w));
+          s.spin = way.calm ? 0 : TAU * smooth(clamp01((w - 0.1) / 0.75)) * (k % 2 ? 1 : -1);
+          slings[k].g.pull(0.12 + Math.sin(clock * 30) * 0.3 * Math.exp(-clock * 6), 2);
+          if (w >= 1) {
+            catchV = dt ? Math.min(12, at.distanceTo(lead) / dt) : 0;
+            k++; flying = false; clock = 0; p = 0; back.set(0); s.gold = false;
+            if (k < 4) { give.set(0); give.kick(-catchV * 0.11); way.emit('catch'); }
+          }
+        }
+        // The fox hangs on behind, a little late.
+        lead.set(s.x - Math.cos(slings[Math.min(3, k)].face) * 0.75, s.y - 0.75, s.z - Math.sin(slings[Math.min(3, k)].face) * 0.75);
+        foxAt.lerp(lead, 1 - Math.exp(-(flying ? 9 : 16) * dt));
+        s.foxSpin = flying ? -t * 6 : 1.05 + Math.sin(t * 9) * 0.2;
+        s.u = k >= 4 ? 1 : clamp01((s.x - dock.x) / (end.x - dock.x));
+      },
+      get still() { return !flying; },
+      coach: () => (flying ? [] : !pulling ? ['Hold to pull back', '', 0, 'down'] : s.gold ? ['', 'Let go!', 1, 'big'] : ['Keep pulling…', 'Let go on gold', 0, 'down']),
+      want: () => (flying || clock < 0.16 ? 'up' : !pulling ? 'down' : p < aim[k] - 0.02 ? 'down' : 'up'),
+      get view() { return k === 3 ? { from: [-12, 4.2, 1.6], ahead: 6.5, z: 1.08, side: 0.72 } : { from: [-12, 6.4, 1.6], ahead: 5.2, z: 0.86, side: 0.72 }; }, // pulls back for the big one
+    };
+  },
+  /**
+   * Swinging from balloon to balloon on a trapeze. Hold to hook the next balloon, let go to fly off it.
+   * Let go as you swing up past the gold and you sail high through the corn; miss, and the clouds bounce you on.
+   */
+  swing(way, s) {
+    const { r, dock, end } = way, G = 28, REACH = 12.5, LET = 0.55, ROPE = 6.3, SWOOP = 22; // gravity, how far the hook reaches, the best moment to let go
+    const fs = [0, 0.19, 0.33, 0.6, 0.77];
+    const anchors = fs.map((f, k) => ({ x: k ? lerp(dock.x, end.x, f) : dock.x + 4.2, y: (k ? way.y(f) : dock.y) + (k ? 6.4 + r.range(-0.5, 0.5) : 6.4), z: 0, phase: r.range(0, TAU) }));
+    const floor = (x) => lerp(dock.y, end.y, clamp01((x - dock.x) / (end.x - dock.x))) - 3.1;
+    const sim = (st, dt, held) => { // one step of the swing. st: { p, v, hook, len, gripped, landing }
+      const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n;
+      for (let q = 0; q < n; q++) {
+        let ax = 0, ay = -G;
+        if (st.hook >= 0) {
+          const A = anchors[st.hook], dx = st.p.x - A.x, dy = st.p.y - A.y, d = Math.hypot(dx, dy), nx = dx / d, ny = dy / d;
+          st.len += (ROPE - st.len) * Math.min(1, h * 5); // it reels in, or pays out, to the same length every time
+          if (d > st.len) { const pull = (d - st.len) * 320 + (st.v.x * nx + st.v.y * ny) * 30; ax -= nx * pull; ay -= ny * pull; }
+          const sp = Math.hypot(st.v.x, st.v.y) || 1, e = (sp * sp) / 2 + G * (st.p.y - A.y), want = (SWOOP * SWOOP) / 2 - G * ROPE;
+          const push = clamp((want - e) * 0.9, 16) * (st.v.x > 0 ? 1 : 0.3); // pumps up to the same swing every time, however you came in
+          ax += (st.v.x / sp) * push; ay += (st.v.y / sp) * push;
+        } else {
+          ax -= st.v.x * 0.06; ay -= st.v.y * 0.06;
+          const f = floor(st.p.x);
+          if (st.p.y < f) { ay += (f - st.p.y) * 70 - st.v.y * 6; ax += Math.max(0, 11 - st.v.x) * 4; } // a cloud bounces you on
+        }
+        if (st.v.x < 9) ax += (9 - st.v.x) * 3; // never stops going forward
+        st.v.x += ax * h; st.v.y += ay * h;
+        st.p.x += st.v.x * h; st.p.y += st.v.y * h;
+      }
+    };
+    const angle = (st) => { const A = anchors[st.hook]; return Math.atan2(st.p.x - A.x, A.y - st.p.y); };
+    const next = (st) => anchors.findIndex((A) => A.x > st.p.x + 0.8);
+    /** What a perfect player would do. */
+    const best = (st) => {
+      if (st.hook >= 0) return angle(st) > LET && st.v.y > 0 ? 'up' : 'down';
+      const k = next(st), A = anchors[k];
+      return A && Math.hypot(A.x - st.p.x, A.y - st.p.y) < REACH && st.p.x > A.x - 7.5 && A.y > st.p.y + 1 ? 'down' : 'up';
+    };
+    const start = () => ({ p: new THREE.Vector3(dock.x, dock.y, 0), v: new THREE.Vector3(), hook: 0, len: Math.hypot(anchors[0].x - dock.x, anchors[0].y - dock.y), gripped: false, landing: null, t: 0 });
+    const act = (st, held, dt) => { // the finger, and what it does to the rope
+      if (st.landing) return;
+      if (st.hook >= 0) {
+        if (held) st.gripped = true;
+        if ((!held && st.gripped) || angle(st) > 1.25) { const a = angle(st); st.good = a > LET - 0.1 && a < 1.22 && st.v.y > 0 && held === false; st.from = st.hook; st.hook = -1; return 'fling'; }
+      } else if (held) {
+        const k = next(st), A = anchors[k];
+        if (A && Math.hypot(A.x - st.p.x, A.y - st.p.y) < REACH && A.y > st.p.y + 1) { st.hook = k; st.len = Math.hypot(A.x - st.p.x, A.y - st.p.y); st.gripped = true; return 'hook'; }
+      }
+    };
+    const LAND = 0.9; // from here it brings you in to the new ledge, however you are flying
+    const glide = (st, dt) => {
+      const L = st.landing;
+      L.t += dt;
+      const w = clamp01(L.t / L.d), a = w * w, b = a * w;
+      for (const c of ['x', 'y']) {
+        st.p[c] = (2 * b - 3 * a + 1) * L.p[c] + (b - 2 * a + w) * L.d * L.v[c] + (3 * a - 2 * b) * end[c] + (b - a) * L.d * L.out[c];
+        st.v[c] = ((6 * a - 6 * w) * L.p[c] + (3 * a - 4 * w + 1) * L.d * L.v[c] + (6 * w - 6 * a) * end[c] + (3 * a - 2 * w) * L.d * L.out[c]) / L.d;
+      }
+      return w >= 1;
+    };
+    const land = (st) => {
+      const d = clamp(st.p.distanceTo(end) / Math.max(9, st.v.length()) * 1.25, 2.2);
+      st.landing = { p: st.p.clone(), v: st.v.clone(), out: new THREE.Vector3(7, -1, 0), d: Math.max(0.6, d), t: 0 };
+      st.hook = -1;
+    };
+    /** One frame of the ride. Returns 'hook', 'fling', or nothing. */
+    const tick = (st, held, dt) => {
+      st.t += dt;
+      if (st.landing) { glide(st, dt); return; }
+      const ev = act(st, held, dt);
+      sim(st, dt * smooth(clamp01(st.t / 0.35)), held); // it gathers itself for a moment, then swings
+      if ((st.p.x - dock.x) / (end.x - dock.x) > LAND && st.hook < 0) land(st);
+      return ev;
+    };
+    // Play it through once, perfectly, and hang the corn near the top of each flight.
+    const test = start(), flights = [];
+    for (let n = 0, flight = null; n < 60 * 14 && !(test.landing && test.landing.t >= test.landing.d); n++) {
+      const ev = tick(test, best(test) === 'down', 1 / 60);
+      if (ev === 'fling') flights.push(flight = { top: null, from: test.from });
+      if (ev === 'hook') { if (flight && !flight.top) flight.top = { p: test.p.clone(), v: test.v.clone() }; flight = null; }
+      if (flight && test.v.y <= 0 && !flight.top) flight.top = { p: test.p.clone(), v: test.v.clone() };
+    }
+    // Each balloon keeps two corn up on the arc ahead of it. Let go on the gold and they fly to you.
+    const prize = anchors.map((A, k) => {
+      const f = flights.find((q) => q.from === k && q.top), top = f ? f.top.p : new THREE.Vector3(A.x + 6, A.y - 1.2, 0), vx = f ? f.top.v.x : 12;
+      return [-0.12, 0.12].map((dt) => way.corn_(top.x + vx * dt, top.y - 0.3 - Math.abs(dt) * 1.4, 0, clamp01((top.x - dock.x) / (end.x - dock.x)), true));
+    });
+    // The balloons, with a gold hook below each basket.
+    const torus = way.own(new THREE.TorusGeometry(0.42, 0.07, 6, 18));
+    const colors = [['#ef3b36', '#ffffff'], ['#3fa9ff', '#ffe14a'], ['#5fd35a', '#ffffff'], ['#a06bff', '#ffcf1f'], ['#ff8f3d', '#ffffff']];
+    for (const [k, A] of anchors.entries()) {
+      const b = new Builder(), [c1, c2] = colors[k % colors.length];
+      b.add('ball', c1, [0, 3.6, 0], [1.75, 2.0, 1.75]);
+      for (let n = 0; n < 4; n++) b.add('ball', c2, [0, 3.6, 0], [1.77, 2.02, 0.36], [0, (n * Math.PI) / 4, 0]);
+      b.add('cone', c1, [0, 1.75, 0], [1.05, 1.1, 1.05], [Math.PI, 0, 0]);
+      b.add('box', '#9a5b2e', [0, 0.72, 0], [0.75, 0.55, 0.75]).add('box', '#7a4526', [0, 1.02, 0], [0.82, 0.1, 0.82]);
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.add('tube', '#d9c08a', [x * 0.34, 1.32, z * 0.34], [0.025, 0.65, 0.025]);
+      b.add('tube', '#d9c08a', [0, 0.28, 0], [0.03, 0.4, 0.03]);
+      const m = b.mesh(), hook = new THREE.Mesh(torus, glow(GOLD));
+      hook.position.set(0, 0, 0);
+      const g = new THREE.Group(); g.add(m, hook); g.position.set(A.x, A.y, 0);
+      way.all.add(g);
+      A.g = g; A.hook = hook;
+      if (k) way.mind('balloon', A.x, A.y, 0);
+    }
+    // The rope, from the bar up to the hook.
+    const rope = new THREE.Mesh(SHAPES.tube, new THREE.MeshLambertMaterial({ color: '#f2e3bd' }));
+    way.all.add(rope);
+    const st = start(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+    let shoot = 1, bob = 0, lean = 0;
+    const turn = spring(-Math.atan2(anchors[0].x - dock.x, anchors[0].y - dock.y), 14, 0.6);
+    const setRope = (from, to, k) => {
+      _b.subVectors(to, from).multiplyScalar(k);
+      rope.position.copy(from).addScaledVector(_b, 0.5);
+      rope.scale.set(0.045, Math.max(0.01, _b.length()), 0.045);
+      rope.quaternion.setFromUnitVectors(Y, _b.clone().normalize());
+    };
+    s.tilt = turn.x;
+    return {
+      seconds: 6.4, y: (u) => way.y(u) - 2.6, middle: { y: way.y(0.45) + 2.5, z: 0 }, wall: 0.45, early: 1.5, // the islands sit low, under the clouds you bounce on
+      press() { const ev = act(st, true, 0); if (ev === 'hook') { way.emit(ev); shoot = 0; } },
+      step(dt, held, t) {
+        for (const A of anchors) { A.g.position.y = A.y + Math.sin(t * 1.3 + A.phase) * 0.18; A.g.rotation.y = Math.sin(t * 0.7 + A.phase) * 0.3; }
+        const ev = tick(st, held, dt);
+        if (ev) { way.emit(ev); if (ev === 'hook') shoot = 0; }
+        if (ev === 'fling' && st.good) { for (const c of prize[st.from]) c.fly = true; way.emit('great'); }
+        if (!st.landing && st.p.y < floor(st.p.x) + 0.3 && st.v.y > 2 && !bob) { bob = 0.5; way.emit('bounce'); }
+        bob = Math.max(0, bob - dt);
+        s.x = st.p.x; s.y = st.p.y; s.z = 0;
+        s.u = st.landing && st.landing.t >= st.landing.d ? 1 : Math.min(0.999, clamp01((st.p.x - dock.x) / (end.x - dock.x)));
+        // The bar hangs along the rope; flying free, it trails a little behind.
+        const A = st.hook >= 0 ? anchors[st.hook] : null;
+        s.tilt = turn.to(A ? -Math.atan2(A.g.position.x - st.p.x, A.g.position.y - st.p.y) : -clamp(st.v.x * 0.02 - st.v.y * 0.03, 0.5), dt);
+        s.air = !A;
+        shoot = Math.min(1, shoot + dt * 9);
+        rope.visible = !!A || shoot < 1;
+        for (const [k, B] of anchors.entries()) { // the hook you can reach next glows
+          const on = k === (st.hook >= 0 ? -1 : next(st)) && Math.hypot(B.x - st.p.x, B.y - st.p.y) < REACH;
+          B.hook.material.color.set(on ? GOLD : k === st.hook ? '#ffffff' : '#c9b27a');
+          B.hook.scale.setScalar(on ? 1.25 + Math.sin(t * 12) * 0.12 : 1);
+        }
+        s.gold = A && angle(st) > LET - 0.08 && st.v.y > 0;
+        lean = st.v.x;
+      },
+      coach: () => {
+        if (st.landing) return [];
+        const w = best(st);
+        return st.hook >= 0 ? (w === 'up' ? ['', 'Let go now!', 1, 'big'] : ['Hold on…', 'Let go on the up', 0, 'down']) : w === 'down' ? ['Hold: hook it!', '', 0, 'down big'] : ['Hold to hook a balloon', '', 0, ''];
+      },
+      want: () => best(st),
+      after() { const A = st.hook >= 0 ? anchors[st.hook] : null; if (A) setRope(way.mount.root.localToWorld(_a.set(0, 1.66, 0)), A.hook.getWorldPosition(_c), smooth(shoot)); }, // once the bar is where it hangs this frame
+      view: { from: [-12, 3.4, 3], ahead: 4.6, z: 0.9, side: 0.6 }, // from behind, a little to one side: on a phone the next balloon is up ahead
+    };
+  },
 };
 const clamp = (k, m) => Math.max(-m, Math.min(m, k));
 
 /* ---------- the journey ---------- */
 
-const _to = new THREE.Vector3(), _was = new THREE.Vector3(), UP = new THREE.Quaternion(), BLOBS = 64;
+const _to = new THREE.Vector3(), _was = new THREE.Vector3(), UP = new THREE.Quaternion(), ZERO = new THREE.Vector3(), BLOBS = 64;
 export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm = false }) {
   const r = makeRng(hashString(`voyage/${seed}`));
   const v = BUILD[kind]();
@@ -482,6 +887,17 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
   });
   let rest = 0;
 
+  // The next world's landmark, far behind its first ledge. It rises out of the clouds as they part.
+  const mark = makeLandmark(to), MARK = { x: x1 + 12, y: y1 - 5, z: -9 }, rising = spring(0, 2.4, 0.5);
+  mark.group.position.set(MARK.x, MARK.y - 22, MARK.z);
+  mark.group.rotation.y = 0.5;
+  all.add(mark.group);
+  function raise(dt, t) {
+    const up = rising.to(wall.on && phaseName !== 'leave' ? 1 : 0, dt, phaseName === 'leave' ? 1.6 : 2.4);
+    mark.group.position.y = MARK.y - 22 * (1 - up);
+    mark.update(dt, t, Math.max(0, up));
+  }
+
   /*
    * The cloud bank hides the next world, then draws back like curtains well before you reach it, so you
    * always see what is coming. Filmed from the front it does the opposite: it billows up behind you.
@@ -524,7 +940,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
     rootWas.copy(root.position);
     root.position.set(at.x + (v.stays ? 0 : pull.to(back, dt)) + (v.shiver && phaseName !== 'dock' ? Math.sin(t * 80) * v.shiver * 0.5 * go : 0), at.y + dip.to(0, dt) + Math.sin(t * 2.1) * 0.13 * calmly, at.z);
     if (dt) rootDrift.subVectors(root.position, rootWas).divideScalar(dt);
-    if (!v.stays) root.rotation.set(roll.to(s.roll, dt) + s.spin + s.shudder + Math.sin(t * 2) * 0.045, yaw.to(s.yaw, dt) + s.twirl, tilt.to(s.tilt, dt) + Math.sin(t * 1.7) * 0.03 * calmly, 'YZX');
+    if (!v.stays) root.rotation.set(roll.to(s.roll, dt) + s.spin + s.shudder + Math.sin(t * 2) * 0.045, yaw.to(s.yaw, dt) + s.twirl, tilt.to(s.tilt, dt) + (s.flip ?? 0) + Math.sin(t * 1.7) * 0.03 * calmly, 'YZX');
     root.updateMatrixWorld(true);
     seat.set(...v.seat); root.localToWorld(seat);
     tail.set(...v.tail); root.localToWorld(tail);
@@ -532,6 +948,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
   /** Sits the bird on the ride. It leans a little late, like anybody standing on something that moves. */
   function perch(dt) {
     bird.p.copy(seat);
+    if (s.pop) bird.p.add(s.pop); // thrown up out of the seat, or out to the side
     nod.to(tilt.x, dt); sway.to(roll.x, dt);
     bird.q.copy(root.quaternion).multiply(lean.setFromEuler(e.set(clamp(sway.x - roll.x, 0.4), 0, clamp(nod.x - tilt.x, 0.4), 'XYZ')));
   }
@@ -548,7 +965,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
   curtain(0, 0);
 
   const self = {
-    kind, root, bird, fox, x1, y1, corn, hazards, scenery, drift, wall, name: to.name, tip: RIDES[kind].tip, ride: RIDES[kind].name,
+    kind, root, bird, fox, x1, y1, corn, hazards, scenery, drift, wall, landmark: mark, name: to.name, tip: RIDES[kind].tip, ride: RIDES[kind].name,
     label: `${RIDES[kind].verb} ${['Meadow', 'Canyon', 'High Seas'].includes(to.name) ? 'the ' : ''}${to.name}`,
     noFox: false, // it was knocked off before you left
     get phase() { return phaseName; },
@@ -575,6 +992,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
       way.fx = fx;
       clock += dt;
       if (wall.on) wall.since += dt;
+      raise(dt, t);
       for (const c of corn) if (!c.got) c.m.rotation.y = t * 3 + c.m.position.x * 0.5;
       if (phaseName === 'dock') {
         hang(dt, t);
@@ -603,7 +1021,8 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
             if (v.stays) v.fire();
             events.push('aboard');
           }
-          if (v.stays) { bird.show = false; bird.p.lerpVectors(seat, _to.set(dock.x, dock.y + 1.1, 0), smooth(clamp01((clock - crouch - fly) / (off - crouch - fly)))); }
+          if (v.open) { bird.p.set(s.x, s.y, s.z); bird.q.setFromEuler(e.set(0, s.yaw, s.tilt, 'YZX')); bird.pose = 'ride'; } // sat in the pouch, in sight
+          else if (v.stays) { bird.show = false; bird.p.lerpVectors(seat, _to.set(dock.x, dock.y + 1.1, 0), smooth(clamp01((clock - crouch - fly) / (off - crouch - fly)))); }
           else { perch(dt); bird.pose = 'ride'; }
         }
         const kf = clamp01((clock - crouch - 0.12) / 0.5); // and the fox right after you
@@ -614,12 +1033,12 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
           if (!grip) { dip.kick(-1.8); tilt.kick(1.1); }
           dangle(dt, t);
         }
-        fox.show = !self.noFox && !(v.stays && kf >= 1);
+        fox.show = !self.noFox && !(v.stays && !v.open && kf >= 1);
         if (dt) drift.subVectors(bird.p, _was).divideScalar(dt);
         if (clock > off) {
           phaseName = 'ride';
           clock = back = 0;
-          if (v.stays) events.push('fuse');
+          if (v.stays) { if (!v.open) events.push('fuse'); }
           else { events.push('go'); tilt.kick(1.4); puff.kick(3); }
           if (kind === 'whale') fx?.splash(dock.x, dock.y + 0.4, 4, 34);
         }
@@ -643,14 +1062,16 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
         bird.show = !s.hide;
         bird.p.set(s.x, s.y, s.z);
         bird.q.setFromEuler(e.set(s.spin, s.yaw, s.tilt, 'YZX'));
-        bird.pose = 'fly';
+        bird.pose = s.pose ?? 'fly';
         fox.show = !s.hide && !self.noFox;
-        fox.p.set(s.x - 2.5, s.y - 0.2 + Math.sin(t * 5) * 0.4, s.z + Math.sin(t * 3) * 0.7);
-        fox.q.setFromEuler(e.set(0, 0, t * -6)); fox.pose = 'leap';
+        if (s.fox) { fox.p.copy(s.fox); fox.q.setFromEuler(e.set(0, 0, s.foxSpin ?? 0)); } // the game says where it hangs on
+        else { fox.p.set(s.x - 2.5, s.y - 0.2 + Math.sin(t * 5) * 0.4, s.z + Math.sin(t * 3) * 0.7); fox.q.setFromEuler(e.set(0, 0, t * -6)); }
+        fox.pose = 'leap';
       } else {
         v.update(t, go + (s.boost ?? 0), dt);
         hang(dt, t);
         perch(dt);
+        game.after?.(dt, t);
         bird.pose = s.air ? 'air' : 'ride';
         if (s.dropped) { // shaken loose
           foxV ??= new THREE.Vector3(-3, 6, 2.5);
@@ -665,7 +1086,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
       self.trail(fx, dt, t);
       for (const c of corn) {
         if (c.got) continue;
-        const p = c.m.position, dx = p.x - s.x - 0.3, dy = p.y - s.y - 0.6, dz = p.z - s.z;
+        const p = c.m.position, o = s.pop ?? ZERO, dx = p.x - s.x - o.x - 0.3, dy = p.y - s.y - o.y - 0.6, dz = p.z - s.z - o.z;
         if (way.magnet && dx < 5 && kind !== 'phoenix') c.fly = true;
         if (c.fly) {
           c.slow = Math.min(1, c.slow + dt * 3);
@@ -698,6 +1119,9 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
       if (kind === 'dragon') fx.feathers(x - 3, y + 0.2, z, 1, Math.random() < 0.6 ? '#ff9ec4' : '#ffcf1f');
       if (kind === 'rocket') { fx.flame(x - 2.3, y - 0.5, z); fx.trail(x - 3, y, z, Math.random() < 0.5 ? '#ffffff' : (s.boost ?? 0) > 0.5 ? GOLD : '#cfd6e2', 0.22, 0.6, 0.2); }
       if (kind === 'comet') { fx.trail(x - 2, y, z, ['#ffffff', '#ffe066', '#9fe6ff'][Math.floor(Math.random() * 3)], 0.14, 0.9, 0.7); }
+      if (kind === 'coaster') { if (s.brake) for (const q of [-0.5, 0.5]) fx.trail(x - 0.6, y + 0.05, z + q, Math.random() < 0.5 ? '#ffe066' : '#ff9d2e', 0.07, 0.25, 0.3); else if ((s.boost ?? 0) > 0.3) fx.trail(x - 1.2, y + 0.5, z, '#ffffff', 0.12, 0.4, 0.2); }
+      if (kind === 'sling' && phaseName === 'ride' && !game.still) fx.trail(x - 0.5, y + 0.2, z, ['#ffffff', '#ffe066', '#ff9ec4'][Math.floor(Math.random() * 3)], 0.13, 0.5, 0.15);
+      if (kind === 'swing' && s.air) fx.trail(x - 0.3, y + 0.4, z, Math.random() < 0.5 ? '#ffffff' : '#ffe9a3', 0.1, 0.5, 0.2);
       if (kind === 'phoenix') { fx.flame(x - 1.8, y - 0.5, z); fx.trail(x - 0.3, y, z + (Math.random() < 0.5 ? -2 : 2), Math.random() < 0.5 ? '#ff4a1c' : '#ffb01f', 0.15, 0.6, 0.3); }
     },
 

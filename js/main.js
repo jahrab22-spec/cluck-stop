@@ -5,7 +5,7 @@ import { runPath, skidPath, flapPath, stopPoint, ticksToReach, flightHeight, set
 import { makeLedge, dailyLedge, todayKey, dailyNumber, DAILY_LEDGES, debutsFor } from './levels.js';
 import { buildLedge, biomeFor, makeClouds, cornShape, BACK, GAP, WORLD, BIOMES } from './world.js';
 import { warmGear } from './gear.js';
-import { makeVoyage, rideFor, cloudStuff, CORN, RIDES } from './voyage.js';
+import { makeVoyage, rideFor, cloudStuff, CORN, RIDES, CUES } from './voyage.js';
 import { makeBird, makeFox, FLOCK, birdById } from './birds.js';
 import { makePrize, makeTrap, makePack } from './prizes.js';
 import { makeFx } from './fx.js';
@@ -17,15 +17,20 @@ import { unitOf, scoreText } from './dares.js';
 import { parseDare, dareHash, gameUrl, shareText, saveFile, buzz } from './share.js';
 import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STARS } from './courses.js';
 import { fillCourses, openMaker, keepCourse, markCourse, courseStars, showNext } from './menus.js';
-import { freshSeed, PIECES } from './pieces.js'; // set pieces: fresh Hard seeds only
+import { runSeed, PIECES } from './pieces.js'; // set pieces: fresh Hard seeds only
+import { STUNT_TIPS, dealLine } from './blend.js'; // the Hard blend: Crazy bursts, Chaos finales, stunts
+import { hangY } from './stuntgear.js';
+import { ZIP } from './physics.js';
 import { makeDuo, makeFlag, laneZ, SIDES, DUO_FLOORS, DUO_WINS, floorName, floorColors, isDecider, floorCards, firstFloor, duoLedge as duoLedgeOf, roundLine, championOf, knownFloor, MATCH_LENGTHS, FLOOR_MIXES, MAX_PLAYERS } from './duo.js';
 import { setupOf, bindSetup, describe, podiumHtml, lobbyHtml } from './lobby.js';
 import { gameOf, knownKo, koStandings, lastStanding, stampedeChampion, stampedeStandings, knownHearts, AIR_TIPS, AIRBORNE, HEARTS, HERD_WORLD } from './duo.js';
-import { blurb, summary, RACE_GAMES } from './lobby.js';
-import { botRun, botAt, freshBird, rankPack, packWinner, leaderOf, toWin, readBird, causeOf, CAUSES, paceOf } from './pack.js';
+import { blurb, summary, turnsPicks } from './lobby.js';
+import { botRun, botAt, freshBird, rankPack, packWinner, packWinners, leaderOf, toWin, readBird, causeOf, CAUSES, paceFor, packGameOf, isPackGame, GAMES as PACK_GAMES, passes, recapPack, ledgePrint } from './pack.js';
 import { makeGhosts, HOWS } from './ghosts.js';
 import { makeRoom, warmUp, readCode, parseJoin, joinHash } from './net.js';
 import { makeTalk } from './voice.js';
+import { makeSpectator, makeSpecBar, firstTarget, stepTarget, watchable, watchersOf, readWatch } from './spectate.js'; // watching the rest once you're out
+import { PHRASES, phraseOf, readPhrase, makeChatLog, GAP_MS as SAY_GAP } from './phrases.js'; // quick phrases and the room's chat log
 import { makeRng, hashString } from './rng.js';
 import { makeCloud, cleanName, parseFriend, isOnline, beats, jumpBests } from './cloud.js';
 import { makeFriends } from './friends.js';
@@ -33,6 +38,7 @@ import { makeReel, wakeCamera } from './reel.js';
 import { tickTwists, lockTwists, resetTwists, landCart, rollCart, lockBridge, twistFor, noPrize, TWIST_INTRO, twistCoach, LESSONS as TWIST_LESSONS, DOUBLE_CORN, EGG_CORN, dareCm, TWISTS } from './twists.js';
 import { makeTwistSign } from './twistgear.js';
 import { makeFinish, verdictOf, chase as chaseMark, fmtGap, stampsFor } from './finish.js';
+import { makeBest, paintCard, placeOf } from './highlight.js';
 
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -187,13 +193,15 @@ function newSeed() {
   const news = (s) => Object.entries(debutsFor(s)).filter(([at, f]) => at < 16 && !store.seen[f]).length;
   let best = null;
   for (let k = 0; k < 30; k++) {
-    const s = freshSeed(); // marked, so only these can deal set pieces on Hard. Older seeds build what they always did
+    const s = runSeed(); // marked, so only these deal the Hard blend. Older seeds build what they always did
     if (best === null || times(s) < times(best) || (times(s) === times(best) && news(s) > news(best))) best = s;
     if (k > 9 && !times(best)) break;
   }
   return best;
 }
-const ledgeFor = (i) => (run.course ? courseLedge(run.course) : run.mode === 'duo' ? duoLedge() : run.style === 'nest' ? makeLedge(run.seed, i, { level: Math.floor(i * NEST) }) : run.mode === 'daily' ? dailyLedge(run.key, i) : makeLedge(run.seed, i, run.style === 'hard' ? { style: 'hard' } : {}));
+const ledgeFor = (i) => (run.course ? courseLedge(run.course) : run.mode === 'duo' ? duoLedge() : run.style === 'nest' ? makeLedge(run.seed, i, { level: Math.floor(i * NEST) }) : run.mode === 'daily' ? dailyLedge(run.key, i) : makeLedge(run.seed, i, ledgeOpts(run.style, run.mix)));
+/** How a run's ledges are built: its style (easy, hard or rush), and online the floors picked for the room (mix). */
+const ledgeOpts = (style, mix = null) => ({ ...(['easy', 'hard', 'rush'].includes(style) ? { style } : {}), ...(mix ? { mix } : {}) });
 const go = (s) => { state = s; clock = 0; };
 const screen = (name) => { document.body.dataset.screen = name; };
 const wx = (s) => cur.x + s;
@@ -240,7 +248,9 @@ function setBiome(biome, instant, from = null) {
 }
 
 function beginRun(mode, opts = {}) {
+  dropBest(); // a best slide still playing from the last end card
   wakeAudio(); duck(1); // every run starts with the sound on and at full level, whatever the last one left behind
+  specEnd(); // no more watching
   duo?.dispose();
   duo = null;
   finish.clear();
@@ -249,8 +259,8 @@ function beginRun(mode, opts = {}) {
   if (bird.id !== store.bird) wear(store.bird);
   clearLedges();
   $('bank').className = 'btn hot';
-  $('fuse').className = $('gain').className = $('rival').className = '';
-  document.body.classList.remove('racing', 'packing');
+  $('fuse').className = $('gain').className = '';
+  document.body.classList.remove('packing');
   $('banner').style.color = '';
   document.body.dataset.style = '';
   document.body.dataset.play = mode;
@@ -258,7 +268,8 @@ function beginRun(mode, opts = {}) {
   run = { mode, style, seed: opts.seed ?? newSeed(), key: opts.key, target: opts.target ?? null, left: style === 'rush' ? RUSH.seconds : null, started: false,
     cleared: 0, bestCombo: 0, dodges: 0, chicks: 0, strikes: 0, corn: 0, rides: 0, slams: 0, fevers: 0, purse: 0, winged: 0, overboards: 0, baits: 0, prizes: 0, jets: 0, paint: 0, popcorn: 0, jet: 0, slow: null, bone: null, plain: false, away: 0, lead: false, met: [], bald: false, lessons: 0, record: false, i: 0, score: 0, combo: 0, golds: 0, fever: 0, feathers: 0, closest: null, photo: null, results: [], perfects: 0, cause: '',
     frozen: 0, double: 0, fuse: null, freezes: 0, fuses: 0, played: 0, gained: 0, // Rush: seconds of freeze left, golds of double time left, the lit fuse
-    nest: 0, points: 0, unit: opts.unit ?? 'jumps', cornBy: { gold: 0, trick: 0, snack: 0, bonus: 0, goal: 0 } }; // score is jumps; nest is the Nest's corn; points only for old dares
+    nest: 0, points: 0, unit: opts.unit ?? 'jumps', mix: opts.mix ?? null, cornBy: { gold: 0, trick: 0, snack: 0, bonus: 0, goal: 0 } }; // score is jumps; nest is the Nest's corn; points only for old dares
+  slides.reset(run);
   if (['close', 'duo'].includes(mode)) Object.assign(run, { alone: true, course: opts.course ?? null, away: 1, style: 'close', plain: true, mark: opts.mark ?? null, tries: 0, pass: opts.pass ?? null });
   if (mode === 'daily') run.seed = `daily/${run.key}`;
   run.kit = mode === 'endless' ? { ...store.kit } : {}; // the daily and dares are the same for everyone
@@ -365,7 +376,7 @@ function coach(a = '', b = '', lit = -1, cls = '') {
   q.classList.toggle('on', lit === 1);
   el.className = `${a || b ? 'show' : ''} ${cls}`;
 }
-const RIDE_LESSONS = 2, SLAM_LESSONS = 3, // rides are counted one by one: each plays differently
+const RIDE_LESSONS = 3, SLAM_LESSONS = 3, // rides are counted one by one: each plays differently
   DODGE_LESSONS = 3, HARD_LESSONS = 3;
 function updateCoach() {
   const L = cur.ledge;
@@ -869,7 +880,6 @@ function showScore(bump) {
   $('freebie').hidden = !(run.free > 0 && run.mode !== 'daily' && !run.alone);
   showKit();
   if (bump) { s.classList.remove('bump'); void s.offsetWidth; s.classList.add('bump'); checkRecord(); }
-  if (run.race) { showRival(); raceTell(); }
   if (run.pack) packTell(); // Endless online
 }
 
@@ -939,12 +949,15 @@ const INTRO = {
   hay: ['Haystack!', 'Slow, it catches you. Fast, burst through'],
   barrel: ['Barrel!', 'Bump it and you lose speed: run longer'],
   warp: ['Wormhole!', 'Slide into the ring to cross the hole'],
+  hop: ['Springboard!', 'Skid onto it to jump the hole'], // stunts
+  zip: ['Zipline!', 'Grab it running. Let go to drop'],
   ...Object.fromEntries(Object.entries(PIECES).map(([id, p]) => [`piece:${id}`, p.intro])), // set pieces, taught once each
   prize: ['A prize!', 'Stop on gold to win it'],
   trap: ['Fox bait!', `Stop on it for ${BAIT} corn, then dodge`],
   ...TWIST_INTRO,
 };
 function introduce() {
+  teachRun(cur.ledge);
   const piece = cur.ledge.piece;
   if (piece && !store.seen[`piece:${piece}`]) { // a set piece: one banner for the whole idea, and its parts count as met
     store.seen[`piece:${piece}`] = true;
@@ -954,10 +967,30 @@ function introduce() {
     return;
   }
   const f = [...cur.ledge.features.map((k) => (k === 'belt' && cur.ledge.belt.v < 0 ? 'back' : k)), ...(cur.prize ? ['prize'] : []), ...(cur.trap ? ['trap'] : []), ...(cur.twist ? [cur.twist] : [])].find((k) => INTRO[k] && !store.seen[k] && !(k === 'gate' && cur.ledge.gate?.off));
+  if (dealBanner(f)) return;
   if (!f) return;
   store.seen[f] = true;
   save();
   banner(INTRO[f][0], 'intro', INTRO[f][1]);
+}
+/** The Hard blend: the start of a Crazy burst and a Chaos finale say so. Something new on it is taught in the line under. */
+function dealBanner(f) {
+  const L = cur.ledge;
+  if (!L.burst && !L.finale) return false;
+  if (f) { store.seen[f] = true; save(); }
+  const line = f ? `${INTRO[f][0]} ${INTRO[f][1]}` : L.burst ? `${L.burst} wild ones in a row` : dealLine(L.features);
+  banner(L.burst ? 'Crazy burst!' : 'Chaos finale!', 'intro', line);
+  sound.goal?.();
+  return true;
+}
+/** A Crazy ledge on a run: what to do on it, said at the bottom the first three times each thing turns up (as in duels). */
+function teachRun(L) {
+  if (L.deal !== 'crazy' || run?.alone) return;
+  const tips = { ...AIR_TIPS, ...STUNT_TIPS }, kind = L.features.find((f) => tips[f] && (store.airTips?.[f] ?? 0) < 3);
+  if (!kind) return;
+  store.airTips = { ...(store.airTips ?? {}), [kind]: (store.airTips?.[kind] ?? 0) + 1 };
+  save();
+  setTimeout(() => { if (cur?.ledge === L && document.body.dataset.screen === 'play') toast(tips[kind]); }, 1300);
 }
 
 /* ---------- input ---------- */
@@ -969,7 +1002,7 @@ function introduce() {
 let wake = null, waking = false;
 async function keepAwake() {
   if (!navigator.wakeLock) return;
-  const on = document.body.dataset.screen, want = !document.hidden && (!!room || on === 'play' || (on === 'over' && !!(run?.pack || duo || run?.pass || run?.race)));
+  const on = document.body.dataset.screen, want = !document.hidden && (!!room || on === 'play' || (on === 'over' && !!(run?.pack || duo || run?.pass)));
   if (want && !wake && !waking) {
     waking = true;
     try { const w = await navigator.wakeLock.request('screen'); wake = w; w.addEventListener('release', () => { if (wake === w) wake = null; }); } catch { /* low battery, or not allowed here */ }
@@ -986,6 +1019,7 @@ function press(ts) {
   const s = document.body.dataset.screen;
   if (s === 'over') { if (state === 'over' && clock > 0.55) again(); return; }
   if (s === 'play' && replay) { skipReplay(); return; }
+  if (s === 'play' && spec && document.body.classList.contains('spectating')) { specStep(1); return; } // watching: a tap moves on to the next bird
   if (s !== 'play' && s !== 'home') return;
   if (s === 'home') { screen('play'); showScore(); }
   if (state === 'lunge') { held = true; dodge(); return; }
@@ -1037,6 +1071,7 @@ function letGo(ts) {
   if (run.pack) packLet(n); // Endless online: for your ghost on their phones
   if (gateTick >= 0 && n >= gateTick) { bonk(); return; }
   myGo('tl', n, holdStart - plankFrom);
+  if (!run.alone && !replay) slides.let({ i: run.i, n, phase: ts - plankFrom - n / TICKS_PER_MS, from: startS, lead: run.lead, flaps: store.flaps, fever: !!cur.fever, painted: !!cur.painted }); // for your best slide
   if (run.fuse && !run.fuse.out) run.fuse.beat = true; // in time, if you land
   if (run.course && !replay) take = { n, phase: holdStart - plankFrom };
   setPlank(cur.ledge, (ts - plankFrom) / 1000); // a moving or crumbling plank locks here
@@ -1165,9 +1200,9 @@ function pauseGame() {
     : run.mode === 'close' && !run.pass ? run.course.name
     : party ? 'Everyone take a breather.'
     : `${jumpsText(run.score)}${run.left != null ? `, ${Math.ceil(Math.max(0, run.left))} s on the clock` : ''}.${run.style === 'nest' && run.nest ? ` Quitting loses the ${run.nest} corn in the nest.` : ''}`;
-  if (run.race || run.pack) $('pz-line').textContent = 'The race goes on for them while you’re here.';
-  $('pz-again').hidden = daily || !!run.race || !!run.pack;
-  $('pz-quit').lastChild.textContent = daily ? 'Give up' : run.test ? 'Edit' : run.mode === 'close' || party || run.race || run.pack ? 'Leave' : 'Quit';
+  if (run.pack) $('pz-line').textContent = 'The race goes on for them while you’re here.';
+  $('pz-again').hidden = daily || !!run.pack;
+  $('pz-quit').lastChild.textContent = daily ? 'Give up' : run.test ? 'Edit' : run.mode === 'close' || party || run.pack ? 'Leave' : 'Quit';
   $('pz-sfx').classList.toggle('off', !store.sfx);
   $('pz-music').classList.toggle('off', !store.music);
   document.body.classList.add('paused');
@@ -1215,7 +1250,6 @@ function quit() {
   }
   if (duo) { showParty(duo.far ? null : place); return; } // back to the setup it came from
   if (run.mode === 'close') { leaveCourse(); return; }
-  if (run.race) { room?.send('rq'); leaveRoom(); goHome(); return; }
   if (run.pack) { goHome(); return; } // Endless online: the host counts you out, with what you made
   abandon();
   goHome();
@@ -1374,9 +1408,11 @@ const lip = () => { const L = cur.ledge; return L.gap && stop < L.gap.b ? L.gap.
 /** Follows a flight off a trampoline or a net. `air` is how many ticks of it are left. */
 function flight(air) {
   const L = cur.ledge, net = L.net != null;
+  if (air === ZIP) return; // hanging from the zipline: see hang()
+  const hop = !net && !!L.hops?.some((at) => Math.abs(birdS - at) < 0.6); // stunts: the trampoline on the plank
   if (air > 0 && !flying) {
     flying = true;
-    cur.spring();
+    if (hop) cur.gear.hops?.bounce(birdS); else cur.spring();
     buzz('heavy');
     if (net) {
       sound.twang();
@@ -1387,8 +1423,8 @@ function flight(air) {
       pop('Boiiing!', '', 'gold');
     } else {
       sound.boing();
-      fx.puff(wx(L.spring), cur.y, 0, 6, '#ffffff', 0.9);
-      pop('Boing!');
+      fx.puff(wx(hop ? birdS : L.spring), cur.y, 0, 6, '#ffffff', 0.9);
+      pop(hop ? 'Boing boing!' : 'Boing!', '', hop ? 'gold' : '');
     }
   } else if (air <= 0 && flying) {
     flying = false;
@@ -1402,6 +1438,17 @@ function flight(air) {
   }
   airY = net ? flightHeight(air) : springHeight(air, speed);
   if (net && air > 0) flip = -Math.PI * 4 * smooth(clamp01((1 - air / AIR_TICKS) * 1.08));
+}
+
+/** Stunts: hanging from the zipline (path.air is ZIP while you do). Up onto the handle, then carried along under it. */
+function hang(air, s) {
+  const z = cur.ledge.zip;
+  if (!z) return;
+  if (air === ZIP) {
+    if (!flying) { flying = true; sound.whoosh(); buzz('light'); pop('Wheee!'); }
+    airY = hangY(z, s);
+    cur.gear.zip?.ride(s, speed);
+  }
 }
 
 /** Hitting the ground from a height. */
@@ -1447,7 +1494,8 @@ function startVoyage() {
   go('voyage');
   showScore();
   $('toast').classList.remove('show');
-  banner(`${voyage.ride[0].toUpperCase()}${voyage.ride.slice(1)}!`, 'intro ride', (store.rode[voyage.kind] ?? 0) < RIDE_LESSONS + 1 ? voyage.tip : '');
+  const met = store.rode[voyage.kind] ?? 0;
+  banner(`${voyage.ride[0].toUpperCase()}${voyage.ride.slice(1)}!`, 'intro ride', met < RIDE_LESSONS + 1 ? `${met ? '' : 'New ride! '}${voyage.tip}` : '');
 }
 
 /** What is in the air in each world, for the moment you first fly into it. */
@@ -1505,6 +1553,8 @@ function ride(dt) {
       if (all) { sound.perfect(5); buzz('win'); showScore(); }
       pop(all ? 'Every one!' : `${voyage.got} of ${CORN}`, all ? 'Bonus feather' : 'corn grabbed', all ? 'gold' : '');
     }
+    const q = CUES[e]; // the newer rides' moments
+    if (q) { sound[q.sound]?.(q.arg); if (q.buzz) buzz(q.buzz); if (q.shake && !calm.matches) shake = Math.max(shake, q.shake); if (q.pop) pop(q.pop, '', q.cls ?? ''); }
     if (e === 'arrive') { arrive(); return; }
   }
   bird.root.position.copy(voyage.bird.p);
@@ -1718,10 +1768,10 @@ function landSafe(word = '', sub = '') {
   const gold = verdict === 'perfect';
   const times = (big ? 2 : 1) * (hot ? 2 : 1) * (cur.twist === 'double' ? 2 : 1), wings = winged();
   let gained = 0; // Rush seconds
-  if (run.closest === null || cm < run.closest) {
-    run.closest = cm;
-    run.photo = takePhoto(cm);
-  }
+  const top = slides.landed({ i: run.i, cm, gold: gold && !hot, zero: isZero(cm) && !word && !hot && !cur.ledge.cart, flaps: store.flaps, world: cur.biome.name, style: run.style }); // the run's best slide: its photo is the end card's
+  if (top || (!slides.best && (run.closest === null || cm < run.closest))) run.photo = takePhoto(cm);
+  if (top) slides.best.photo = run.photo;
+  if (run.closest === null || cm < run.closest) run.closest = cm;
   if (run.mode === 'daily') run.results.push({ v: verdict, cm });
   const tiny = !!cur.ledge.tiny, i = run.i;
   if (skid?.slam) { store.slams++; run.slams++; }
@@ -2069,12 +2119,14 @@ function cornSplit(by) {
   return Object.entries(by ?? {}).filter(([k, n]) => names[k] && n > 0).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${names[k]} ${n}`).join('  ·  ');
 }
 function overCard({ title, why, nums, days = [], share, again: label, corn, split }) {
+  dropBest(); // the end card is wanted (Endless online: it is over), so a best slide still playing stops
   $('o-title').textContent = title;
   $('o-why').textContent = why;
   $('o-nums').innerHTML = nums; // built only from numbers below
   $('o-days').innerHTML = days.join('');
   const photo = $('o-photo');
   if (run?.photo) photo.src = run.photo.toDataURL('image/jpeg', 0.88); else photo.removeAttribute('src');
+  paintCard($('o-pic'), { can: !!run && slides.run === run && !run.alone, playable: !!run?.photo && slides.best?.photo === run.photo, photo: !!run?.photo, caption: slides.caption() });
   $('b-share').textContent = share;
   $('b-again').textContent = label;
   // Straight on to the next dare: after one, or whenever friends have dared you, without going home and back into Friends.
@@ -2107,7 +2159,6 @@ function overCard({ title, why, nums, days = [], share, again: label, corn, spli
 }
 
 function endRun() {
-  if (run.race) { raceOver(); return; }
   if (run.pack) { packOver(); return; }
   go('over');
   document.body.classList.remove('fever', 'slowmo', 'frozen');
@@ -2371,15 +2422,14 @@ store.finish ??= {}; // the closest finish you ever won, near misses, photo fini
 const finish = makeFinish({ scene, sound, buzz, fx, record: store.finish, save, photo: finishPhoto, place: onPlank,
   world: (cm, z, v = new THREE.Vector3()) => { const s = cur.ledge.edge - cm / CM_PER_UNIT; return v.set(wx(s), cur.y + cur.top(s), z); } });
 const ME = '#ffe14d'; // your own line, when you have no colour of your own
-let finRivals = null, finWas = '', raceStops = [], finTop = 0;
+let finRivals = null, finWas = '', finTop = 0;
 const finAt = (cm, z = 0) => {
   const s = cur.ledge.edge - cm / CM_PER_UNIT;
   _v.set(wx(s), cur.y + cur.top(s) + 0.01, z).project(camera);
   return _v.z > 1 ? null : [(_v.x * 0.5 + 0.5) * innerWidth, (-_v.y * 0.5 + 0.5) * innerHeight];
 };
-/** The stops you are up against on this go: the others' in pass-the-phone, your best and a friend's on a course, the other racer's on this ledge. */
+/** The stops you are up against on this go: the others' in pass-the-phone, your best and a friend's on a course, the others' on this ledge online. */
 function rivalsNow() {
-  if (run.race) { const cm = raceStops[run.i]; return cm == null ? [] : [{ id: 'them', cm, color: '#2f7bff', name: theirName }]; }
   if (run.mode !== 'close' && !run.pack) return []; // Endless online: the flags of the others' stops on this ledge
   return marks.map((m, i) => ({ id: `m${i}`, cm: m.cm, color: m.color, name: m.name, g: m.g, goal: m.goal }));
 }
@@ -2405,13 +2455,12 @@ function finishFrame(dt) {
     return;
   }
   if (on && state === 'skid' && finWas !== 'skid') { finRivals = rivalsNow(); finTop = Math.round($('under').getBoundingClientRect().bottom + 10); }
-  if (on && run.race && finWas === 'skid' && state !== 'skid' && safely(verdict)) room?.send('rs', run.i, Math.round(edgeCm(cur.ledge, stop) * 100) / 100); // for their flag on this ledge
   if (on && run.pack && finWas === 'skid' && state !== 'skid' && safely(verdict)) packStop(run.i, roundCm(edgeCm(cur.ledge, stop)));
   finWas = state;
   if (!on || !LIVE.has(state) || !finRivals?.length) { if (!LIVE.has(state)) finRivals = null; finish.update(dt, { at: finAt, time, heel: heelCm() }); return; }
   const L = cur.ledge, p = run.pass, color = p ? SIDES[p.turn].color : ME, name = p ? SIDES[p.turn].name : 'you';
   const runner = { id: 'me', cm: (L.edge - birdS) * CM_PER_UNIT, final: safely(verdict) ? (L.edge - stop) * CM_PER_UNIT : null, moving: state === 'skid', done: state !== 'skid' && safely(verdict), fell: !safely(verdict) && state !== 'skid', color, name, z: 0, heel: heelCm() };
-  finish.update(dt, { runners: [runner], marks: finRivals, at: finAt, time, prints: !run.race && !run.pack, heel: runner.heel, top: finTop });
+  finish.update(dt, { runners: [runner], marks: finRivals, at: finAt, time, prints: !run.pack, heel: runner.heel, top: finTop });
   if (state === 'settle' && run.alone && finish.busy > 0) settled = Math.max(settled, clock + finish.busy); // let the photo finish be seen
 }
 /** A picture side on, of two stops and the plank between them, for the photo-finish print. */
@@ -2520,7 +2569,7 @@ function startReplay() {
   const t = take;
   screech(0);
   fall = null;
-  startS = 0;
+  startS = t.from ?? 0; // a best slide of a run may start further on, after a gold
   prepareLedge();
   bird.root.visible = true;
   bird.root.rotation.set(0, 0, 0);
@@ -2596,10 +2645,10 @@ function film(dt) {
   if (zero && !r.zeroed && r.big > 0.5) { r.zeroed = true; sound.zero(); }
   reel.draw(canvas, {
     rival: over ? null : rival,
-    time: r.time, title: run.course.name, slow: r.pace < 0.4 && !done, cm: live ? fmt(over ? r.cm : Math.max(0, (L.edge - birdS) * CM_PER_UNIT)) : null, over,
+    time: r.time, title: r.title ?? run.course.name, slow: r.pace < 0.4 && !done, cm: live ? fmt(over ? r.cm : Math.max(0, (L.edge - birdS) * CM_PER_UNIT)) : null, over,
     toes: live ? put(over ? L.edge + r.cm / CM_PER_UNIT : birdS, _a) : null, tip: live ? put(L.edge, _b) : null,
     big: (r.kind === 'safe' || r.near) && !r.out ? r.big : 0, word: r.near ? `${fmt(r.cm)} cm over` : zero ? '0.0' : null, hot: r.near, zero,
-    line: r.near ? 'So close!' : zero ? 'Dead on the edge!' : r.kind !== 'safe' ? '' : r.vs?.kind === 'beat' ? r.vs.text : r.beat ? 'Beat that!' : stars ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : 'from the edge',
+    line: r.near ? 'So close!' : zero ? 'Dead on the edge!' : r.kind !== 'safe' ? '' : r.line ?? (r.vs?.kind === 'beat' ? r.vs.text : r.beat ? 'Beat that!' : stars ? `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : 'from the edge'),
     flash: r.flash, photo: r.out > 0 ? r.photo : null, out: r.out,
   });
 }
@@ -2617,10 +2666,8 @@ async function endReplay(skipped = false) {
   if (r.kind !== 'safe' && !(r.near && r.photo)) { retry(); return; }
   if (r.kind !== 'safe' && run.pass) { verdict = 'fall'; nextTurn(); return; } // pass the phone on: the next player's turn
   if (run.pass) { nextTurn(); return; } // a great stop in Turns: straight on to the next go, nobody waits on a share screen
-  startS = 0;
-  go('ready'); // she waits behind the card
-  prepareLedge();
-  bird.root.position.set(wx(0) - 0.2, cur.y, 0);
+  if (r.hl) putBack(); // a best slide: the run's own world again, behind the card
+  else { startS = 0; go('ready'); prepareLedge(); bird.root.position.set(wx(0) - 0.2, cur.y, 0); } // she waits behind the card
   showReel(r, null);
   filmComing = video;
   const blob = await video;
@@ -2732,6 +2779,9 @@ function showReel(r, blob) {
   p.hidden = !!blob;
   v.onerror = () => { v.hidden = true; p.hidden = false; }; // the photo always works
   if (blob) { v.src = filmUrl; v.play().catch(() => {}); } else v.removeAttribute('src');
+  if (r.hl) { bestSheet(blob); return; }
+  $('r-list').hidden = false;
+  $('r-again').textContent = 'Go again';
   const over = r.kind !== 'safe'; // a toenail over the edge: the film is just as worth sharing
   $('r-title').textContent = over ? `${fmt(r.cm)} cm over!` : r.beat ? 'You beat them!' : `${fmt(r.cm)} cm`;
   $('r-line').textContent = over ? `${run.course.name}  ·  So close. Once more?` : `${run.course.name}  ${'★'.repeat(n)}${'☆'.repeat(3 - n)}${r.r?.pay ? `  +${r.r.pay} corn` : ''}`;
@@ -2744,6 +2794,7 @@ function showReel(r, blob) {
 }
 const picture = async () => filmBlob ?? await filmComing ?? await new Promise((ok) => shown.photo.toBlob(ok, 'image/png'));
 click('r-share', async () => {
+  if (shown?.hl) { shareBest(); return; }
   const over = shown.kind !== 'safe', best = store.courses.best[courseKey(run.course)];
   const link = gameUrl(courseHash(run.course, over ? best ?? null : shown.cm));
   const r = await shareText(over ? `🐔 ${fmt(shown.cm)} cm over the edge on ${run.course.name}. So close! ${link ? `Can you stay on? ${link}` : ''}`.trim() : `🐔 ${fmt(shown.cm)} cm from the edge on ${run.course.name}. ${link ? `Your turn: ${link}` : 'Beat that.'}`, await picture());
@@ -2762,11 +2813,98 @@ async function shareCourse() {
   if (r === 'failed') toast('Couldn’t share from here');
 }
 click('r-save', async () => { const r = await saveFile(await picture()); if (r === 'failed') toast('Couldn’t save it here'); if (r === 'saved') toast('Saved'); });
-click('r-again', () => { screen('play'); go('ready'); });
-click('r-list', leaveCourse);
+click('r-again', () => { if (shown?.hl) { if (run.pack) screen('over'); else again(); return; } screen('play'); go('ready'); });
+click('r-list', () => (shown?.hl ? screen('over') : leaveCourse()));
 click('r-home', goHome);
 click('t-back', leaveCourse);
 click('t-replay', () => { if (['ready', 'drop', 'settle'].includes(state)) startReplay(); });
+
+/* ---------- your best slide of a run, from the end card: that ledge built again, out of sight, and the same film (highlight.js) ---------- */
+
+const slides = makeBest(store);
+let aside = null; // the run's own world, put aside while its best slide plays
+const OFF_X = 2000; // far beyond what the camera can see (90), so the run's ledges never show in the film
+function playBest() {
+  const h = slides.best, pk = run?.pack;
+  if (!h?.photo || slides.run !== run || replay || aside || state !== 'over') return;
+  const rivals = []; // Endless online: the others' stops on that ledge. Alone: your best slide ever, to beat
+  if (pk) for (let k = 0; k < pk.n; k++) { const cm = k === pk.me ? null : pk.bots.has(k) ? (pk.line[k].score > h.i ? pk.plans[k].ledges[h.i]?.cm : null) : pk.stops[k][h.i]; if (cm != null) rivals.push({ cm, color: SIDES[k].color, name: packName(k) }); }
+  else if (slides.was) rivals.push({ cm: slides.was.cm, color: '#b98cff', name: 'best ever' });
+  const L = ledgeFor(h.i), vs = verdictOf(h.cm, rivals);
+  aside = { run, cur, next, voyage, marks: marks.splice(0), eye: eye.clone(), focus: focus.clone(), bird: [bird.root.visible, bird.root.position.clone(), bird.root.rotation.clone()], fox: fox.root.visible,
+    fields: { alone: run.alone, i: run.i, away: run.away, left: run.left, feathers: run.feathers, lead: run.lead, cause: run.cause, fuse: run.fuse },
+    g: { state, clock, verdict, stop, birdS, startS, fall, big, grow, rest, foxS, foxPose, take } };
+  for (const m of aside.marks) m.g.removeFromParent();
+  for (const l of [cur, next]) if (l) l.group.visible = false;
+  Object.assign(run, { alone: true, i: h.i, away: h.i + 1, left: null, feathers: 0, lead: h.lead, fuse: null }); // as a Close Call: nothing scores, the fox only runs behind
+  next = voyage = null;
+  cur = buildLedge(L, run.seed);
+  if (h.fever) cur.setFever(); else if (h.painted) cur.paint();
+  cur.place((aside.cur?.x ?? 0) + OFF_X, aside.cur?.y ?? 0);
+  scene.add(cur.group);
+  setBiome(cur.biome, true);
+  for (const m of rivals) mark(m.color, m.cm, m.name);
+  fox.root.visible = true; foxS = -2.35; foxPose = 'run';
+  rest = null;
+  take = { n: h.n, phase: h.phase, from: h.from, cm: h.cm, kind: 'safe', photo: h.photo, rivals, vs, hl: true, title: placeOf(h), line: pk && vs?.kind === 'beat' ? vs.text : slides.filmLine() };
+  screen('play');
+  startReplay();
+}
+/** Back to the run as it ended, behind the card. */
+function putBack() {
+  const a = aside;
+  if (!a) return;
+  aside = null;
+  clearMarks();
+  cur?.dispose();
+  ({ cur, next, voyage } = a);
+  for (const l of [cur, next]) if (l) l.group.visible = true;
+  for (const m of a.marks) { scene.add(m.g); marks.push(m); }
+  Object.assign(a.run, a.fields);
+  ({ state, clock, verdict, stop, birdS, startS, fall, big, grow, rest, foxS, foxPose, take } = a.g);
+  [bird.root.visible] = a.bird; bird.root.position.copy(a.bird[1]); bird.root.rotation.copy(a.bird[2]);
+  fox.root.visible = a.fox;
+  eye.copy(a.eye); focus.copy(a.focus); camera.position.copy(eye); camera.lookAt(focus);
+  if (cur) setBiome(cur.biome, true);
+}
+/** A best slide still playing is cut short: a new run, or the end card is wanted now. */
+function dropBest() {
+  if (!aside) return;
+  if (replay?.hl) {
+    replay = null;
+    reel.stop(false);
+    screech(0);
+    document.body.classList.remove('film');
+    if (fov !== 30) { fov = 30; camera.fov = 30; camera.updateProjectionMatrix(); }
+    VIEW.copy(VIEW_PLAY);
+  }
+  putBack();
+}
+/** The sheet after the film: share or save it, back to the card, or straight into another run. */
+function bestSheet(blob) {
+  const t = slides.sheet(slides.best), pk = !!run.pack;
+  $('r-title').textContent = t.title;
+  $('r-line').textContent = t.line;
+  $('r-dare').hidden = true;
+  $('r-list').hidden = pk; // Endless online: the table is where the rematch is
+  $('r-list').firstChild.textContent = 'Back';
+  $('r-list').querySelector('.fr-badge').classList.add('mute');
+  $('r-again').textContent = pk ? 'Back to the table' : $('b-again').textContent;
+  $('r-share').textContent = blob ? 'Share video' : 'Share photo';
+  screen('reel');
+}
+async function shareBest() {
+  const h = slides.best;
+  if (!h) return;
+  const link = run.pack || run.mode === 'daily' ? '' : gameUrl(dareHash(run.seed, run.score, run.style));
+  const r = await shareText(slides.share(h, link), await picture());
+  if (r === 'copied') toast('Copied. Use Save for the video');
+  if (r === 'failed') toast('Couldn’t share from here');
+}
+click('o-pic', () => {
+  if (run?.photo && slides.run === run && slides.best?.photo === run.photo) { playBest(); return; }
+  toast(run?.photo ? 'That stop took a feather flap, so it has no replay' : 'No stop on the plank this time. Land one next run and you can watch it here');
+});
 
 function leaveCourse() {
   if (run.test) { build(run.course); return; }
@@ -2844,8 +2982,6 @@ const crew = (n) => { const all = [store.bird]; for (const id of ['hen', 'pengui
 const paintSetup = bindSetup($('p-setup'), store, save, () => { sound.tap(); setupNote(); }, () => place);
 /** What the picked game is, so the difference between them is plain. */
 function setupNote() { $('p-setup-line').textContent = place ? blurb(setupOf(store), place) : ''; }
-/** Online: a duel game, or one of the two-phone races. */
-const kindOf = (s) => (RACE_GAMES.has(s.game) ? s.game : 'duel');
 
 /** Every round its own run, plank, speed, world and floor, the same on every phone (duo.js). */
 const duoLedge = () => duoLedgeOf(duoPlan);
@@ -2976,13 +3112,31 @@ const REACT_NAMES = ['Laugh', 'Fire', 'Shock', 'Cool', 'Chicken', 'Angry'];
 const bubbles = SIDES.map(() => { const b = document.createElement('div'); b.className = 'bubble'; $('reacts').before(b); return b; });
 /** Your lane in the online game being played, or -1: not online, or not playing. */
 function chatLane() {
-  if (!room || document.body.dataset.screen !== 'play') return -1;
-  return duo?.far ? duo.me : run?.pass?.net ? run.pass.net.me : run?.pack ? run.pack.me : run?.race ? (room.host ? 0 : 1) : -1;
+  if (!room) return -1;
+  if (document.body.dataset.screen !== 'play') return roomChat() ? myLane() : -1; // the room before and after a game
+  return duo?.far ? duo.me : run?.pass?.net ? run.pass.net.me : run?.pack ? run.pack.me : -1;
 }
-const chatN = () => (duo?.far ? duo.n : run?.pass?.net ? run.pass.n : run?.pack ? run.pack.n : run?.race ? 2 : 0);
-const chatName = (k) => (k === chatLane() ? 'You' : duo?.far ? duo.who(k) : run?.pass?.net ? pname(k) : run?.pack ? packName(k) : theirName);
-/** Lane k's bird, if it is on screen: in Turns whoever's go it is, in Endless your own or their ghost, in a race only yours. */
+/* The room before a game (seats, invites) and after it (results, rematch): the same bar, quick phrases and a chat log. */
+let lobbyPeople = [], lobbyYou = null; // who is in the room as the host last said ('l'), and your seat in it
+/** In the room, with somebody to talk to: before the game (the lobby is up) or after it (the results of an online game). */
+function roomChat() {
+  if (!room?.up) return false;
+  const on = document.body.dataset.screen;
+  if (on === 'online') return !$('n-lobby').hidden && lobbyPeople.length > 1;
+  return on === 'over' && !!(lastInfo || run?.pack);
+}
+const chatN = () => (document.body.dataset.screen !== 'play' ? (document.body.dataset.screen === 'online' ? lobbyPeople.length : lastInfo?.n ?? (run?.pack ? run.pack.n : 0))
+  : duo?.far ? duo.n : run?.pass?.net ? run.pass.n : run?.pack ? run.pack.n : 0);
+function chatName(k) {
+  if (k === chatLane()) return 'You';
+  if (document.body.dataset.screen === 'online') return lobbyPeople[k]?.name ?? SIDES[k]?.name ?? 'Them';
+  return duo?.far ? duo.who(k) : run?.pass?.net ? pname(k) : run?.pack ? packName(k) : nameOf(k);
+}
+/** Lane k's bird, if it is on screen: in Turns whoever's go it is, in Endless and the races your own or their ghost. */
 function chatBird(k) {
+  if (document.body.dataset.screen !== 'play') return null; // in the room: by their name instead (roomRow)
+  if (specView.on) return specView.k === k ? specView.root : null; // spectating: the bird you watch
+  if (run?.pack && cheersMe(k)) return bird.root; // a spectator cheering you on: over your own bird
   if (duo?.far) return duo.birds[k]?.root;
   if (run?.pass?.net) return run.pass.turn === k ? bird.root : null;
   if (k === chatLane()) return bird.root;
@@ -2993,12 +3147,64 @@ function react(k, what) {
   const e = Number.isInteger(what) ? REACTIONS[what] : isEmote(what) ? what : null, b = bubbles[k];
   if (!e || !b || k >= chatN()) return;
   b.textContent = e;
+  b.classList.remove('say');
   b.dataset.name = chatName(k); // shown under it when their bird isn't on screen
   b.t = 1.7;
   b.classList.remove('show');
   void b.offsetWidth;
   b.classList.add('show');
+  logChat(k, e, 'emoji');
   if (what === 5) sound.grumble(); else sound.cluck(Number.isInteger(what) ? [1.5, 1.2, 1.8, 0.8, 1][what] : 1.1);
+}
+/** A quick phrase (phrases.js), as a speech bubble by their bird or name. i: its number in the list, checked. */
+function say(k, i) {
+  const t = phraseOf(i), b = bubbles[k];
+  if (!t || !b || k >= chatN()) return;
+  b.textContent = t;
+  b.classList.add('say');
+  b.dataset.name = chatName(k);
+  b.t = 2.6;
+  b.classList.remove('show');
+  void b.offsetWidth;
+  b.classList.add('show');
+  logChat(k, t, 'phrase');
+  sound.cluck(1.3);
+}
+/* The chat log: what was said in the room, for whoever looked away. One line shows; tap it for the rest. */
+const chatLog = makeChatLog(30);
+const logBox = Object.assign(document.createElement('div'), { id: 'chatlog' });
+logBox.setAttribute('role', 'log');
+logBox.setAttribute('aria-label', 'Chat');
+document.body.append(logBox);
+let logPainted = -1;
+function logChat(k, what, kind) {
+  if (!room || !Number.isInteger(k) || k < 0) return;
+  chatLog.add(k, chatName(k), what, kind);
+  paintLog();
+}
+function paintLog() {
+  if (logPainted === chatLog.seq) return;
+  logPainted = chatLog.seq;
+  const list = chatLog.list.slice(-12);
+  logBox.replaceChildren(...list.map((e) => {
+    const li = document.createElement('p'), b = document.createElement('b');
+    li.style.setProperty('--p', SIDES[e.k]?.color ?? '#888');
+    b.textContent = e.name;
+    li.append(b, ` ${e.what}${e.times > 1 ? ` ×${e.times}` : ''}`); // text only: names and phrases are never markup
+    return li;
+  }));
+  logBox.hidden = !list.length;
+  logBox.scrollTop = logBox.scrollHeight;
+}
+logBox.addEventListener('click', () => { logBox.classList.toggle('open'); logBox.scrollTop = logBox.scrollHeight; });
+/** Bird k is out and watching you (Endless online): their reactions go over your own bird. */
+const cheersMe = (k) => { const pk = run?.pack; return !!pk && !pk.mine && k !== pk.me && !!pk.line[k]?.out && pk.watch?.[k] === pk.me; };
+/** Lane k's name in the room as shown, for a bubble by it: the seats before the game, the results after. */
+function roomRow(k) {
+  const on = document.body.dataset.screen;
+  if (on === 'online') return $('n-players').children[k] ?? null;
+  if (on === 'over') return $('o-nums').querySelector(`[data-k="${k}"]`);
+  return null;
 }
 /* With three or four birds, each wears its name so you can tell who is who in the crowd. */
 const tags = SIDES.map((s) => { const t = document.createElement('div'); t.className = 'tag'; t.style.setProperty('--p', s.color); $('reacts').before(t); return t; });
@@ -3011,6 +3217,9 @@ function moveBubbles(dt) {
     else if (room !== hintRoom) { hintRoom = room; store.seen.emoHint = (store.seen.emoHint ?? 0) + 1; save(); } // the first few online games: "Add your own!"
     addHint.hidden = !!store.seen.emoAdd || (store.seen.emoHint ?? 0) > 3;
   }
+  const inRoom = chat && roomChat();
+  if (inRoom !== document.body.classList.contains('roomchat')) { document.body.classList.toggle('roomchat', inRoom); if (!inRoom) { logBox.classList.remove('open'); closeSay(); } }
+  if (!chat && sayBox.classList.contains('show')) closeSay();
   tags.forEach((t, k) => {
     const root = duo?.birds[k]?.root, on = !!root?.visible && duo.n > 2 && document.body.dataset.screen === 'play' && !bubbles[k].t;
     t.classList.toggle('show', on);
@@ -3026,10 +3235,19 @@ function moveBubbles(dt) {
     if (!b.t) return;
     b.t = Math.max(0, b.t - dt);
     if (!b.t || k >= n) { b.t = 0; b.classList.remove('show'); return; }
-    const root = chatBird(k), seen = !!root?.visible;
+    const root = chatBird(k), seen = !!root?.visible, row = !seen ? roomRow(k) : null, rr = row?.getBoundingClientRect();
+    b.classList.toggle('cheer', seen && root === bird.root && k !== chatLane()); // a spectator's cheer over your bird, with their name
+    if (rr?.width) { // in the room: by their name in the list
+      b.classList.remove('top');
+      b.classList.add('row');
+      b.style.left = `${Math.max(40, Math.min(innerWidth - 40, rr.left + Math.min(rr.width - 70, 170)))}px`;
+      b.style.top = `${Math.max(40, rr.top + 8)}px`;
+      return;
+    }
+    b.classList.remove('row');
     if (seen !== !b.classList.contains('top')) b.classList.toggle('top', !seen);
     if (!seen) { // up top, with their name: over their chip in Endless and races, else a place each
-      const chip = run?.pack ? $('pack').children[k] : run?.race && k !== chatLane() ? $('rival') : null, r = chip?.getBoundingClientRect();
+      const chip = run?.pack ? $('pack').children[k] : null, r = chip?.getBoundingClientRect();
       b.style.left = `${Math.max(40, Math.min(innerWidth - 40, r?.width ? r.left + r.width / 2 : ((k + 0.5) / n) * innerWidth))}px`;
       b.style.top = '';
       return;
@@ -3078,13 +3296,34 @@ addBtn.onclick = () => {
   openPicker({ pick: (e) => { if (!REACTIONS.includes(e)) addMine(e, REACTIONS); paintReacts(e); sendReact(REACTIONS.includes(e) ? REACTIONS.indexOf(e) : e); } });
 };
 paintReacts();
+// Quick phrases: 💬 at the start of the bar opens the list; one tap sends one. They go as their number, ['q', 'p', i, lane]
+// (a string where an older game's duo.hear() wants a round number, so it ignores them), and the host passes them on.
+const sayBtn = Object.assign(document.createElement('button'), { className: 'rx-say', textContent: '💬' });
+sayBtn.setAttribute('aria-label', 'Quick phrases');
+$('reacts').prepend(sayBtn);
+const sayBox = Object.assign(document.createElement('div'), { id: 'phrases' });
+sayBox.setAttribute('role', 'menu');
+sayBox.append(...PHRASES.map((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('role', 'menuitem'); b.onclick = (e) => { e.stopPropagation(); closeSay(); sendSay(i); }; return b; }));
+document.body.append(sayBox);
+function closeSay() { sayBox.classList.remove('show'); sayBtn.classList.remove('on'); }
+sayBtn.onclick = (e) => { e.stopPropagation(); const on = !sayBox.classList.contains('show'); sayBox.classList.toggle('show', on); sayBtn.classList.toggle('on', on); if (on) closePicker(); };
+addEventListener('pointerdown', (e) => { if (sayBox.classList.contains('show') && !sayBox.contains(e.target) && e.target !== sayBtn) closeSay(); }, true);
+let sayAt = 0;
+const heardSay = [0, 0, 0, 0];
+function sendSay(i) {
+  const me = chatLane();
+  if (me < 0 || phraseOf(i) == null || performance.now() - sayAt < SAY_GAP) return;
+  sayAt = performance.now();
+  say(me, i);
+  room.send('q', 'p', i, me);
+}
 
 /* ---------- a duel between phones: two to four ---------- */
 
 // The phone that invites is the host. Every guest talks to it, and it passes on what each one does to the others.
 // seats: the host's list of who is in, the host first: { who, slot, bird, name, ver, away, back, gone }. slot: their lane.
 // match: { n, to, mix } once a duel has begun, until the room closes.
-const PROTOCOL = 9; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout). 5: computer birds online. 6: Turns. 7: wild Chaos and the new courses. 8: Endless online. 9: Stampede and Crazy floors
+const PROTOCOL = 10; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout). 5: computer birds online. 6: Turns. 7: wild Chaos and the new courses. 8: Endless online. 9: Stampede and Crazy floors. 10: the races on Endless's engine for up to 4, floors for Endless and the races, and the new Hard ledges
 const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or Turns) message says whose it is
 /**
  * What this copy of the game can do beyond its PROTOCOL number, said after it in 'b' (an older game sends nothing there, and
@@ -3093,7 +3332,9 @@ const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or T
  * ghost: Endless online ghosts (the y messages). The host sends and passes them on only to phones that say so.
  */
 const CAN = ['ko2', 'ghost'];
-let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
+/** Who won games in this room, by name, so an end card can say "Series: You 2 · Ann 1". People only: computer birds change. */
+const series = { games: 0, wins: new Map() };
+let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, hostVer = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
 const ENDED = {
   offline: ['Can’t get online', 'Online duels need the internet, and the game’s own website or the Android app.'],
   nobody: ['Nobody there', 'Check the code, and ask them to keep the game open on the invite screen.'],
@@ -3105,12 +3346,13 @@ const ENDED = {
 };
 const myName = () => cleanName(store.name) ?? 'You';
 const seatOf = (who) => seats.find((s) => s.who === who);
-const myLane = () => duo?.far ? duo.me : room?.host ? 0 : lastInfo?.you ?? 1;
+const myLane = () => duo?.far ? duo.me : room?.host ? 0 : lastInfo?.you ?? lobbyYou ?? 1; // lobbyYou: your seat, from the host's 'l', before any game
 const nameOf = (k) => lastInfo?.names?.[k] ?? SIDES[k]?.name ?? 'Them';
 function leaveRoom() {
   document.body.classList.remove('lost', 'far', 'picking');
   if (duo) { $('banner').className = ''; $('toast').classList.remove('show'); }
   seats = []; match = null; lastInfo = null; asked.clear();
+  lobbyPeople = []; lobbyYou = null; chatLog.clear(); paintLog(); specEnd(); // the room's chat goes with it
   talk.reset();
   dropInvites();
   if (!room) return;
@@ -3132,7 +3374,7 @@ function openOnline(code = null) {
   goHome();
   warmUp();
   inviting = null;
-  tally = [0, 0];
+  tally = [0, 0]; series.games = 0; series.wins.clear();
   asked.clear();
   screen('online');
   if (window.claude?.use || navigator.onLine === false) { onlineCard(...ENDED.offline, []); return; } // a Claude page can't reach another phone
@@ -3144,12 +3386,12 @@ function hostRoom() {
   const f = inviting;
   goHome();
   warmUp();
-  tally = [0, 0];
+  tally = [0, 0]; series.games = 0; series.wins.clear();
   asked.clear();
   screen('online');
   backTo = { on: 'online', go: () => showParty() };
   if (window.claude?.use || navigator.onLine === false) { onlineCard(...ENDED.offline, []); return; } // a Claude page can't reach another phone
-  onlineKind = kindOf(setupOf(store));
+  onlineKind = 'duel'; // every online game is a room for 2 to 4 now, the races too
   inviting = f;
   onlineCard(f ? `Inviting ${f.name}` : 'Invite friends', 'Making a room…', ['n-wait']);
   connect(null);
@@ -3169,20 +3411,19 @@ function inviteState(uid) {
 }
 /** The host: a live invite into this room. More friends than seats and the room grows, up to 4. */
 function inviteFriend(f) {
-  if (!room?.host || !room.code || match || run?.race) return;
+  if (!room?.host || !room.code || match) return;
   const was = inviteState(f.uid);
   if (was === 'here') { toast(`${f.name} is here`); return; }
   if (was === 'sent' || was === 'coming') { toast(`${f.name} has your invite`); return; }
   if (!cloud.ready) { toast('Couldn’t reach your friends. Send the link instead'); return; }
   const need = seats.length + pendingInvites().length + 1;
   if (need > room.seats) {
-    if (onlineKind !== 'duel') { toast(`${RACES[onlineKind].name} is for two. For more of you, pick Endless`); return; }
     if (need > MAX_PLAYERS) { toast(`The room is full: ${MAX_PLAYERS} birds at most`); return; }
     room.seats = need; // one more seat for them
   }
   const r = { f, id: null, at: Date.now(), state: 'sent' };
   invited.set(f.uid, r);
-  cloud.send(f.uid, { kind: 'live', code: room.code, mode: onlineKind }).then((id) => { r.id = id; }, () => {
+  cloud.send(f.uid, { kind: 'live', code: room.code, mode: inviteMode() }).then((id) => { r.id = id; }, () => {
     if (invited.get(f.uid) !== r) return;
     invited.delete(f.uid);
     toast(`Couldn’t reach ${f.name}. Send the link instead`);
@@ -3212,7 +3453,7 @@ function dropInvites() {
 }
 function connect(code) {
   duoPlan = null;
-  seats = []; match = null; lastInfo = null; hostName = null;
+  seats = []; match = null; lastInfo = null; hostName = null; hostVer = null;
   const r = room = makeRoom({ code, on: {
     code(c) {
       if (r !== room) return;
@@ -3243,20 +3484,19 @@ function connect(code) {
     end(why) {
       if (r !== room) return;
       if (run?.pack?.final) { room = null; toast('They’ve gone. The result stands'); return; } // Endless online: over already
-      if (run?.pack && !r.host) { goHome(); screen('online'); onlineCard(why === 'gone' ? 'Lost the host' : 'The host left', 'Endless ends without the host. Start a new game, or join another.', ['n-again']); return; }
-      if (run?.race && !run.race.decided) { room = null; run.race.gone = true; toast(`${ENDED[why][0]}. Finish your run, it still counts`); showRival(); raceResult(); return; }
+      if (run?.pack && !r.host) { goHome(); screen('online'); onlineCard(why === 'gone' ? 'Lost the host' : 'The host left', `${PACK_GAMES[run.pack.game]?.name ?? 'Endless'} ends without the host. Start a new game, or join another.`, ['n-again']); return; }
       const played = tally[0] + tally[1];
       goHome();
       screen('online');
       onlineCard(ENDED[why][0], played ? `${ENDED[why][1]} You won ${tally[0]}, ${match?.n > 2 ? 'others won' : 'they won'} ${tally[1]}.` : ENDED[why][1], ['n-again']);
     },
   } });
-  if (r.host) r.seats = onlineKind === 'duel' ? setupOf(store).seats : 2;
+  if (r.host) r.seats = setupOf(store).seats;
 }
 /** The host: may this phone come in? */
 function letIn(who) {
   if (seatOf(who)) return true;
-  if (!match && !run?.race) return room.guests.length < room.seats - 1;
+  if (!match) return room.guests.length < room.seats - 1;
   // Already playing: a phone that comes back as somebody new (the page was opened again) takes the place of one that went quiet.
   const quiet = seats.find((s) => s.slot > 0 && !s.bot && !s.gone && !room.isUp(s.who));
   if (!quiet) return false;
@@ -3269,7 +3509,8 @@ function showLobby() {
   if (!room?.host || match) return;
   seats.forEach((s, k) => { s.slot = k; });
   const list = seats.map((s) => ({ name: s.name, bird: s.bird, away: s.away, bot: !!s.bot }));
-  room.send('l', list.map((p) => [p.name, p.bird, p.away ? 1 : 0, p.bot ? 1 : 0]), room.seats);
+  const l = list.map((p) => [p.name, p.bird, p.away ? 1 : 0, p.bot ? 1 : 0]);
+  for (const who of room.guests) room.sendTo(who, 'l', l, room.seats, seatOf(who)?.slot ?? -1); // and your own seat, last: an older guest ignores it
   paintLobby(list, room.seats, 0);
   if (document.body.dataset.screen !== 'online' || !room.code) return;
   const n = seats.length, wait = pendingInvites().map((r) => r.f.name), many = onlineKind === 'duel' && room.seats > 2;
@@ -3282,6 +3523,7 @@ function showLobby() {
 }
 const INVITE_SAYS = { sent: 'Invited…', coming: 'On the way…', no: 'Not now', quiet: 'No answer' };
 function paintLobby(list, n, me) {
+  lobbyPeople = list;
   const host = room?.host && !match, asked = host ? pendingInvites().map((r) => ({ name: r.f.name, how: INVITE_SAYS[r.state] })) : [];
   $('n-players').innerHTML = lobbyHtml(list, n, me, asked); // names are escaped there
   const go = host && list.length >= 2 && list.length < n;
@@ -3371,25 +3613,16 @@ function fromFriend(m, who) {
   if (kind === 'b') {
     const bird = FLOCK.some((b) => b.id === x[0]) ? x[0] : 'hen';
     theirBird = bird;
-    if (!room.host) { hostName = cleanName(x[1]); return; }
+    if (!room.host) { hostName = cleanName(x[1]); hostVer = Number.isInteger(x[2]) ? x[2] : 0; return; }
     let s = seatOf(who);
     if (!s) {
-      if (match || run?.race || seats.length >= room.seats) { room.drop(who); return; }
+      if (match || seats.length >= room.seats) { room.drop(who); return; }
       s = { who, slot: seats.length };
       seats.push(s);
     }
     Object.assign(s, { bird, name: cleanName(x[1]) ?? s.name ?? SIDES[s.slot]?.name ?? 'Them', ver: Number.isInteger(x[2]) ? x[2] : 0, can: Array.isArray(x[3]) ? x[3].filter((c) => typeof c === 'string').slice(0, 20) : [] });
-    theirName = s.name;
-    if (onlineKind === 'rush' && s.ver < 3) { // their game counts points, so a Rush race can't be fair
-      room.sendTo(who, 'v');
-      seats.splice(seats.indexOf(s), 1);
-      setTimeout(() => room?.drop(who), 400);
-      toast(`${s.name} has an older game. They need to update it`);
-      return;
-    }
-    if (onlineKind !== 'duel') { if (!run?.race) askRace(onlineKind); return; }
     const set = setupOf(store);
-    if ((!s.ver && (room.seats > 2 || set.to !== DUO_WINS || set.mix !== 'mix')) || (s.ver < 4 && set.game !== 'classic') || (s.ver < 6 && set.game === 'turns') || (s.ver < 8 && set.game === 'endless') || (s.ver < 7 && set.mix === 'chaos' && set.game !== 'turns') || (s.ver < 9 && (set.game === 'stampede' || (set.mix === 'crazy' && !['turns', 'endless'].includes(set.game))))) { // an older game only knows a two-bird duel to 3, or only Classic, or not the newer games and wild Chaos floors
+    if ((!s.ver && (room.seats > 2 || set.to !== DUO_WINS || set.mix !== 'mix')) || (s.ver < 4 && set.game !== 'classic') || (s.ver < 6 && set.game === 'turns') || (isPackGame(set.game) && s.ver < PACK_GAMES[set.game].ver) || (s.ver < 7 && set.mix === 'chaos' && set.game !== 'turns') || (s.ver < 9 && (set.game === 'stampede' || (set.mix === 'crazy' && !['turns', 'endless'].includes(set.game))))) { // an older game only knows a two-bird duel to 3, or only Classic, or not the newer games and wild Chaos floors
       room.sendTo(who, 'v');
       seats.splice(seats.indexOf(s), 1);
       setTimeout(() => room?.drop(who), 400);
@@ -3403,18 +3636,9 @@ function fromFriend(m, who) {
     if (run?.pass?.net) { s.away = s.back = false; turnCatchUp(who); return; } // Turns: catch them up on every go so far
     if (run?.pack) { s.away = s.back = false; packCatchUp(who); return; } // Endless online: the same
     if (match.n === 2 || !duo || duo.phase === 'wait') { s.away = s.back = false; hostMatch(false); } else { s.back = true; room.sendTo(who, 'w'); }
-  } else if (kind === 'race' && !room.host) { // a race: the inviter picked it
-    const [what, seed, name, counts] = x;
-    if (!RACES[what] || what === 'duel' || typeof seed !== 'string' || !/^[a-z0-9]{1,12}$/.test(seed)) { room.send('v'); endVersions(); return; }
-    if (what === 'rush' && counts !== 'jumps') { room.send('v'); endVersions(); return; } // their game still counts points: no fair race
-    theirName = cleanName(name) ?? 'Them';
-    room.send('ra', store.name ?? '');
-    startRace(what, seed);
-  } else if (kind === 'ra' && room.host) {
-    theirName = cleanName(x[0]) ?? 'Them';
-    if (raceWait) startRace(raceWait.kind, raceWait.seed);
-  } else if (kind === 'rp' || kind === 'rf' || kind === 'rq') { if (run?.race) raceHeard(kind, x);
-  } else if (kind === 'rs') { if (run?.race && Number.isInteger(x[0]) && x[0] >= 0 && x[0] < 5000 && Number.isFinite(x[1]) && x[1] >= 0 && x[1] < 2000) raceStops[x[0]] = x[1]; // where they stopped on that ledge
+  } else if (kind === 'race' && !room.host) { // an older host's two-phone race: races are on Endless's engine now (xp), so both need the same game
+    room.send('v'); endVersions();
+  } else if (kind === 'ra' || kind === 'rp' || kind === 'rf' || kind === 'rq' || kind === 'rs') { // an older phone's race: never played here
   } else if (kind === 's' && !room.host) {
     const [seed, round, floor, w0, w1, decider, edge, info] = x;
     const i = info && typeof info === 'object' && !Array.isArray(info) ? info : {}; // an older host sends none: two birds, first to 3
@@ -3448,7 +3672,8 @@ function fromFriend(m, who) {
     const [list, n] = x;
     if (!Array.isArray(list) || list.length > MAX_PLAYERS || !Number.isInteger(n) || n < 2 || n > MAX_PLAYERS) return;
     const people = list.filter(Array.isArray).map((p, k) => ({ name: cleanName(p[0]) ?? SIDES[k].name, bird: p[1], away: !!p[2], bot: !!p[3] }));
-    paintLobby(people, n, -1);
+    if (Number.isInteger(x[2]) && x[2] >= 1 && x[2] < n) lobbyYou = x[2];
+    paintLobby(people, n, lobbyYou ?? -1);
     if (!duo && document.body.dataset.screen === 'online') onlineCard('You’re in!', `Waiting for ${people[0]?.name ?? 'the host'} to start…`, ['n-lobby', 'n-wait']);
   } else if (kind === 'o' && !room.host) { // somebody else went quiet, came back or left
     const [k, state] = x;
@@ -3480,6 +3705,17 @@ function fromFriend(m, who) {
     const s = room.host ? seatOf(who) : null, k = room.host ? s?.slot : Number.isInteger(x[5]) ? x[5] : -1;
     if (!Number.isInteger(k) || k < 0 || k >= MAX_PLAYERS || k === myLane() || s?.gone) return;
     if (talk.hear(k, x[0], x[1], x[2], x[3], x[4]) && room.host) room.sendExcept(who, 'vc', x[0], x[1], x[2], x[3], x[4], k); // new and good: on to the others
+  } else if (kind === 'q') { // a quick phrase: ['p', its number, lane]. Only a number in the fixed list ever shows (phrases.js)
+    const i = readPhrase(x), k = room.host ? seatOf(who)?.slot : Number.isInteger(x[2]) ? x[2] : -1;
+    if (i == null || !Number.isInteger(k) || k < 0 || k >= MAX_PLAYERS || k === myLane() || performance.now() - heardSay[k] < SAY_GAP * 0.8) return;
+    heardSay[k] = performance.now();
+    if (room.host) room.sendExcept(who, 'q', 'p', i, k);
+    say(k, i);
+  } else if (kind === 'zw') { // Endless online: somebody who is out says whose run they are watching: ['w', lane or -1, their lane]
+    const pk = run?.pack, k = room.host ? seatOf(who)?.slot : x[2], w = pk ? readWatch(x, pk.n) : null;
+    if (!pk || w == null || !Number.isInteger(k) || k < 0 || k >= pk.n || k === pk.me || pk.bots.has(k)) return;
+    if (room.host) room.sendExcept(who, 'zw', 'w', w, k);
+    watchHeard(k, w);
   } else duo?.hear(m);
 }
 function endVersions() { goHome(); screen('online'); onlineCard(...ENDED.versions, ['n-again']); }
@@ -3489,21 +3725,21 @@ function endVersions() { goHome(); screen('online'); onlineCard(...ENDED.version
    let go and it plays on the other phones. Pieces travel as 'vc' and the host passes them on with the sender's lane, like
    'e'. An older game ignores them: its duo.hear() wants a round number where the clip id (a string) is. */
 let speaking = null, talkRoom = null;
-const speakerName = (k) => (run?.race ? theirName : run?.pack ? packName(k) : nameOf(k));
+const speakerName = (k) => (document.body.dataset.screen !== 'play' ? chatName(k) : run?.pack ? packName(k) : nameOf(k));
 const talk = makeTalk({
   button: $('talk'), hush: $('hush'), hint: $('talk-hint'), store, save, toast,
   send: (id, i, count, mime, data) => room?.send('vc', id, i, count, mime, data, myLane()),
   speak(k) {
     speaking = k;
     const el = $('speaker');
-    if (k != null) el.textContent = `🔊 ${speakerName(k)}`;
+    if (k != null) { el.textContent = `🔊 ${speakerName(k)}`; logChat(k, '🔊 said something', 'voice'); }
     el.classList.toggle('show', k != null);
   },
   pip: (kind) => sound.pip(kind), duck: hushFor, wake: () => wakeAudio(), fallback: (bytes) => playBytes(bytes),
 });
 /** Every frame: the mic only on the play screen of an online game, and who is talking, over their bird where there is one. */
 function moveTalk() {
-  const on = !!room?.up && document.body.dataset.screen === 'play' && !replay && !document.body.classList.contains('film') && !!(duo?.far || run?.pass?.net || run?.pack || run?.race);
+  const on = !!room?.up && ((document.body.dataset.screen === 'play' && !replay && !document.body.classList.contains('film') && !!(duo?.far || run?.pass?.net || run?.pack)) || roomChat()); // and in the room, before and after
   if (on !== talk.shown) {
     let teach = false;
     if (on && talkRoom !== room) { talkRoom = room; teach = !store.talked && (store.talkHints ?? 0) < 2; if (teach) { store.talkHints = (store.talkHints ?? 0) + 1; save(); } } // the first couple of online games
@@ -3541,7 +3777,7 @@ function hostMatch(fresh, fill = false) {
   }
   if (!match) return;
   if (duoPlan.game === 'turns') { if (fresh) hostTurns(); return; } // Turns: no rounds to restart, just the courses
-  if (duoPlan.game === 'endless') { if (fresh) hostPack(); return; } // Endless online: one long run each
+  if (isPackGame(duoPlan.game)) { if (fresh) hostPack(); return; } // Endless online and the races: one long run each
   const wins = fresh ? Array(match.n).fill(0) : [...(duo?.wins ?? match.wins ?? Array(match.n).fill(0))];
   const out = seats.map((s) => !!(s.away || s.gone)), ko = fresh ? [] : duo?.ko ?? match.ko ?? []; // ko: who is already knocked out
   const hp = duoPlan.game !== 'stampede' ? null : fresh ? Array(match.n).fill(HEARTS) : [...(duo?.hp ?? match.hp ?? Array(match.n).fill(HEARTS))]; // Stampede: hearts left
@@ -3598,7 +3834,7 @@ function farOver(champion, wins) {
 function rematch() {
   if (room?.host && asked.has(0)) {
     const here = seats.filter((s) => s.slot > 0 && !s.gone && room.isUp(s.who));
-    if ((here.length || seats.some((s) => s.bot)) && here.every((s) => asked.has(s.slot))) { if (onlineKind === 'duel') hostMatch(true); else askRace(onlineKind); return; }
+    if ((here.length || seats.some((s) => s.bot)) && here.every((s) => asked.has(s.slot))) { hostMatch(true); return; }
   }
   if (document.body.dataset.screen !== 'over') return;
   const me = myLane(), keen = [...asked].filter((k) => k !== me), many = (lastInfo?.n ?? 2) > 2;
@@ -3619,7 +3855,7 @@ const friendsUI = makeFriends({
   raceName: (k) => RACES[k]?.name ?? 'Duel', courseName: (d) => courseOf(d.course)?.name ?? 'a course', last: () => store.lastRun,
   share: (t) => shareText(t), link: (h) => gameUrl(h), play: playDare, dareBack, live: liveInvite,
   open: (tab) => { const was = document.body.dataset.screen, prev = backTo; openFriends(tab); if (was === 'party') backTo = { on: 'friends', go: () => { showParty('online'); backTo = prev; } }; },
-  room: () => !!(room?.host && room.code && !match && !run?.race && document.body.dataset.screen === 'online' && !$('n-lobby').hidden), // the host's room, open for more
+  room: () => !!(room?.host && room.code && !match && document.body.dataset.screen === 'online' && !$('n-lobby').hidden), // the host's room, open for more
   invite: (f) => inviteFriend(f), said: (uid) => inviteState(uid), place: () => document.body.dataset.screen === 'party' && place,
   inviting: () => inviting?.uid,
 });
@@ -3666,7 +3902,7 @@ function playDare(d) {
     if (Date.now() - d.at > 180000 || !readCode(d.code)) { cloud.dismiss(d.id); toast('That invite has run out'); return; }
     const id = d.id;
     cloud.seen(id).catch(() => {}).finally(() => setTimeout(() => cloud.dismiss(id), 8000)); // a yes shows in the host's lobby first, then the invite goes
-    onlineKind = RACES[d.mode] ? d.mode : 'duel';
+    onlineKind = 'duel';
     openOnline(readCode(d.code));
     return;
   }
@@ -3721,7 +3957,7 @@ function dareBack(d) {
 /** Play now with a friend: into the room you're hosting, or Together's online setup with their name on the button. */
 function liveInvite(f) {
   const was = document.body.dataset.screen;
-  if (room?.host && room.code && !match && !run?.race) { if (was !== 'online') screen('online'); inviteFriend(f); return; }
+  if (room?.host && room.code && !match) { if (was !== 'online') screen('online'); inviteFriend(f); return; }
   showParty('online', f);
   if (was === 'friends') backTo = { on: 'party', go: () => openFriends('list') };
 }
@@ -3730,116 +3966,22 @@ setInterval(() => { if (!document.hidden) cloud.beat(); }, 45000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) cloud.beat(); });
 if (store.cloud) setTimeout(() => cloud.start().catch(() => {}), 1500); // for the badge and live invites
 
-/* ---------- races: a phone each, the same ledges, the other score live on your screen ---------- */
+/* ---------- what a live invite and a shared link call the game ---------- */
 
+// The races are played on Endless's engine now (below): RACES only names them, for invites and links. An older phone that
+// gets mode 'rush' or 'last' in a live invite joins, and is asked to update.
 const RACES = {
-  duel: { name: 'Duel', line: 'Both birds on both screens. Closest to the edge wins, first to 3.', ask: 'Duel me' },
-  rush: { name: 'Rush race', line: 'The same ledges, 60 seconds each, their jumps live on your screen. Most jumps wins, then most golds.', ask: 'Rush race me' },
-  last: { name: 'Last bird', line: 'The same ledges at the same time. Fall or get caught and you’re out. Outlast them.', ask: 'Race me to the last bird' },
+  duel: { name: 'Duel', ask: 'Duel me' },
+  rush: { name: 'Rush race', ask: 'Rush race me' },
+  last: { name: 'Last bird', ask: 'Race me to the last bird' },
 };
-let onlineKind = 'duel', theirName = 'Them', raceWait = null, raceSent = '';
-/** The inviter picks the race and a seed, and starts once the other phone says it can play it. Older games can't. */
-function askRace(kind) {
-  dropInvites();
-  const seed = newSeed();
-  clearTimeout(raceWait?.timer);
-  raceWait = { kind, seed, timer: setTimeout(() => { if (raceWait?.seed === seed) { raceWait = null; room?.send('v'); endVersions(); } }, 7000) };
-  room.send('race', kind, seed, store.name ?? '', 'jumps');
-}
-function startRace(kind, seed) {
-  clearTimeout(raceWait?.timer);
-  raceWait = null;
-  onlineKind = kind;
-  asked.clear();
-  raceSent = '';
-  document.body.classList.remove('lost', 'far', 'picking');
-  beginRun('race', { seed, style: kind === 'rush' ? 'rush' : 'easy' });
-  raceStops = [];
-  run.race = { kind, them: { score: 0, golds: 0, i: 0, left: kind === 'rush' ? RUSH.seconds : null, combo: 0, done: false, quit: false }, mine: false, gone: false, outlast: false, decided: false };
-  document.body.classList.add('racing');
-  screen('play');
-  showScore();
-  banner(RACES[kind].name, 'intro', kind === 'rush' ? `Against ${theirName}. Your clock starts when you run` : `Against ${theirName}. Don’t fall first`);
-  sound.go();
-  buzz('heavy');
-}
-/** Only what changed, and only when it changed. */
-function raceTell() {
-  if (!room || run.race.mine) return;
-  const msg = [run.score, run.i, run.left == null ? -1 : Math.ceil(Math.max(0, run.left)), run.combo, run.perfects], key = msg.join();
-  if (key === raceSent) return;
-  raceSent = key;
-  room.send('rp', ...msg);
-}
-function raceHeard(kind, x) {
-  const r = run.race, t = r.them;
-  if (kind === 'rp') {
-    const [score, i, left, combo, golds] = x;
-    if (![score, i, left, combo].every(Number.isInteger)) return;
-    const passed = score > run.score && t.score <= run.score && run.score > 0;
-    Object.assign(t, { score, i, left: left < 0 ? null : left, combo, golds: Number.isInteger(golds) ? golds : t.golds });
-    if (passed && !r.mine) toast(`${theirName} is ahead!`);
-  } else {
-    if (Number.isInteger(x[0])) t.score = x[0];
-    if (Number.isInteger(x[1])) t.golds = x[1];
-    t.done = true;
-    t.quit = kind === 'rq';
-    if (r.kind === 'last' && !r.mine) { r.outlast = true; banner(t.quit ? 'They left!' : 'They’re out!', 'go', 'You’re the last bird'); sound.goal(); }
-  }
-  showRival();
-  if (r.mine) raceResult();
-}
-function showRival() {
-  const el = $('rival'), r = run?.race;
-  if (!r) { el.className = ''; return; }
-  const t = r.them, gone = t.quit || r.gone;
-  el.className = `on ${gone ? '' : run.score > t.score ? 'behind' : run.score < t.score ? 'ahead' : ''}`;
-  el.children[0].textContent = theirName;
-  el.children[1].textContent = gone ? 'Left' : r.kind === 'last' && t.done ? 'Out!' : t.score;
-  el.children[2].textContent = gone ? '' : r.kind === 'rush' ? (t.done ? 'Finished' : t.left != null ? `${t.left} s` : '') : `Ledge ${t.i + 1}`;
-}
-function raceOver() {
-  const r = run.race;
-  if (r.mine) return;
-  r.mine = true;
-  go('over');
-  document.body.classList.remove('fever', 'slowmo', 'frozen');
-  setPace(1);
-  setDanger(0);
-  coach();
-  duck(0.45);
-  store.runs++;
-  if (run.score > (store.bests[run.style] ?? 0)) store.bests[run.style] = run.score;
-  store.best = store.bests.easy;
-  save();
-  room?.send('rf', run.score, run.perfects);
-  raceResult();
-}
-/** Rush: both must finish. Last bird: the first to fall loses. */
-function raceResult() {
-  const r = run.race, t = r.them, me = run.score;
-  if (!r.mine || r.decided) return;
-  const nums = `<div class="num">${me} : ${t.score}</div><p>Jumps · You : ${theirName}</p>`;
-  if (r.kind === 'rush' && !t.done && !r.gone) {
-    run.rematch = () => {};
-    overCard({ title: 'Waiting…', why: `${theirName} is still running. ${t.left != null ? `${t.left} s on their clock.` : ''}`, nums, share: 'Share result', again: 'Waiting for them…', corn: run.purse });
-    return;
-  }
-  r.decided = true;
-  // Rush: most jumps wins. Level on jumps, most golds wins: golds are the skill, and they bought the time. Level on both: a draw.
-  const golds = run.perfects - (t.golds ?? 0), level = me === t.score;
-  const left = t.quit || r.gone, won = r.kind === 'last' ? r.outlast || left : left || me > t.score || (level && golds > 0), draw = !won && r.kind === 'rush' && level && golds === 0;
-  const pay = won ? 10 : draw ? 5 : 3;
-  store.corn += pay;
-  const why = left ? `${theirName} left the race.` : r.kind === 'last' ? (won ? `${theirName} fell first. You were the last bird.` : `You fell first. ${theirName} was still standing.`) : won ? (level ? `Level on jumps, but you had more golds (${run.perfects} to ${t.golds}).` : 'More jumps in 60 seconds.') : draw ? 'Level on jumps and golds!' : level ? `Level on jumps, but ${theirName} had more golds (${t.golds} to ${run.perfects}).` : `${theirName} made more jumps in 60 seconds.`;
-  tally[won ? 0 : 1] += draw ? 0 : 1;
-  finishParty(won ? 'You win!' : draw ? 'Draw!' : `${theirName} wins!`, tally[0] + tally[1] > 1 ? `${why} Races: you ${tally[0]}, them ${tally[1]}.` : why, nums, [], () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked.add(myLane()); room.send('a', myLane()); rematch(); }, pay);
-  if (won) fx.confetti(bird.root.position.x, bird.root.position.y + 1, 0, 40);
-}
+let onlineKind = 'duel';
+/** What a live invite says the game is: a race by its name, anything else a Duel. */
+const inviteMode = () => { const g = setupOf(store).game; return Object.hasOwn(RACES, g) ? g : 'duel'; };
 click('n-invite', hostRoom);
 click('n-send', async () => {
   const link = gameUrl(joinHash(room.code));
-  const r = await shareText(`🐔 ${RACES[onlineKind].ask} on Cluck Stop, right now: ${link}`);
+  const r = await shareText(`🐔 ${RACES[inviteMode()].ask} on Cluck Stop, right now: ${link}`);
   if (r === 'copied') toast('Link copied. Send it to a friend');
   if (r === 'failed') toast(`Tell them the code: ${room?.code}`);
 });
@@ -4022,7 +4164,8 @@ function turnTick() {
 }
 /** The host: pick the courses and start everybody off. */
 function hostTurns() {
-  const picks = COURSES.filter((c) => c.pack !== 'expert').sort(() => Math.random() - 0.5).slice(0, PASS_ROUNDS).map((c) => courseHash(c));
+  const v7 = seats.every((q) => q.bot || (q.ver ?? 0) >= 7); // an older phone can't build the new courses
+  const picks = turnsPicks(COURSES, duoPlan.mix, PASS_ROUNDS, Math.random, (c) => v7 || !c.v7).map((c) => courseHash(c)); // the floors row picks which courses
   const info = { n: match.n, seed: duoPlan.seed, courses: picks, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots: seats.filter((q) => q.bot).map((q) => q.slot) };
   for (const s of seats.slice(1)) if (!s.bot && !s.away && !s.gone) room.sendTo(s.who, 'tp', { ...info, you: s.slot });
   startTurns({ ...info, you: 0, courses: picks.map(courseOf) });
@@ -4035,21 +4178,26 @@ function startTurns(i) {
   passOn({ n: i.n, turn: 0, round: 0, picks: i.courses, birds: i.birds, totals: Array(i.n).fill(0), marks: [], net: { me: i.you, names: i.names, bots: new Set(i.bots), seed: i.seed, q: [], ghost: null, seq: 0, seen: new Set(), log: [], out: [], doneT: [], botFrom: [] } });
 }
 
-/* ---------- Endless online: the same endless ledges on two to four phones at once, each at their own pace ---------- */
+/* ---------- Endless online and the races: the same endless ledges on two to four phones at once, each at their own pace ---------- */
 
 // Every phone plays its own run of the same seed (makeLedge, through ledgeFor) and tells the others how it is going. The host
-// is the referee: who is out, in what order, and who won (pack.js does the sums). Computer birds run from the seed, the same
-// on every phone, and the host says when one is out.
-// xp: the plan (host). xu: jumps, golds, closest stop, ledge. xs: a stop on a ledge, for its flag. xo: I'm out (a guest).
-// xk: somebody is out, and when (host). xw: it's over: the winner and everybody's line (host). A guest's go comes to the host,
-// which adds whose it is and passes it on.
+// is the referee: who is out, in what order, and who won (pack.js does the sums, with each game's own rule). Computer birds
+// run from the seed, the same on every phone, and the host says when one is out. Endless, Rush race and Last bird are all
+// played like this; the plan says which (game), at what pace, and on which floors (mix), and carries a print of the first
+// ledges (fp) so a phone that would build other ledges is asked to update instead of racing on them.
+// xp: the plan (host). xu: jumps, golds, closest stop, ledge, [lane], Rush clock. xs: a stop on a ledge, for its flag. xo: I'm
+// out (a guest). xk: somebody is out, and when (host). xw: it's over: the winner and everybody's line (host). A guest's news
+// comes to the host, which adds whose it is and passes it on.
 const PACK_GRACE = 20000; // ms to get the line back before you count as out
 const packName = (k) => run?.pack?.names?.[k] ?? SIDES[k]?.name ?? 'Them';
 const packLane = (pk, k) => Number.isInteger(k) && k >= 0 && k < pk.n && k !== pk.me && !pk.bots.has(k);
 const roundCm = (cm) => (cm == null ? null : Math.round(cm * 100) / 100);
+/** What both phones build the first ledges from, in a short print for the plan. */
+const packPrint = (seed, pace, mix) => ledgePrint(Array.from({ length: 4 }, (_, i) => makeLedge(seed, i, ledgeOpts(pace, mix))));
 /** The host: the plan, then everybody starts. */
 function hostPack() {
-  const set = setupOf(store), info = { n: match.n, seed: duoPlan.seed, pace: paceOf(set.pace), birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots: seats.filter((q) => q.bot).map((q) => q.slot) };
+  const set = setupOf(store), game = packGameOf(set.game), pace = paceFor(game, set.pace), mix = FLOOR_MIXES[set.mix] ? set.mix : 'mix';
+  const info = { n: match.n, seed: duoPlan.seed, game, pace, mix, fp: packPrint(duoPlan.seed, pace, mix), birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots: seats.filter((q) => q.bot).map((q) => q.slot) };
   for (const s of seats.slice(1)) if (!s.bot && !s.away && !s.gone) room.sendTo(s.who, 'xp', { ...info, you: s.slot, ...(s.can?.includes('ghost') ? { gh: 1 } : {}) }); // gh: this host passes ghosts on
   startPack({ ...info, you: 0, gh: true });
 }
@@ -4059,34 +4207,46 @@ function packPlan(i) {
   const n = Number.isInteger(i.n) && i.n >= 2 && i.n <= MAX_PLAYERS ? i.n : 0, you = Number.isInteger(i.you) && i.you >= 1 && i.you < n ? i.you : -1;
   if (!n || you < 0 || typeof i.seed !== 'string' || !/^[a-z0-9]{1,12}$/.test(i.seed)) return false;
   if (run?.pack?.seed === i.seed) return true; // back on the line, and still playing
+  const game = packGameOf(i.game), pace = paceFor(game, i.pace), mix = FLOOR_MIXES[i.mix] ? i.mix : 'mix';
+  if (hostVer != null && hostVer < PACK_GAMES[game].ver) return false; // an older host deals other Hard ledges, and no races
+  if (typeof i.fp === 'string' && i.fp !== packPrint(i.seed, pace, mix)) return false; // we'd build other ledges: update first
   const each = (a, f) => Array.from({ length: n }, (_, k) => f(Array.isArray(a) ? a[k] : undefined, k));
-  startPack({ n, you, seed: i.seed, pace: paceOf(i.pace), late: !!i.late, vt: Number.isFinite(i.vt) && i.vt > 0 ? i.vt : 0, gh: i.gh === 1,
+  startPack({ n, you, seed: i.seed, game, pace, mix, late: !!i.late, vt: Number.isFinite(i.vt) && i.vt > 0 ? i.vt : 0, gh: i.gh === 1,
     birds: each(i.birds, (b, k) => (FLOCK.some((q) => q.id === b) ? b : k === you ? store.bird : 'hen')),
     names: each(i.names, (s, k) => cleanName(s) ?? (k === 0 ? hostName : null) ?? SIDES[k].name),
     bots: (Array.isArray(i.bots) ? i.bots : []).filter((k, j, a) => Number.isInteger(k) && k > 0 && k < n && k !== you && a.indexOf(k) === j) });
   return true;
 }
+/** How each game opens: a banner, and the first time, a line on what to do. */
+const PACK_INTRO = {
+  endless: { title: 'Endless', line: (n) => `${n} birds, the same ledges. Last bird standing wins`, seen: 'packOnline', tip: 'Everyone’s jumps are up top. Fall or get caught and you’re out' },
+  rush: { title: 'Rush race!', line: (n) => `${n} birds, 60 seconds each. Most jumps wins`, seen: 'rushRace', tip: 'Everyone’s jumps and clocks are up top. A miss costs 3 seconds' },
+  last: { title: 'Last bird!', line: (n) => `${n} birds, Hard ledges. Don’t fall first`, seen: 'lastBird', tip: 'Fall or get caught and you’re out. Be the last bird standing' },
+};
 function startPack(i) {
   finish.forget();
-  lastInfo = { n: i.n, you: i.you, names: i.names, birds: i.birds, out: [], setup: { ...setupOf(store), seats: i.n, game: 'endless', pace: i.pace } };
+  const game = packGameOf(i.game), mix = i.mix ?? 'mix';
+  lastInfo = { n: i.n, you: i.you, names: i.names, birds: i.birds, out: [], setup: { ...setupOf(store), seats: i.n, game, pace: i.pace, mix } };
   asked.clear();
   document.body.classList.remove('lost', 'far', 'picking');
-  beginRun('race', { seed: i.seed, style: i.pace }); // no kit: the same for everybody
-  const bots = new Set(i.bots), pk = run.pack = { n: i.n, me: i.you, seed: i.seed, pace: i.pace, names: i.names, bots,
+  beginRun('race', { seed: i.seed, style: i.pace, mix }); // no kit: the same for everybody
+  const bots = new Set(i.bots), pk = run.pack = { n: i.n, me: i.you, seed: i.seed, pace: i.pace, game, mix, names: i.names, bots,
     plans: Array.from({ length: i.n }, (_, k) => (bots.has(k) ? botRun(i.seed, k, i.pace) : null)),
     line: Array.from({ length: i.n }, () => freshBird()), stops: Array.from({ length: i.n }, () => ({})), shown: new Set(), ko: new Set(),
     vt: i.vt ?? 0, at: performance.now(), seq: 0, log: [], told: '', painted: '', lead: -1, leadAt: 0, mine: false, final: null, pay: 0, outbox: null,
+    clocks: Array(i.n).fill(null), was: Array(i.n).fill(0), passAt: 0, // Rush race: everybody's clock, and the jumps last time, for "Ann passed you!"
     gh: !!i.gh, my: { holding: false, i: 0, seq: 0, n: null, sent: null }, on: Array(i.n).fill(0), began: performance.now(), taught: false }; // ghosts: gh, my go (my), the ledge each is on (on)
   ghosts.start({ n: i.n, me: i.you, names: i.names, birds: i.birds, colors: SIDES.map((q) => q.color), bots, plans: pk.plans, seed: i.seed });
   pk.timer = setInterval(() => packTick(pk), 250);
   document.body.classList.add('packing');
   screen('play');
   showScore();
-  if (i.late) { pk.mine = true; go('over'); room?.send('xo', 0, 0, null, 'gone'); packCard(true); return; }
-  banner('Endless', 'intro', `${i.n} birds, the same ledges. Last bird standing wins`);
+  if (i.late) { pk.mine = true; go('over'); room?.send('xo', 0, 0, null, 'gone'); specOut(); return; } // back too late to play: watch the rest
+  const intro = PACK_INTRO[game];
+  banner(intro.title, 'intro', `${intro.line(i.n)}${mix !== 'mix' ? ` · ${FLOOR_MIXES[mix].name} floors` : ''}`);
   sound.go();
   buzz('heavy');
-  if (!store.seen.packOnline) { store.seen.packOnline = true; save(); setTimeout(() => { if (run?.pack === pk && !pk.mine) toast('Everyone’s jumps are up top. Fall or get caught and you’re out'); }, 2800); }
+  if (!store.seen[intro.seen]) { store.seen[intro.seen] = true; save(); setTimeout(() => { if (run?.pack === pk && !pk.mine) toast(intro.tip); }, 2800); }
 }
 /** Four times a second: the computer birds run on (four times as fast once no person is left running), and the host referees them. */
 function packTick(pk) {
@@ -4100,20 +4260,23 @@ function packTick(pk) {
     const b = pk.line[k];
     if (b.out) continue;
     const at = botAt(pk.plans[k], pk.vt);
+    if (at.left != null && Math.ceil(at.left) !== pk.clocks[k]) { pk.clocks[k] = Math.ceil(at.left); changed = true; }
     if (at.score !== b.score) { Object.assign(b, { score: at.score, golds: at.golds, best: at.best }); changed = true; packFlag(k, run.i); }
     if (at.out && room?.host) { packOut(k, pk.plans[k].out, pk.plans[k].out.cause); return; }
   }
   if (changed) { packNews(); if (room?.host) packJudge(); else if (pk.mine) packCard(); }
 }
-/** Your run, as it goes: tell the others, only when something changed. From showScore. */
+/** Your run, as it goes: tell the others, only when something changed. From showScore. A Rush clock every couple of seconds. */
 function packTell() {
   const pk = run.pack;
   if (!pk.mine && !pk.final) {
-    const best = roundCm(run.closest), key = `${run.score},${run.perfects},${best},${run.i}`;
+    const best = roundCm(run.closest), left = pk.game === 'rush' && run.left != null ? Math.max(0, Math.ceil(run.left)) : null;
+    const tick = left == null ? '' : left > 10 ? 2 * Math.ceil(left / 2) : left, key = `${run.score},${run.perfects},${best},${run.i},${tick}`;
     Object.assign(pk.line[pk.me], { score: run.score, golds: run.perfects, best });
+    if (left != null) pk.clocks[pk.me] = left;
     if (key !== pk.told && room) {
       pk.told = key;
-      if (room.host) { room.send('xu', run.score, run.perfects, best, run.i, 0); packJudge(); } else room.send('xu', run.score, run.perfects, best, run.i);
+      if (room.host) { room.send('xu', run.score, run.perfects, best, run.i, 0, left); packJudge(); } else room.send('xu', run.score, run.perfects, best, run.i, null, left);
     }
   }
   packNews();
@@ -4125,17 +4288,27 @@ function packStop(i, cm) {
   pk.stops[pk.me][i] = cm;
   if (room?.host) room.send('xs', i, cm, 0); else room?.send('xs', i, cm);
 }
-/** The strip at the top, and who took the lead. */
+/** The strip at the top, who took the lead, and in a Rush race who passed whom. */
 function packNews() {
   const pk = run?.pack;
   if (!pk) return;
-  const lead = leaderOf(pk.line);
+  const lead = leaderOf(pk.line), rush = pk.game === 'rush', playing = !pk.mine && !pk.final;
   if (lead >= 0 && lead !== pk.lead) {
-    if (!pk.mine && !pk.final && performance.now() - pk.leadAt > 2500) { pk.leadAt = performance.now(); toast(lead === pk.me ? 'You took the lead!' : `${packName(lead)} took the lead`); }
+    if (playing && !rush && performance.now() - pk.leadAt > 2500) { pk.leadAt = performance.now(); toast(lead === pk.me ? 'You took the lead!' : `${packName(lead)} took the lead`); }
     pk.lead = lead;
   }
-  const alive = pk.line.filter((b) => !b.out).length, need = !pk.final && alive === 1 && !pk.line[pk.me].out ? toWin(pk.line, pk.me) : 0;
-  const html = pk.line.map((b, k) => `<li style="--p:${SIDES[k].color}" class="${[k === lead ? 'lead' : '', k === pk.me ? 'me' : '', b.out ? 'out' : ''].join(' ').trim()}"><i></i><span>${escName(k === pk.me ? 'You' : packName(k))}</span><b>${b.score}</b>${b.golds ? `<small>★${b.golds}</small>` : ''}</li>`).join('')
+  if (rush) { // told when someone passes you, or you pass them
+    const now = pk.line.map((b) => b.score), mine = passes(pk.was, now).filter(([k, j]) => k === pk.me || j === pk.me);
+    pk.was = now;
+    if (playing && mine.length && performance.now() - pk.passAt > 1500) {
+      pk.passAt = performance.now();
+      const [k, j] = mine[0];
+      if (j === pk.me) { toast(`${packName(k)} passed you!`); buzz('light'); } else toast(`You passed ${packName(j)}!`);
+    }
+  }
+  const alive = pk.line.filter((b) => !b.out).length, need = !pk.final && pk.game === 'endless' && alive === 1 && !pk.line[pk.me].out ? toWin(pk.line, pk.me) : 0;
+  const clock = (b, k) => (rush && !b.out && pk.clocks[k] != null ? `<small>⏱${pk.clocks[k]}</small>` : '');
+  const html = pk.line.map((b, k) => `<li style="--p:${SIDES[k].color}" class="${[k === lead ? 'lead' : '', k === pk.me ? 'me' : '', b.out ? 'out' : ''].join(' ').trim()}"><i></i><span>${escName(k === pk.me ? 'You' : packName(k))}</span><b>${b.score}</b>${b.golds ? `<small>★${b.golds}</small>` : ''}${clock(b, k)}${!b.out && watchersOf(pk.watch, pk.line, k).length ? `<em title="watching">👀${watchersOf(pk.watch, pk.line, k).length}</em>` : ''}</li>`).join('')
     + (need ? `<li class="lead"><span>To win</span><b>${need}</b></li>` : '');
   if (html !== pk.painted) { pk.painted = html; $('pack').innerHTML = html; } // names are escaped
   packAhead(pk);
@@ -4166,20 +4339,21 @@ function packFlag(k, i) {
   pk.shown.add(k);
   mark(SIDES[k].color, cm, packName(k));
 }
-/** Everything about Endless from another phone, checked before it is used. who: which guest, on the host. */
+/** Everything about Endless and the races from another phone, checked before it is used. who: which guest, on the host. */
 function packHeard(kind, x, who) {
   const host = room.host;
   if (kind === 'xp') { if (!host && !packPlan(x[0])) { room.send('v'); endVersions(); } return; }
   const pk = run?.pack;
   if (!pk) return;
   if (kind === 'xu') {
-    const k = host ? seatOf(who)?.slot : x[4], rec = readBird(x);
+    const k = host ? seatOf(who)?.slot : x[4], rec = readBird(x), left = Number.isInteger(x[5]) && x[5] >= 0 && x[5] < 1000 ? x[5] : null;
     if (!packLane(pk, k) || !rec) return;
     const b = pk.line[k];
     if (b.out || rec.score < b.score) return; // out already, or an old one
     Object.assign(b, rec);
+    if (left != null) pk.clocks[k] = left; // Rush race: their clock
     if (Number.isInteger(x[3]) && x[3] >= 0 && x[3] < 5000) pk.on[k] = x[3]; // the ledge they are on
-    if (host) { room.sendExcept(who, 'xu', rec.score, rec.golds, rec.best, Number.isInteger(x[3]) ? x[3] : rec.score, k); packJudge(); }
+    if (host) { room.sendExcept(who, 'xu', rec.score, rec.golds, rec.best, Number.isInteger(x[3]) ? x[3] : rec.score, k, left); packJudge(); }
     packNews();
     if (pk.mine) packCard();
   } else if (kind === 'xs') {
@@ -4222,17 +4396,17 @@ function packOut(k, rec, cause) {
 function packKnocked(k) {
   const pk = run.pack, alive = pk.line.filter((b) => !b.out).length;
   if (pk.final) return;
-  if (!pk.mine) toast(`${packName(k)} ${CAUSES[pk.line[k].cause] ?? 'is out'}!${alive > 1 ? ` ${alive} birds left` : ''}`);
-  if (alive === 1 && !pk.line[pk.me].out) {
-    const more = toWin(pk.line, pk.me) - run.score;
-    if (more > 0) { banner('Last bird!', 'go', `${more} more ${more === 1 ? 'jump' : 'jumps'} to win`); sound.goal(); }
-  }
+  if (!pk.mine) toast(`${packName(k)} ${CAUSES[pk.line[k].cause] ?? 'is out'}!${alive > 1 ? ` ${alive} ${pk.game === 'rush' ? 'still running' : 'birds left'}` : ''}`);
+  if (alive !== 1 || pk.line[pk.me].out || pk.game === 'last') return; // Last bird: the one left has already won
+  const more = toWin(pk.line, pk.me) - run.score;
+  if (pk.game === 'rush') { banner('Last one running!', 'go', more > 0 ? `${more} more ${more === 1 ? 'jump' : 'jumps'} to win` : 'You’re in front. Keep it up'); sound.goal(); return; }
+  if (more > 0) { banner('Last bird!', 'go', `${more} more ${more === 1 ? 'jump' : 'jumps'} to win`); sound.goal(); }
 }
 /** The host: is it over? Then everybody gets the same table. */
 function packJudge() {
   const pk = run?.pack;
   if (!pk || !room?.host || pk.final) return;
-  const w = packWinner(pk.line);
+  const w = packWinner(pk.line, pk.game);
   if (w < 0) return;
   const list = pk.line.map((b, k) => [k, b.score, b.golds, b.best, b.out ? 1 : 0, b.order, b.cause]), m = ['xw', w, list];
   pk.log.push(m);
@@ -4244,16 +4418,20 @@ function packFinal(w, list) {
   if (!pk || pk.final || !Number.isInteger(w) || w < 0 || w >= pk.n || !Array.isArray(list) || list.length !== pk.n) return;
   if (!list.every((e) => Array.isArray(e) && Number.isInteger(e[0]) && e[0] >= 0 && e[0] < pk.n && readBird(e.slice(1)))) return;
   for (const e of list) Object.assign(pk.line[e[0]], readBird(e.slice(1)), { out: !!e[4], order: Number.isInteger(e[5]) ? e[5] : -1, cause: e[4] ? causeOf(e[6]) : '' });
-  pk.final = { w };
+  const wins = packWinners(pk.line, pk.game);
+  if (!wins.includes(w)) wins.unshift(w); // the host's word stands
+  pk.final = { w, wins };
   clearInterval(pk.timer);
-  const people = pk.n - pk.bots.size, place = rankPack(pk.line).find((s) => s.k === pk.me)?.place ?? pk.n;
-  pk.pay = people < 2 ? 0 : w === pk.me ? 10 : pk.n > 2 && place === 2 ? 5 : 3; // you and computer birds only: as a duel with the computer
+  const people = pk.n - pk.bots.size, place = rankPack(pk.line, pk.game).find((s) => s.k === pk.me)?.place ?? pk.n, won = wins.includes(pk.me), draw = wins.length > 1;
+  pk.pay = people < 2 ? 0 : won ? (draw ? 5 : 10) : pk.n > 2 && place === 2 ? 5 : 3; // you and computer birds only: as a duel with the computer
   store.corn += pk.pay;
-  tally[w === pk.me ? 0 : 1]++;
+  if (!(won && draw)) tally[won ? 0 : 1]++;
+  series.games++;
+  for (let k = 0; k < pk.n; k++) if (!pk.bots.has(k)) series.wins.set(pk.names[k], (series.wins.get(pk.names[k]) ?? 0) + (wins.includes(k) ? 1 : 0));
   save();
   packNews();
-  if (pk.mine) packCard(true);
-  else if (w === pk.me) { banner('You win!', 'go', 'Last bird standing'); sound.goal(); buzz('win'); } // it ends as soon as you're standing
+  if (pk.mine) { specEnd(); packCard(true); } // watching: everybody to the results
+  else if (won) { banner('You win!', 'go', pk.game === 'rush' ? 'Most jumps' : 'Last bird standing'); sound.goal(); buzz('win'); } // it ends as soon as you're standing
   else packOver(true);
 }
 /** Your run is over: you fell, got caught or ran out of time, or it was won. From endRun. silent: the host already knows. */
@@ -4273,30 +4451,53 @@ function packOver(silent = false) {
   save();
   if (!pk.final && !silent) {
     const cause = run.cause === 'time' ? 'time' : verdict === 'fall' ? 'fell' : 'fox', rec = { score: run.score, golds: run.perfects, best: roundCm(run.closest) };
+    if (pk.game === 'rush') pk.clocks[pk.me] = 0;
     if (room?.host) packOut(pk.me, rec, cause);
     else { Object.assign(pk.line[pk.me], rec, { out: true, cause }); pk.outbox = ['xo', rec.score, rec.golds, rec.best, cause]; room?.send(...pk.outbox); packNews(); }
   }
-  if (pk.final && pk.final.w === pk.me) fx.confetti(bird.root.position.x, bird.root.position.y + 1, 0, 40);
-  packCard(true);
+  if (pk.final?.wins.includes(pk.me)) fx.confetti(bird.root.position.x, bird.root.position.y + 1, 0, 40);
+  if (pk.final) packCard(true); else specOut(); // still birds running: watch them, the results come at the end
+}
+/** "Series: You 2 · Ann 1", once a room has played more than one game. */
+function seriesLine(pk) {
+  if (series.games < 2) return '';
+  const list = [...series.wins].sort((a, b) => b[1] - a[1]).map(([name, w]) => `${name === pk.names[pk.me] ? 'You' : name} ${w}`);
+  return ` Series: ${list.join(' · ')}.`;
+}
+/** Why it was won, in a line, for each game. */
+function packWhy(pk, f, list) {
+  const me = pk.me, name = (k) => (k === me ? 'You' : packName(k)), top = pk.line[f.w], next = list.find((s) => !f.wins.includes(s.k));
+  if (pk.game === 'rush') {
+    if (f.wins.length > 1) return `Level on jumps and golds: ${f.wins.map(name).join(' and ')}!`;
+    if (next && next.score === top.score) return `Level on jumps: more golds wins it (${top.golds} to ${next.golds}).`;
+    return `Most jumps when the clocks ran out${next ? `, ${top.score} to ${next.score}` : ''}.`;
+  }
+  if (pk.game === 'last') return !top.out ? `${f.w === me ? 'You were' : `${packName(f.w)} was`} the last bird standing.` : `${name(f.w)} went out last.`;
+  return !top.out ? `${name(f.w)} outlasted everyone${next ? `, and passed ${next.score}` : ''}.`
+    : next && next.score === top.score ? (next.golds === top.golds ? 'Level on jumps and golds: the closest stop wins it.' : 'Level on jumps: more golds wins it.')
+      : `Everyone’s out. ${name(f.w)} got furthest.`;
 }
 /** The end card: live standings while the others run, then the result. full: draw the whole card, not just the table. */
 function packCard(full = false) {
-  const pk = run.pack, f = pk.final, me = pk.me, list = rankPack(pk.line), name = (k) => (k === me ? 'You' : packName(k));
+  const pk = run.pack, f = pk.final, me = pk.me, list = rankPack(pk.line, pk.game);
   let title, why;
   if (f) {
-    const top = pk.line[f.w], next = list.find((s) => s.k !== f.w);
-    title = f.w === me ? 'You win!' : `${packName(f.w)} wins!`;
-    why = !top.out ? `${name(f.w)} outlasted everyone${next ? `, and passed ${next.score}` : ''}.`
-      : next && next.score === top.score ? (next.golds === top.golds ? 'Level on jumps and golds: the closest stop wins it.' : 'Level on jumps: more golds wins it.')
-        : `Everyone’s out. ${name(f.w)} got furthest.`;
-    if (tally[0] + tally[1] > 1) why += ` Games: you ${tally[0]}, the others ${tally[1]}.`;
+    const draw = f.wins.length > 1;
+    title = draw ? (f.wins.includes(me) ? 'Draw!' : `${f.wins.map(packName).join(' & ')} draw!`) : f.w === me ? 'You win!' : `${packName(f.w)} wins!`;
+    why = packWhy(pk, f, list);
+    if (tally[0] + tally[1] > 1 && !seriesLine(pk)) why += ` Games: you ${tally[0]}, the others ${tally[1]}.`;
+    why += seriesLine(pk);
   } else {
     const runners = list.filter((s) => !s.out);
-    title = 'You’re out!';
-    why = runners.length === 1 ? `${packName(runners[0].k)} is the last bird, and needs ${toWin(pk.line, runners[0].k)} to win.` : `${runners.length} birds still running. The table moves as they go.`;
+    title = pk.game === 'rush' && pk.line[me].cause === 'time' ? 'Time!' : 'You’re out!';
+    why = pk.game === 'rush' ? `${runners.length} still running. The table moves as they go.`
+      : pk.game === 'last' ? `${runners.length} birds still standing. The last one wins.`
+        : runners.length === 1 ? `${packName(runners[0].k)} is the last bird, and needs ${toWin(pk.line, runners[0].k)} to win.` : `${runners.length} birds still running. The table moves as they go.`;
   }
-  const rows = list.map((s) => `<li style="--p:${SIDES[s.k].color}"${s.k === me ? ' class="me"' : ''}><b>${s.place}</b><span>${escName(packName(s.k))}</span><small${s.out ? '' : ' class="live"'}>${[s.golds ? `★${s.golds}` : '', s.out ? '' : f ? '👑' : 'running'].filter(Boolean).join(' ')}</small><i>${s.score}</i></li>`); // the big number is jumps
-  const nums = `<ol class="podium">${rows.join('')}</ol><p>Jumps, and ★ golds</p>`;
+  const crown = (s) => (s.out ? '' : f ? '👑' : pk.game === 'rush' && pk.clocks[s.k] != null ? `⏱${pk.clocks[s.k]}` : 'running');
+  const rows = list.map((s) => `<li data-k="${s.k}" style="--p:${SIDES[s.k].color}"${s.k === me ? ' class="me"' : ''}><b>${s.place}</b><span>${escName(packName(s.k))}</span><small${s.out ? '' : ' class="live"'}>${[s.golds ? `★${s.golds}` : '', crown(s)].filter(Boolean).join(' ')}</small><i>${s.score}</i></li>`); // the big number is jumps
+  const recap = f ? recapPack(pk.line, pk.names.map((s) => escName(s)), me, pk.game) : [];
+  const nums = `<ol class="podium">${rows.join('')}</ol><p>Jumps, and ★ golds</p>${recap.map((l) => `<p class="recap">${l}</p>`).join('')}`; // names are escaped
   run.rematch = f ? () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked.add(myLane()); room.send('a', myLane()); rematch(); } : () => toast('Birds are still running. Rematch at the end');
   if (full) {
     duck(0.45);
@@ -4309,8 +4510,8 @@ function packCard(full = false) {
 function packCatchUp(who) {
   const pk = run.pack, s = seatOf(who);
   if (!s) return;
-  room.sendTo(who, 'xp', { n: pk.n, you: s.slot, seed: pk.seed, pace: pk.pace, birds: seats.map((q) => q.bird), names: pk.names, bots: [...pk.bots], late: 1, vt: pk.vt });
-  pk.line.forEach((b, k) => { if (k !== s.slot && !pk.bots.has(k) && !b.out) room.sendTo(who, 'xu', b.score, b.golds, b.best, b.score, k); });
+  room.sendTo(who, 'xp', { n: pk.n, you: s.slot, seed: pk.seed, game: pk.game, pace: pk.pace, mix: pk.mix, fp: packPrint(pk.seed, pk.pace, pk.mix), birds: seats.map((q) => q.bird), names: pk.names, bots: [...pk.bots], late: 1, vt: pk.vt });
+  pk.line.forEach((b, k) => { if (k !== s.slot && !pk.bots.has(k) && !b.out) room.sendTo(who, 'xu', b.score, b.golds, b.best, b.score, k, pk.clocks[k]); });
   pk.stops.forEach((st, k) => { if (k !== s.slot) for (const [i, cm] of Object.entries(st).slice(-20)) room.sendTo(who, 'xs', +i, cm, k); });
   for (const m of pk.log) room.sendTo(who, ...m);
 }
@@ -4395,6 +4596,108 @@ function ghostFrame(dt) {
     pk.taught = true;
     if ((store.seen.ghosts ?? 0) < 2) { store.seen.ghosts = (store.seen.ghosts ?? 0) + 1; save(); toast('See-through birds are the others, live'); }
   }
+}
+
+/* ---------- online: once you're out, watch the rest live (spectate.js) ---------- */
+
+// Endless (and any race on its engine): the bird you watch runs as the full bird on its own ledge, built here from the seed
+// far from your own ledges. Its goes are the ones the ghosts already get (press and let go); computer birds' come from the
+// seed. Everything is by bird number, not by game. 'zw' says whose run you watch (['w', lane or -1], the host adds yours),
+// so the strip shows 👀 by them and they see your cheers over their own bird. Nothing here touches a run or the result.
+// Duels share one plank, so there you keep the duel's own camera, with a line to say you're watching.
+const SPEC_AWAY = 4000; // how far from your own ledges theirs is built
+const specView = makeSpectator({ scene, build: (i) => buildLedge(ledgeFor(i), run.seed), at: () => ({ x: (cur?.x ?? 0) + SPEC_AWAY, y: cur?.y ?? 0 }) });
+let spec = null, leaveAsked = 0; // spec: { pk, k, from, lostAt, biome, r }
+const specBar = makeSpecBar({ prev: () => specStep(-1), next: () => specStep(1), leave: specLeave });
+/** You're out of an Endless game: a moment to take it in, then the view follows a bird still running. */
+function specOut() {
+  const pk = run.pack, left = watchable(pk.line, pk.me).length;
+  spec = { pk, k: -1, from: performance.now() + (left ? 1700 : 600), lostAt: 0, biome: null, r: null };
+  banner('You’re out!', '', left ? 'Watch the rest' : '');
+}
+function specWatch(k) {
+  const pk = spec.pk;
+  spec.k = k; spec.lostAt = 0;
+  pk.watch ??= Array(pk.n).fill(-1);
+  pk.watch[pk.me] = k;
+  if (room) { if (room.host) room.send('zw', 'w', k, pk.me); else room.send('zw', 'w', k); } // an older phone ignores it
+  packNews();
+}
+function specStep(dir) {
+  if (!spec || !document.body.classList.contains('spectating')) return;
+  const n = stepTarget(spec.pk.line, spec.pk.me, spec.k, dir);
+  if (n >= 0 && n !== spec.k) { sound.tap(); specWatch(n); }
+}
+function specLeave() {
+  if (room?.host && performance.now() - leaveAsked > 2500) { leaveAsked = performance.now(); toast('You’re the host: leaving ends it for everyone. Tap again to go'); return; }
+  goHome();
+}
+/** Back to your own view: the game is over, or you left. */
+function specEnd() {
+  document.body.classList.remove('spectating');
+  if (!spec && !specView.on) return;
+  const had = spec?.biome;
+  specView.stop();
+  spec = null;
+  if (had && cur) { setBiome(cur.biome, true); focus.x = bird.root.position.x; focus.y = cur.y; } // no sweep across the world back to your ledge
+}
+/** Somebody who is out is watching lane w (-1: nobody). */
+function watchHeard(k, w) {
+  const pk = run.pack;
+  pk.watch ??= Array(pk.n).fill(-1);
+  const was = pk.watch[k];
+  pk.watch[k] = w;
+  if (w === pk.me && was !== w && !pk.mine && !pk.final) toast(`👀 ${packName(k)} is watching you`);
+  packNews();
+}
+/** Every frame: the bird you watch, and the bar. Duels: a line to say you're out and watching. */
+function specFrame(dt) {
+  const duelOut = !!duo?.far && !!duo.out[duo.me] && document.body.dataset.screen === 'play' && !replay;
+  if (duelOut !== document.body.classList.contains('duelwatch')) document.body.classList.toggle('duelwatch', duelOut);
+  if (duelOut) { const left = duo.out.filter((o) => !o).length; specBar.paint('You’re out', SIDES[duo.me].color, `${left} ${left === 1 ? 'bird' : 'birds'} left · cheer them on`, false); }
+  if (!spec) return;
+  const pk = spec.pk, now = performance.now();
+  if (run?.pack !== pk || pk.final) { specEnd(); return; }
+  if (now < spec.from || document.body.dataset.screen !== 'play') return;
+  if (!document.body.classList.contains('spectating')) {
+    document.body.classList.add('spectating');
+    if ((store.seen.spectate ?? 0) < 2) { store.seen.spectate = (store.seen.spectate ?? 0) + 1; save(); toast('Tap the screen or the arrows to watch someone else'); }
+  }
+  let k = spec.k;
+  if (k >= 0 && pk.line[k].out) { // they're out too: see them go, then on to somebody still running
+    spec.lostAt ||= now;
+    if (now - spec.lostAt > 2400) { const n = stepTarget(pk.line, pk.me, k, 1); if (n >= 0) toast(`${packName(k)} is out! Watching ${packName(n)}`); if (n >= 0) specWatch(n); else spec.k = -1; k = n; }
+  }
+  if (k < 0) { k = firstTarget(pk.line, pk.me); if (k >= 0) specWatch(k); }
+  if (k < 0) { specBar.paint('Everyone’s out', '#8a8196', 'The result is on its way', false); return; }
+  const rate = pk.line.some((b, j) => !b.out && !pk.bots.has(j)) ? 1 : 4, vt = pk.vt + (Math.min(1000, now - pk.at) / 1000) * rate;
+  const i = pk.bots.has(k) ? pk.line[k].score : Math.max(pk.on[k] ?? 0, ghosts.ledgeOf(k) ?? 0);
+  const r = spec.r = specView.frame({ k, bird: lastInfo?.birds?.[k] ?? 'hen', i, got: ghosts.goFor(k, { i, now, vt }), dt, time });
+  if ((r.cut || r.world) && specView.biome && specView.biome !== spec.biome) { const first = !spec.biome; spec.biome = specView.biome; setBiome(spec.biome, first); }
+  if (r.world && !calm.matches) sound.goal?.();
+  const b = pk.line[k], eyes = watchersOf(pk.watch, pk.line, k).length, list = watchable(pk.line, pk.me);
+  specBar.paint(packName(k), SIDES[k].color, `${b.score} ${b.score === 1 ? 'jump' : 'jumps'}${b.golds ? ` · ★${b.golds}` : ''}${b.out ? ' · out' : ''}${eyes > 1 ? ` · 👀${eyes}` : ''}`, list.length > 1 || (list.length === 1 && list[0] !== k));
+}
+/** The camera on the bird you watch, in place of your own. False: not spectating. */
+function specCamera(dt) {
+  const r = spec?.r;
+  if (!r || !specView.on) return false;
+  want.set(r.x + 0.2 + r.ahead, r.ground + 0.55 + (r.phase === 'hop' ? (r.y - r.ground) * 0.35 : 0) - (r.phase === 'fall' ? 1.2 : 0), 0);
+  if (r.phase === 'run') want.x = Math.min(want.x, r.edgeX + 1.8);
+  if (r.cut) { focus.copy(want); zoom = r.z; }
+  focus.x = damp(focus.x, want.x, r.phase === 'run' ? 9 : 6, dt);
+  focus.y = damp(focus.y, want.y, 5, dt);
+  focus.z = damp(focus.z, 0, 5, dt);
+  zoom = damp(zoom, r.z, 5, dt);
+  VIEW.lerp(VIEW_PLAY, 1 - Math.exp(-7 * dt)).normalize();
+  if (fov !== 30) { fov = 30; camera.fov = 30; camera.updateProjectionMatrix(); }
+  const dist = 24.5 * zoom * (camera.aspect > 1 ? 0.9 : Math.max(1, 0.5 / camera.aspect));
+  camera.position.copy(focus).addScaledVector(VIEW, dist);
+  eye.copy(camera.position);
+  camera.lookAt(focus);
+  sun.position.set(focus.x - 6, focus.y + 15, focus.z - 5);
+  sun.target.position.copy(focus);
+  return true;
 }
 
 /* ---------- Nest: bank it or risk it ---------- */
@@ -4590,8 +4893,7 @@ function step(dt, now, gap) {
   }
   if (L.wind && !['over', 'hop', 'voyage'].includes(state) && Math.random() < dt * 9) fx.gust(bird.root.position.x + 2, cur.y, Math.sign(L.wind));
 
-  if (run.race?.outlast && !run.race.mine && ['ready', 'settle', 'rewind'].includes(state)) { endRun(); return; } // they fell: you win as soon as you're standing
-  if (run.pack?.final && !run.pack.mine && ['ready', 'settle', 'rewind'].includes(state)) { endRun(); return; } // Endless online: the same
+  if (run.pack?.final && !run.pack.mine && ['ready', 'settle', 'rewind'].includes(state)) { endRun(); return; } // Endless online and the races: it was won, so it ends as soon as you're standing
   if (state === 'ready') {
     const onHome = document.body.dataset.screen === 'home';
     poseBird(dt, 'idle');
@@ -4630,6 +4932,7 @@ function step(dt, now, gap) {
     }
     roundLoop(path.arc[n], n);
     flight(path.air[n]);
+    hang(path.air[n], s);
     aim(n);
     if (loopA) { if (stepDist > 0.75) { stepDist = 0; sound.step(speed, true); } }
     else if (stepDist > (big ? 1.1 : 0.75) && !flying) {
@@ -4655,7 +4958,7 @@ function step(dt, now, gap) {
       coached = true; // shown early: people take about a quarter of a second to react
       banner('Let go!', 'go');
     }
-    if (s > L.edge + (flying && L.net != null ? 1.3 : 0)) beginFall(speed, 'held');
+    if (s > L.edge + (flying && L.net != null ? 1.3 : flying && L.zip ? 0.8 : 0)) beginFall(speed, 'held'); // off a net, or the zipline's end
   } else if (state === 'skid') {
     const v = skid.v[Math.min(skid.v.length - 1, Math.floor(skidAt))];
     const near = Math.min(Math.abs(stop - L.edge), Math.abs(stop - L.cliff), L.gap ? Math.abs(stop - L.gap.a) : 9, L.gap ? Math.abs(stop - L.gap.b) : 9);
@@ -4690,7 +4993,7 @@ function step(dt, now, gap) {
         return;
       }
     }
-    if (L.spring != null && !flapping) {
+    if ((L.spring != null || L.hops) && !flapping) {
       flight(skid.air[n]);
       if (flying) {
         screech(0);
@@ -4714,7 +5017,7 @@ function step(dt, now, gap) {
         flying = false;
         airY = flip = 0;
         bird.root.rotation.z = 0;
-        if (birdS <= L.edge) { thump(1); impact = 0.16; }
+        if (birdS <= L.edge) { thump(skid.drop ? 0.6 : 1); impact = 0.16; } // a drop off the zipline lands in a roll
       }
       poseBird(dt, 'slam');
       return;
@@ -5105,6 +5408,7 @@ function updateCamera(dt) {
   zeroT = Math.max(0, zeroT - dt);
   if (replay) { filmCamera(dt); return; }
   if (duo?.film) { duelCamera(dt); return; }
+  if (spec?.r && specCamera(dt)) return; // out of Endless online: watching somebody else
   const landing = state === 'hop' && hop.glide, filming = state === 'voyage' || landing || !!rest;
   // Framed for the new ledge already on the way down to it.
   const L = (landing || (state === 'voyage' && voyage.u > 0.5)) && next ? next.ledge : cur.ledge;
@@ -5254,6 +5558,7 @@ function frame(now) {
   fx.lay(cur, layAt);
   next?.update(dt, time);
   ghostFrame(dt); // Endless online: the others on your ledge
+  specFrame(dt); // out of an online game: watching the rest
   for (const o of old) { o.t -= dt; o.l.update(dt, time); if (o.t <= 0) o.l.dispose(); }
   old = old.filter((o) => o.t > 0);
   floatPrize(cur, dt);
@@ -5271,7 +5576,7 @@ function frame(now) {
   target.visible &&= state === 'run';
   updateCamera(dt);
   dimLights(dt);
-  if (state !== 'voyage' && !(state === 'hop' && hop.glide)) groundY = damp(groundY, cur.y, 5, dt);
+  if (state !== 'voyage' && !(state === 'hop' && hop.glide)) groundY = damp(groundY, spec?.r && specView.on ? spec.r.ground : cur.y, 5, dt); // spectating: the sea under their ledge
   updateSky(dt, groundY);
   clouds.update(dt, focus.x, groundY);
   sea.update(dt, time, focus.x, focus.z, groundY + SEA_LEVEL);
@@ -5308,6 +5613,8 @@ if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.Ca
 window.__cluck = {
   cloud, friendsUI, chatLane,
   get replay() { return replay && { ...replay, photo: null }; },
+  /** The run's best slide (highlight.js), and whether it is playing. */
+  get slides() { const b = slides.best; return { best: b && { ...b, photo: !!b.photo }, was: slides.was, record: slides.record, playing: !!aside }; },
   get duo() { return duo; },
   get clip() { return filmBlob && { size: filmBlob.size, type: filmBlob.type }; },
   get marks() { return marks.map((m) => m.cm); },
@@ -5325,6 +5632,9 @@ window.__cluck = {
   get bird() { return bird.id; },
   get room() { return room; },
   get talk() { return talk.state; },
+  /** Spectating once you're out: whose run, which ledge, what their bird is doing; and the room's chat log. */
+  get spec() { return spec && { k: spec.k, on: specView.on, i: specView.i, phase: spec.r?.phase ?? null, x: spec.r?.x ?? null, watch: spec.pk.watch?.slice() ?? null, shown: document.body.classList.contains('spectating') }; },
+  get chat() { return { log: chatLog.list.map((e) => [e.k, e.what, e.kind]), room: roomChat(), lane: chatLane(), you: lobbyYou }; },
   get plan() { return duoPlan; },
   openOnline,
   playCourse, startDuo, startPass, build, courses: COURSES, courseHash,
