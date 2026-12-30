@@ -10,7 +10,7 @@ import { makeBird, makeFox, FLOCK, birdById } from './birds.js';
 import { makePrize, makeTrap, makePack } from './prizes.js';
 import { makeFx } from './fx.js';
 import { MODES, RUSH, NEST, nestExtra, leapFor, nextGoal, goalsDone, grace, biteReach, dodgeTime, trickFor, PAY, POWERS, NAP, AWAY, lateBy, MAX_FEATHERS, BAIT, hasBait, PRIZES, prizeFor, SLOW_PACE, SHOWER, START_JET, rushGold, RUSH_PRIZES, rushPrizeFor, hasFuse, FUSE, landCorn, oldPoints, nestCorn, trickCorn } from './rules.js';
-import { sound, screech, initAudio, wakeAudio, sleepAudio, setAudio, setHeat, setPace, setTune, tickMusic, duck, hushFor, playBytes } from './audio.js';
+import { sound, screech, initAudio, wakeAudio, sleepAudio, setAudio, setHeat, setPace, setTune, tickMusic, duck, hushFor, playBytes, micHush } from './audio.js';
 import { store, save } from './store.js';
 import { isEmote, mine, addMine, dropMine, openPicker, closePicker } from './emotes.js';
 import { unitOf, scoreText } from './dares.js';
@@ -25,10 +25,13 @@ import { makeDuo, makeFlag, laneZ, SIDES, DUO_FLOORS, DUO_WINS, floorName, floor
 import { setupOf, bindSetup, describe, podiumHtml, lobbyHtml } from './lobby.js';
 import { gameOf, knownKo, koStandings, lastStanding, stampedeChampion, stampedeStandings, knownHearts, AIR_TIPS, AIRBORNE, HEARTS, HERD_WORLD } from './duo.js';
 import { blurb, summary, turnsPicks } from './lobby.js';
+import { botPlan, dealBot, botNext, bandTempo, BAND, tempoOf } from './pack.js'; // computer birds dealt a ledge at a time, with the rubber band
+import { makeLocalRoom, rivalsOf, recordRivals, rivalLine, banter } from './local.js'; // the online games against the computer, offline
+import { standings } from './duo.js';
 import { botRun, botAt, freshBird, rankPack, packWinner, packWinners, leaderOf, toWin, readBird, causeOf, CAUSES, paceFor, packGameOf, isPackGame, GAMES as PACK_GAMES, passes, recapPack, ledgePrint } from './pack.js';
 import { makeGhosts, HOWS } from './ghosts.js';
 import { makeRoom, warmUp, readCode, parseJoin, joinHash } from './net.js';
-import { makeTalk } from './voice.js';
+import { makeTalk, readMark, makeMarks } from './voice.js';
 import { makeSpectator, makeSpecBar, firstTarget, stepTarget, watchable, watchersOf, readWatch } from './spectate.js'; // watching the rest once you're out
 import { PHRASES, phraseOf, readPhrase, makeChatLog, GAP_MS as SAY_GAP } from './phrases.js'; // quick phrases and the room's chat log
 import { makeRng, hashString } from './rng.js';
@@ -2975,7 +2978,7 @@ for (const b of document.querySelectorAll('#p-list [data-play]')) {
   });
 }
 click('p-back', () => { inviting = null; showPlace(null); });
-click('p-go', () => { if (place === 'pass') startPass(setupOf(store).seats); else if (place === 'duel' || place === 'robot') startDuo(place === 'robot'); });
+click('p-go', () => { if (place === 'pass') startPass(setupOf(store).seats); else if (place === 'robot') startComputer(); else if (place === 'duel') startDuo(false); });
 /** Other birds for the other players: yours if you have them. */
 const crew = (n) => { const all = [store.bird]; for (const id of ['hen', 'penguin', 'duck', 'flamingo', 'hen', 'penguin']) if (all.length < 4 && !(all.length === 1 && id === 'hen') && !all.includes(id)) all.push(id); return all.slice(0, n); };
 /** The game, how long a match is and which floors, chosen once on Together, kept for next time. */
@@ -2992,7 +2995,7 @@ function startDuo(robot, far = null, seats = 2) { // seats: more birds on this o
   finish.forget();
   if (!far || !duoPlan?.round) duelClip = null; // a new match: no replay of the last one
   duck(1);
-  if (!far) { const s = setupOf(store), seed = newSeed(); duoPlan = { round: 0, floor: firstFloor(seed, s.mix), seed, decider: false, to: s.to, mix: s.mix }; }
+  if (!far) { const s = setupOf(store), seed = newSeed(); duoPlan = { round: 0, floor: firstFloor(seed, s.mix), seed, decider: false, to: s.to, mix: s.mix, botRule: 2 }; }
   duoPlan.game = gameOf(far ? duoPlan.game : setupOf(store).game);
   if (!far && duoPlan.game === 'stampede' && duoPlan.mix !== 'crazy') duoPlan.floor = []; // a Stampede starts on plain grass, to get going
   if (robot && !far && (duoPlan.game === 'knockout' || duoPlan.game === 'stampede')) seats = 4; // against the computer: you and three computer birds
@@ -3112,7 +3115,7 @@ const REACT_NAMES = ['Laugh', 'Fire', 'Shock', 'Cool', 'Chicken', 'Angry'];
 const bubbles = SIDES.map(() => { const b = document.createElement('div'); b.className = 'bubble'; $('reacts').before(b); return b; });
 /** Your lane in the online game being played, or -1: not online, or not playing. */
 function chatLane() {
-  if (!room) return -1;
+  if (!room || room.local) return -1; // against the computer there is nobody to talk to
   if (document.body.dataset.screen !== 'play') return roomChat() ? myLane() : -1; // the room before and after a game
   return duo?.far ? duo.me : run?.pass?.net ? run.pass.net.me : run?.pack ? run.pack.me : -1;
 }
@@ -3218,6 +3221,7 @@ function moveBubbles(dt) {
     addHint.hidden = !!store.seen.emoAdd || (store.seen.emoHint ?? 0) > 3;
   }
   const inRoom = chat && roomChat();
+  if (chat) fitBar();
   if (inRoom !== document.body.classList.contains('roomchat')) { document.body.classList.toggle('roomchat', inRoom); if (!inRoom) { logBox.classList.remove('open'); closeSay(); } }
   if (!chat && sayBox.classList.contains('show')) closeSay();
   tags.forEach((t, k) => {
@@ -3285,9 +3289,11 @@ function reactButton(text, what, label, own) {
   for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => clearTimeout(timer));
   return b;
 }
+let barKey = ''; // what the bar was last fitted to (fitBar)
 function paintReacts(show = null) {
   const own = mine(REACTIONS);
   reactStrip.replaceChildren(...REACTIONS.map((r, i) => reactButton(r, i, REACT_NAMES[i], false)), ...own.map((e) => reactButton(e, e, `Your own ${e}. Hold to change`, true)));
+  barKey = ''; // one more or one less: fit them again
   const b = show && [...reactStrip.children].find((x) => x.textContent === show);
   b?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
@@ -3296,6 +3302,33 @@ addBtn.onclick = () => {
   openPicker({ pick: (e) => { if (!REACTIONS.includes(e)) addMine(e, REACTIONS); paintReacts(e); sendReact(REACTIONS.includes(e) ? REACTIONS.indexOf(e) : e); } });
 };
 paintReacts();
+/* The bar fits the screen on every phone, + and 💬 always in sight, nothing to scroll: every button the same size, worked
+   out from the room there is (iPhones draw emoji bigger than Android does, and the old bar scrolled the + off the edge).
+   When one row would make them too small to hit, they go in two. The mic keeps its corner. */
+const RX_GAP = 5, RX_MIN = 34, RX_MAX = 44;
+function fitBar() {
+  const bar = $('reacts'), b = document.body, m = reactStrip.children.length, n = m + 2; // 💬, the strip, +
+  const key = `${innerWidth}x${innerHeight}|${b.className}|${b.dataset.play}|${b.dataset.screen}|${m}|${talk.shown}`;
+  if (key === barKey) return;
+  barKey = key;
+  const mic = talk.shown ? $('talk').getBoundingClientRect() : null, bottom = innerHeight - (parseFloat(getComputedStyle(bar).bottom) || 0);
+  const below = mic?.width ? bottom - (mic.bottom + 9) : Infinity; // the height between the bar's foot and the mic's ring above it
+  const size = (pr, cols) => Math.min(RX_MAX, Math.floor((innerWidth - 8 - pr - RX_GAP * (cols - 1)) / cols));
+  const side = mic?.width ? Math.max(8, innerWidth - mic.left + 16) : 8;
+  const lay = (cols, rows) => { // the whole width, under the mic; or beside it: whichever gives bigger buttons
+    const under = Math.min(size(8, cols), Math.floor((below - 9 - (rows - 1) * RX_GAP) / rows)), beside = size(side, cols);
+    return under >= beside ? { pr: 8, s: under, rows, cols } : { pr: side, s: beside, rows, cols };
+  };
+  let f = lay(n, 1);
+  if (f.s < RX_MIN) f = lay(Math.ceil(m / 2) + 2, 2);
+  bar.style.setProperty('--rx', `${Math.max(26, f.s)}px`);
+  bar.style.setProperty('--rxg', `${RX_GAP}px`);
+  bar.style.setProperty('--cols', f.cols - 2);
+  bar.style.paddingRight = `${f.pr}px`;
+  bar.classList.toggle('two', f.rows === 2);
+  b.style.setProperty('--rxh', `${f.rows * Math.max(26, f.s) + (f.rows - 1) * RX_GAP + 9}px`); // what sits above the bar goes up with it
+}
+addEventListener('resize', () => { barKey = ''; });
 // Quick phrases: 💬 at the start of the bar opens the list; one tap sends one. They go as their number, ['q', 'p', i, lane]
 // (a string where an older game's duo.hear() wants a round number, so it ignores them), and the host passes them on.
 const sayBtn = Object.assign(document.createElement('button'), { className: 'rx-say', textContent: '💬' });
@@ -3330,8 +3363,11 @@ const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or T
  * ignores it). ko2: the Knockout rule where the worst still goes when some tie or fall (duo.js knockedOutAll). The host
  * plays it only when every phone in the room says so; otherwise everybody keeps to the old rule and they all still agree.
  * ghost: Endless online ghosts (the y messages). The host sends and passes them on only to phones that say so.
+ * band: computer birds in Endless and the races are dealt by the host a ledge at a time ('xt'), with the rubber band
+ * (pack.js bandTempo). bot2: duel computer birds on the gentler rubber band on the score (duo.js botAim rule 2). The host
+ * uses each only when every phone in the room says so, so an older phone still plays the same computer birds as the rest.
  */
-const CAN = ['ko2', 'ghost'];
+const CAN = ['ko2', 'ghost', 'band', 'bot2'];
 /** Who won games in this room, by name, so an end card can say "Series: You 2 · Ann 1". People only: computer birds change. */
 const series = { games: 0, wins: new Map() };
 let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, hostVer = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
@@ -3353,7 +3389,7 @@ function leaveRoom() {
   if (duo) { $('banner').className = ''; $('toast').classList.remove('show'); }
   seats = []; match = null; lastInfo = null; asked.clear();
   lobbyPeople = []; lobbyYou = null; chatLog.clear(); paintLog(); specEnd(); // the room's chat goes with it
-  talk.reset();
+  talk.reset(); recMarks.clear();
   dropInvites();
   if (!room) return;
   const r = room;
@@ -3396,6 +3432,37 @@ function hostRoom() {
   onlineCard(f ? `Inviting ${f.name}` : 'Invite friends', 'Making a room…', ['n-wait']);
   connect(null);
 }
+
+/**
+ * The computer (local.js): any game online has, for the number of birds set on Together, the other seats computer birds.
+ * It is the online game itself, hosted in a room with nobody else in it: no line is opened, nothing is sent.
+ */
+function startComputer() {
+  goHome();
+  tally = [0, 0]; series.games = 0; series.wins.clear();
+  asked.clear();
+  inviting = null; duoPlan = null; match = null; lastInfo = null; hostName = null; hostVer = null;
+  onlineKind = 'duel';
+  const set = setupOf(store);
+  room = makeLocalRoom(set.seats);
+  seats = [{ who: '', slot: 0, bird: store.bird, name: myName(), ver: PROTOCOL, can: CAN }];
+  hostMatch(true, true);
+  localHello();
+}
+/** A local match has begun: who you are up against, one with a score to settle, and a word from one of them. */
+function localHello() {
+  const bots = seats.filter((s) => s.bot).map((s) => ({ k: s.slot, bird: s.bird, name: s.name })), r = room;
+  const line = rivalLine(rivalsOf(store), bots), k = bots[Math.floor(Math.random() * bots.length)]?.k, says = banter('start', Math.random());
+  setTimeout(() => { if (room === r && document.body.dataset.screen === 'play') { if (line) toast(line); if (k != null && says != null) say(k, says); } }, 2600);
+}
+/** A local match is over: remember how you did against each computer bird. places: { lane: place }, 1 first. */
+function localDone(places) {
+  if (!room?.local) return;
+  const bots = seats.filter((s) => s.bot).map((s) => ({ k: s.slot, bird: s.bird }));
+  store.rivals = recordRivals(rivalsOf(store), 0, places, bots);
+  save();
+}
+const placesOf = (rows) => Object.fromEntries(rows.filter((r) => r.place > 0).map((r) => [r.k, r.place]));
 
 /* ---------- live invites: the host asks friends into the same room, one tap each ---------- */
 
@@ -3649,7 +3716,7 @@ function fromFriend(m, who) {
     const birds = each(i.birds, (b, k) => (FLOCK.some((q) => q.id === b) ? b : k === 0 ? theirBird : k === you ? store.bird : 'hen'));
     const names = each(i.names, (s, k) => cleanName(s) ?? (k === 0 ? hostName : null) ?? SIDES[k].name);
     const known = knownFloor(floor);
-    duoPlan = { seed, round, floor: known ? floor : [], decider: !!decider, to, mix, game: gameOf(i.game), koRule: i.koRule === 2 ? 2 : 1 }; // an older host says no game (Classic), and no Knockout rule (the old one)
+    duoPlan = { seed, round, floor: known ? floor : [], decider: !!decider, to, mix, game: gameOf(i.game), koRule: i.koRule === 2 ? 2 : 1, botRule: i.botRule === 2 ? 2 : 1 }; // an older host says no game (Classic), no Knockout rule and no computer birds' rule (the old ones)
     const L = known && duoLedge(), sh = Array.isArray(i.shape) ? i.shape : null; // an older host sends no shape: the edge has to do
     if (!known || Math.abs(L.edge - edge) > 0.01 || (sh && (Math.abs(L.cliff - sh[0]) > 0.01 || L.world !== sh[1]))) { room.send('v'); endVersions(); return; }
     const bots = (Array.isArray(i.bots) ? i.bots : []).filter((k, j, a) => Number.isInteger(k) && k > 0 && k < n && k !== you && a.indexOf(k) === j); // an older host has none
@@ -3705,6 +3772,11 @@ function fromFriend(m, who) {
     const s = room.host ? seatOf(who) : null, k = room.host ? s?.slot : Number.isInteger(x[5]) ? x[5] : -1;
     if (!Number.isInteger(k) || k < 0 || k >= MAX_PLAYERS || k === myLane() || s?.gone) return;
     if (talk.hear(k, x[0], x[1], x[2], x[3], x[4]) && room.host) room.sendExcept(who, 'vc', x[0], x[1], x[2], x[3], x[4], k); // new and good: on to the others
+  } else if (kind === 'vm') { // somebody started or stopped recording: ['m', 1 or 0, lane]. Shows a 🎙️ by them (voice.js)
+    const r = readMark(x), k = room.host ? seatOf(who)?.slot : r?.lane;
+    if (!r || !Number.isInteger(k) || k < 0 || k >= MAX_PLAYERS || k === myLane()) return;
+    const changed = recMarks.set(k, r.on);
+    if (room.host && (changed || (r.on && performance.now() - recAt[k] > 500))) { recAt[k] = performance.now(); room.sendExcept(who, 'vm', 'm', r.on ? 1 : 0, k); }
   } else if (kind === 'q') { // a quick phrase: ['p', its number, lane]. Only a number in the fixed list ever shows (phrases.js)
     const i = readPhrase(x), k = room.host ? seatOf(who)?.slot : Number.isInteger(x[2]) ? x[2] : -1;
     if (i == null || !Number.isInteger(k) || k < 0 || k >= MAX_PLAYERS || k === myLane() || performance.now() - heardSay[k] < SAY_GAP * 0.8) return;
@@ -3732,19 +3804,49 @@ const talk = makeTalk({
   speak(k) {
     speaking = k;
     const el = $('speaker');
-    if (k != null) { el.textContent = `🔊 ${speakerName(k)}`; logChat(k, '🔊 said something', 'voice'); }
+    if (k != null) { el.textContent = `🔊 ${speakerName(k)}`; logChat(k, '🔊 said something', 'voice'); recMarks.set(k, false); } // their clip is here: done recording
     el.classList.toggle('show', k != null);
   },
-  pip: (kind) => sound.pip(kind), duck: hushFor, wake: () => wakeAudio(), fallback: (bytes) => playBytes(bytes),
+  pip: (kind) => { sound.pip(kind); if (kind === 'start') buzz('light'); }, duck: hushFor, // a little tap in the hand as the mic opens wake: () => wakeAudio(), fallback: (bytes) => playBytes(bytes),
+  hushMic: micHush, mark: (on) => room?.send('vm', 'm', on ? 1 : 0, myLane()),
 });
+/* Who is recording: a softly pulsing 🎙️ over their bird (the one you watch, when spectating), or by their name in the room
+   before and after a game, from 'vm'. It goes when they let go, when their clip comes in, or after 10 seconds by itself. */
+const recMarks = makeMarks({ lanes: MAX_PLAYERS }), recAt = [0, 0, 0, 0], markRange = document.createRange();
+const micMarks = SIDES.slice(0, MAX_PLAYERS).map(() => { const m = document.createElement('div'); m.className = 'micmark'; m.textContent = '🎙️'; $('reacts').before(m); return m; });
+function moveMics() {
+  const me = chatLane(), n = chatN();
+  micMarks.forEach((m, k) => {
+    const on = me >= 0 && k !== me && k < n && recMarks.on(k);
+    if (on !== m.classList.contains('show')) { m.classList.toggle('show', on); if (on) { const who = speakerName(k); m.dataset.name = who; m.setAttribute('aria-label', `${who} is recording`); } }
+    if (!on) return;
+    const root = chatBird(k), seen = !!root?.visible, row = !seen ? roomRow(k) : null, rr = row?.getBoundingClientRect();
+    const chip = !seen && !rr?.width && run?.pack ? $('pack').children[k] : null, cr = chip?.getBoundingClientRect();
+    m.classList.toggle('row', !!rr?.width || !!cr?.width);
+    m.classList.toggle('top', !seen && !rr?.width && !cr?.width);
+    if (rr?.width) { // in the room: just after their name in the list
+      const span = row.querySelector('span'), t = span ? (markRange.selectNodeContents(span), markRange.getBoundingClientRect()) : null;
+      m.style.left = `${Math.round(Math.min(rr.right - 20, (t?.width ? t.right : rr.left + 60) + 22))}px`;
+      m.style.top = `${Math.round(rr.top + rr.height / 2)}px`;
+      return;
+    }
+    if (cr?.width) { m.style.left = `${Math.round(Math.min(innerWidth - 16, cr.right - 6))}px`; m.style.top = `${Math.round(Math.max(16, cr.top - 8))}px`; return; } // Endless and races: perched on the corner of their chip
+    if (!seen) { m.style.left = `${Math.max(40, Math.min(innerWidth - 40, ((k + 0.5) / n) * innerWidth))}px`; m.style.top = ''; return; } // else up top, with their name
+    _v.copy(root.position); _v.y += 1.2; _v.project(camera); // by their head, a little to the side of where a reaction shows
+    m.style.left = `${Math.max(30, Math.min(innerWidth - 30, (_v.x * 0.5 + 0.5) * innerWidth + 30))}px`;
+    const barTop = document.body.classList.contains('chat') ? $('reacts').getBoundingClientRect().top : innerHeight; // never over the bar's buttons
+    m.style.top = `${Math.max(84, Math.min(barTop - 4, (-_v.y * 0.5 + 0.5) * innerHeight))}px`;
+  });
+}
 /** Every frame: the mic only on the play screen of an online game, and who is talking, over their bird where there is one. */
 function moveTalk() {
-  const on = !!room?.up && ((document.body.dataset.screen === 'play' && !replay && !document.body.classList.contains('film') && !!(duo?.far || run?.pass?.net || run?.pack)) || roomChat()); // and in the room, before and after
+  const on = !!room?.up && !room.local && ((document.body.dataset.screen === 'play' && !replay && !document.body.classList.contains('film') && !!(duo?.far || run?.pass?.net || run?.pack)) || roomChat()); // and in the room, before and after
   if (on !== talk.shown) {
     let teach = false;
     if (on && talkRoom !== room) { talkRoom = room; teach = !store.talked && (store.talkHints ?? 0) < 2; if (teach) { store.talkHints = (store.talkHints ?? 0) + 1; save(); } } // the first couple of online games
     talk.show(on, teach);
   }
+  moveMics();
   if (speaking == null) return;
   const el = $('speaker'), root = duo?.far && document.body.dataset.screen === 'play' ? duo.birds[speaking]?.root : null;
   el.classList.toggle('over', !!root?.visible);
@@ -3757,7 +3859,7 @@ function moveTalk() {
 function sendPlan(s, wins, out, ko = duo?.ko ?? [], hp = duo?.hp ?? null) {
   const p = duoPlan, bots = seats.filter((q) => q.bot).map((q) => q.slot);
   room.sendTo(s.who, 's', p.seed, p.round, p.floor, wins[0], wins[1] ?? 0, p.decider, duoLedge().edge,
-    { n: match.n, you: s.slot, to: p.to, mix: p.mix, game: p.game, koRule: p.koRule ?? 1, ko: ko.map((o) => [o.k, o.round]), wins, out, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots, shape: [duoLedge().cliff, duoLedge().world], ...(hp ? { hp } : {}) });
+    { n: match.n, you: s.slot, to: p.to, mix: p.mix, game: p.game, koRule: p.koRule ?? 1, botRule: p.botRule ?? 1, ko: ko.map((o) => [o.k, o.round]), wins, out, birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots, shape: [duoLedge().cliff, duoLedge().world], ...(hp ? { hp } : {}) });
 }
 /** The phone that invited says what is played. fresh: a new match, with everybody who is still here. */
 function hostMatch(fresh, fill = false) {
@@ -3774,6 +3876,7 @@ function hostMatch(fresh, fill = false) {
     duoPlan = { round: 0, floor: set.game === 'stampede' && set.mix !== 'crazy' ? [] : firstFloor(seed, set.mix), seed, decider: false, to: set.to, mix: set.mix };
     duoPlan.game = set.game;
     duoPlan.koRule = seats.every((s) => s.slot === 0 || s.bot || s.can?.includes('ko2')) ? 2 : 1; // the new Knockout rule only if every phone knows it
+    duoPlan.botRule = seats.every((s) => s.slot === 0 || s.bot || s.can?.includes('bot2')) ? 2 : 1; // and the computer birds' rubber band
   }
   if (!match) return;
   if (duoPlan.game === 'turns') { if (fresh) hostTurns(); return; } // Turns: no rounds to restart, just the courses
@@ -3809,10 +3912,15 @@ function farOver(champion, wins) {
   const people = (lastInfo?.n ?? n) - (lastInfo?.bots?.length ?? 0), pay = people < 2 ? 0 : won ? 10 : 3; // you and computer birds only: as Duel the computer
   store.corn += pay;
   const again = () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked.add(myLane()); room.send('a', myLane()); rematch(); };
+  if (room?.local) { const ko = duo?.ko ?? lastInfo?.ko ?? []; localDone(placesOf(duoPlan?.game === 'stampede' ? stampedeStandings(champion, wins, ko, n) : duoPlan?.game === 'knockout' ? koStandings(champion, ko, n) : standings(wins, out))); } // against the computer: rivals remember
   if (duoPlan?.game === 'stampede') { // the winner, then by points and how long each lasted
     const ko = duo?.ko ?? lastInfo?.ko ?? [], names = Array.from({ length: n }, (_, k) => nameOf(k)), mine = ko.find((o) => o.k === me);
     if (match) { match.ko = [...ko]; match.hp = duo ? [...duo.hp] : match.hp; }
-    const at = mine ? `You lasted ${mine.round} ${mine.round === 1 ? 'ledge' : 'ledges'}.` : `Ledge ${(duoPlan.round ?? 0) + 1}, still standing.`;
+    let at = mine ? `You lasted ${mine.round} ${mine.round === 1 ? 'ledge' : 'ledges'}.` : `Ledge ${(duoPlan.round ?? 0) + 1}, still standing.`;
+    if (room?.local) { // against the computer it keeps your best, as it always has
+      const cleared = mine ? mine.round : (duoPlan.round ?? 0) + 1, best = store.herdBest ?? 0;
+      if (cleared > best) { store.herdBest = cleared; save(); at += best ? ' New best!' : ' Your first best. Beat it!'; } else at += ` Your best: ${best} ledges.`;
+    }
     finishParty(won ? 'You win!' : n === 2 ? 'They win!' : `${names[champion]} wins!`, `${won ? 'Last bird standing!' : at}${tally[0] + tally[1] > 1 ? ` Matches: you ${tally[0]}, ${n === 2 ? 'them' : 'the others'} ${tally[1]}.` : ''}`, podiumHtml(wins, names, [], me, stampedeStandings(champion, wins, ko, n)), [], again, pay);
     return;
   }
@@ -3834,7 +3942,7 @@ function farOver(champion, wins) {
 function rematch() {
   if (room?.host && asked.has(0)) {
     const here = seats.filter((s) => s.slot > 0 && !s.gone && room.isUp(s.who));
-    if ((here.length || seats.some((s) => s.bot)) && here.every((s) => asked.has(s.slot))) { hostMatch(true); return; }
+    if ((here.length || seats.some((s) => s.bot)) && here.every((s) => asked.has(s.slot))) { hostMatch(true); if (room.local) localHello(); return; }
   }
   if (document.body.dataset.screen !== 'over') return;
   const me = myLane(), keen = [...asked].filter((k) => k !== me), many = (lastInfo?.n ?? 2) > 2;
@@ -4045,6 +4153,7 @@ function nextTurn() {
   if (p.round < PASS_ROUNDS) { const wait = verdict === 'short' || verdict === 'fall' ? 900 : 0, from = run; go('over'); setTimeout(() => { if (run === from) passOn(p); }, wait); return; }
   const order = p.totals.map((cm, k) => ({ cm, k })).sort((a, b) => a.cm - b.cm), worst = order.at(-1).cm;
   const net = p.net, won = net && order[0].k === net.me;
+  if (net && room?.local) localDone(Object.fromEntries(order.map((o) => [o.k, 1 + order.filter((q) => q.cm < o.cm).length]))); // against the computer: rivals remember
   finishParty(net ? (won ? 'You win!' : `${pname(order[0].k)} wins!`) : `${SIDES[order[0].k].name} wins!`, 'Total from the edge. Lower is better.', `<div class="num" style="font-size:58px">${Math.round(order[0].cm)}</div><p>cm</p>`,
     order.map((o) => `<div><span>${escName(pname(o.k)[0] ?? '?')}</span><i style="--w:${Math.max(5, (o.cm / worst) * 100).toFixed(0)}%;--c:${SIDES[o.k].color}"></i><span>${Math.round(o.cm)} cm</span></div>`), net ? () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked.add(myLane()); room.send('a', myLane()); rematch(); } : () => startPass(p.n));
   if (net) { tally[won ? 0 : 1]++; rematch(); }
@@ -4197,7 +4306,8 @@ const packPrint = (seed, pace, mix) => ledgePrint(Array.from({ length: 4 }, (_, 
 /** The host: the plan, then everybody starts. */
 function hostPack() {
   const set = setupOf(store), game = packGameOf(set.game), pace = paceFor(game, set.pace), mix = FLOOR_MIXES[set.mix] ? set.mix : 'mix';
-  const info = { n: match.n, seed: duoPlan.seed, game, pace, mix, fp: packPrint(duoPlan.seed, pace, mix), birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots: seats.filter((q) => q.bot).map((q) => q.slot) };
+  const info = { n: match.n, seed: duoPlan.seed, game, pace, mix, fp: packPrint(duoPlan.seed, pace, mix), birds: seats.map((q) => q.bird), names: seats.map((q) => q.name), bots: seats.filter((q) => q.bot).map((q) => q.slot),
+    ...(seats.every((s) => s.slot === 0 || s.bot || s.can?.includes('band')) ? { bd: 1 } : {}) }; // bd: the host deals the computer birds, with the rubber band ('xt'); only if every phone knows how
   for (const s of seats.slice(1)) if (!s.bot && !s.away && !s.gone) room.sendTo(s.who, 'xp', { ...info, you: s.slot, ...(s.can?.includes('ghost') ? { gh: 1 } : {}) }); // gh: this host passes ghosts on
   startPack({ ...info, you: 0, gh: true });
 }
@@ -4211,7 +4321,7 @@ function packPlan(i) {
   if (hostVer != null && hostVer < PACK_GAMES[game].ver) return false; // an older host deals other Hard ledges, and no races
   if (typeof i.fp === 'string' && i.fp !== packPrint(i.seed, pace, mix)) return false; // we'd build other ledges: update first
   const each = (a, f) => Array.from({ length: n }, (_, k) => f(Array.isArray(a) ? a[k] : undefined, k));
-  startPack({ n, you, seed: i.seed, game, pace, mix, late: !!i.late, vt: Number.isFinite(i.vt) && i.vt > 0 ? i.vt : 0, gh: i.gh === 1,
+  startPack({ n, you, seed: i.seed, game, pace, mix, late: !!i.late, vt: Number.isFinite(i.vt) && i.vt > 0 ? i.vt : 0, gh: i.gh === 1, bd: i.bd === 1,
     birds: each(i.birds, (b, k) => (FLOCK.some((q) => q.id === b) ? b : k === you ? store.bird : 'hen')),
     names: each(i.names, (s, k) => cleanName(s) ?? (k === 0 ? hostName : null) ?? SIDES[k].name),
     bots: (Array.isArray(i.bots) ? i.bots : []).filter((k, j, a) => Number.isInteger(k) && k > 0 && k < n && k !== you && a.indexOf(k) === j) });
@@ -4230,8 +4340,8 @@ function startPack(i) {
   asked.clear();
   document.body.classList.remove('lost', 'far', 'picking');
   beginRun('race', { seed: i.seed, style: i.pace, mix }); // no kit: the same for everybody
-  const bots = new Set(i.bots), pk = run.pack = { n: i.n, me: i.you, seed: i.seed, pace: i.pace, game, mix, names: i.names, bots,
-    plans: Array.from({ length: i.n }, (_, k) => (bots.has(k) ? botRun(i.seed, k, i.pace) : null)),
+  const bots = new Set(i.bots), pk = run.pack = { n: i.n, me: i.you, seed: i.seed, pace: i.pace, game, mix, names: i.names, bots, band: !!i.bd,
+    plans: Array.from({ length: i.n }, (_, k) => (!bots.has(k) ? null : i.bd ? botPlan(i.seed, k, i.pace) : botRun(i.seed, k, i.pace))), // bd: dealt a ledge at a time (packDeal, 'xt')
     line: Array.from({ length: i.n }, () => freshBird()), stops: Array.from({ length: i.n }, () => ({})), shown: new Set(), ko: new Set(),
     vt: i.vt ?? 0, at: performance.now(), seq: 0, log: [], told: '', painted: '', lead: -1, leadAt: 0, mine: false, final: null, pay: 0, outbox: null,
     clocks: Array(i.n).fill(null), was: Array(i.n).fill(0), passAt: 0, // Rush race: everybody's clock, and the jumps last time, for "Ann passed you!"
@@ -4255,6 +4365,7 @@ function packTick(pk) {
   const now = performance.now(), dt = Math.min(1, (now - pk.at) / 1000);
   pk.at = now;
   pk.vt += dt * (pk.line.some((b, k) => !b.out && !pk.bots.has(k)) ? 1 : 4);
+  if (pk.band && room?.host) packDeal(pk);
   let changed = false;
   for (const k of pk.bots) {
     const b = pk.line[k];
@@ -4265,6 +4376,30 @@ function packTick(pk) {
     if (at.out && room?.host) { packOut(k, pk.plans[k].out, pk.plans[k].out.cause); return; }
   }
   if (changed) { packNews(); if (room?.host) packJudge(); else if (pk.mine) packCard(); }
+}
+/**
+ * The host: deal each computer bird its next ledge a moment before it starts it (BAND.lead seconds), at a tempo pulled by
+ * the jumps of the people still running (pack.js bandTempo), and tell every phone: ['xt', lane, ledge, tempo]. Every phone
+ * deals the same tempos in order, so they all have the same run, table and ghosts. Kept in the log for whoever comes back.
+ */
+function packDeal(pk) {
+  const people = pk.line.flatMap((b, k) => (!b.out && !pk.bots.has(k) ? [b.score] : []));
+  for (const k of pk.bots) {
+    const p = pk.plans[k];
+    for (let nx = botNext(p); nx && pk.vt >= nx.at - BAND.lead; nx = botNext(p)) {
+      const m = ['xt', k, nx.i, bandTempo(nx.i, people, pk.pace)];
+      dealBot(p, m[3]);
+      pk.log.push(m);
+      room.send(...m);
+    }
+  }
+}
+/** A guest: the host dealt computer bird k its ledge i at tempo f. In order only; one that comes early waits for the rest. */
+function packDealt(pk, k, i, f) {
+  if (!pk.band || !pk.bots.has(k) || !Number.isInteger(i) || i < 0 || i > 5000) return;
+  const p = pk.plans[k], wait = (pk.early ??= {})[k] ??= {};
+  wait[i] = tempoOf(f);
+  for (let nx = botNext(p); nx && wait[nx.i] != null; nx = botNext(p)) { const t = wait[nx.i]; delete wait[nx.i]; dealBot(p, t); }
 }
 /** Your run, as it goes: tell the others, only when something changed. From showScore. A Rush clock every couple of seconds. */
 function packTell() {
@@ -4375,7 +4510,8 @@ function packHeard(kind, x, who) {
     packKnocked(k);
     packNews();
     if (pk.mine) packCard();
-  } else if (kind === 'xw' && !host) packFinal(x[0], x[1]);
+  } else if (kind === 'xt' && !host) packDealt(pk, x[0], x[1], x[2]); // a computer bird's next ledge, from the host
+  else if (kind === 'xw' && !host) packFinal(x[0], x[1]);
 }
 /** The host: somebody is out. Everybody hears it, in this order. */
 function packOut(k, rec, cause) {
@@ -4422,6 +4558,11 @@ function packFinal(w, list) {
   if (!wins.includes(w)) wins.unshift(w); // the host's word stands
   pk.final = { w, wins };
   clearInterval(pk.timer);
+  if (room?.local) { // against the computer: rivals remember, and one of them has a word
+    localDone(placesOf(rankPack(pk.line, pk.game)));
+    const k = [...pk.bots][Math.floor(Math.random() * pk.bots.size)], says = banter('end', Math.random());
+    if (k != null && says != null) setTimeout(() => { if (run?.pack === pk) say(k, says); }, 900);
+  }
   const people = pk.n - pk.bots.size, place = rankPack(pk.line, pk.game).find((s) => s.k === pk.me)?.place ?? pk.n, won = wins.includes(pk.me), draw = wins.length > 1;
   pk.pay = people < 2 ? 0 : won ? (draw ? 5 : 10) : pk.n > 2 && place === 2 ? 5 : 3; // you and computer birds only: as a duel with the computer
   store.corn += pk.pay;
@@ -4510,7 +4651,7 @@ function packCard(full = false) {
 function packCatchUp(who) {
   const pk = run.pack, s = seatOf(who);
   if (!s) return;
-  room.sendTo(who, 'xp', { n: pk.n, you: s.slot, seed: pk.seed, game: pk.game, pace: pk.pace, mix: pk.mix, fp: packPrint(pk.seed, pk.pace, pk.mix), birds: seats.map((q) => q.bird), names: pk.names, bots: [...pk.bots], late: 1, vt: pk.vt });
+  room.sendTo(who, 'xp', { n: pk.n, you: s.slot, seed: pk.seed, game: pk.game, pace: pk.pace, mix: pk.mix, fp: packPrint(pk.seed, pk.pace, pk.mix), birds: seats.map((q) => q.bird), names: pk.names, bots: [...pk.bots], late: 1, vt: pk.vt, ...(pk.band ? { bd: 1 } : {}) });
   pk.line.forEach((b, k) => { if (k !== s.slot && !pk.bots.has(k) && !b.out) room.sendTo(who, 'xu', b.score, b.golds, b.best, b.score, k, pk.clocks[k]); });
   pk.stops.forEach((st, k) => { if (k !== s.slot) for (const [i, cm] of Object.entries(st).slice(-20)) room.sendTo(who, 'xs', +i, cm, k); });
   for (const m of pk.log) room.sendTo(who, ...m);
@@ -4629,7 +4770,7 @@ function specStep(dir) {
   if (n >= 0 && n !== spec.k) { sound.tap(); specWatch(n); }
 }
 function specLeave() {
-  if (room?.host && performance.now() - leaveAsked > 2500) { leaveAsked = performance.now(); toast('You’re the host: leaving ends it for everyone. Tap again to go'); return; }
+  if (room?.host && !room.local && performance.now() - leaveAsked > 2500) { leaveAsked = performance.now(); toast('You’re the host: leaving ends it for everyone. Tap again to go'); return; }
   goHome();
 }
 /** Back to your own view: the game is over, or you left. */
@@ -5632,6 +5773,8 @@ window.__cluck = {
   get bird() { return bird.id; },
   get room() { return room; },
   get talk() { return talk.state; },
+  get recMarks() { return recMarks.list(); },
+  fitBar() { barKey = ''; fitBar(); }, // the checks in tools/
   /** Spectating once you're out: whose run, which ledge, what their bird is doing; and the room's chat log. */
   get spec() { return spec && { k: spec.k, on: specView.on, i: specView.i, phase: spec.r?.phase ?? null, x: spec.r?.x ?? null, watch: spec.pk.watch?.slice() ?? null, shown: document.body.classList.contains('spectating') }; },
   get chat() { return { log: chatLog.list.map((e) => [e.k, e.what, e.kind]), room: roomChat(), lane: chatLane(), you: lobbyYou }; },

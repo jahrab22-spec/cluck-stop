@@ -284,6 +284,24 @@ export function knownKo(list, n = 4) {
 }
 /** How good a computer bird is, by lane: a little different each, so three of them never move as one. Smaller is steadier. */
 export const BOT_SKILL = [1, 1, 1.3, 0.8];
+/**
+ * When a computer bird lets go in a duel round, in ticks after GO. It means to stop close (or on the line), and is only as
+ * steady as the match makes it. From the seed, the round and the match score, so every phone plays it the same way.
+ * rule 1 (as it always was): the steadier the more the best person has won. rule 2, a gentle rubber band on the score: it
+ * starts a little looser than a person who plays every day, firms up as people win rounds, and when the computer birds are
+ * the ones ahead it wobbles a little more, so a match against the computer stays close without ever handing it over.
+ * A Stampede gets harder by itself, for computer birds too.
+ */
+export function botAim({ L, path, seed, round, b, wins, bots, rule = 1, bull = false, target = 0, stamp = false }) {
+  const r = makeRng(hashString(`${seed}/bot${round}/${b}`)).next, best = Math.max(0, ...wins.filter((_, k) => !bots.includes(k)));
+  const want = 0.1 + Math.abs(gauss(r)) * 0.32;
+  let steady = stamp ? 22 + 0.6 * Math.max(0, round - 15) : 34 - 7 * Math.min(3, best);
+  if (rule === 2 && !stamp) {
+    const theirs = Math.max(0, ...wins.filter((_, k) => bots.includes(k))), lead = theirs - best; // > 0: the computer birds are ahead
+    steady = 46 - 6 * Math.min(3, best) + (lead > 0 ? 8 * Math.min(2, lead) : 0);
+  }
+  return Math.max(60, ticksToReach(L, path, bull ? target + gauss(r) * 0.03 : L.edge - want) + gauss(r) * steady * BOT_SKILL[b] * TICKS_PER_MS);
+}
 /* ---------- Stampede: endless ledges, every bird on the same plank ---------- */
 /** Hearts each bird starts with. Fall, stop short or never let go: one less. A gold stop wins one back, up to this many. */
 export const HEARTS = 3;
@@ -408,11 +426,7 @@ export function makeDuo(g) {
     birds.forEach((b, k) => { b.root.visible = !out[k]; b.root.rotation.set(0, 0, 0); });
     if (g.cur().chili) g.cur().chili.visible = true;
     phase = 'wait'; clock = 0; rate = 1; said = 0; told = {}; runEarly = []; hotSaid = false;
-    if (bots.length) { aim = []; for (const b of bots) { // it means to stop close (or on the line), and is only as steady as you make it
-      const r = makeRng(hashString(`${g.plan().seed}/bot${round()}/${b}`)).next, best = Math.max(0, ...wins.filter((_, k) => !bots.includes(k)));
-      const want = 0.1 + Math.abs(gauss(r)) * 0.32, steady = stamp ? 22 + 0.6 * Math.max(0, round() - 15) : 34 - 7 * Math.min(3, best); // a Stampede gets harder by itself, for computer birds too
-      aim[b] = Math.max(60, ticksToReach(L(), path, bull ? target + gauss(r) * 0.03 : L().edge - want) + gauss(r) * steady * BOT_SKILL[b] * TICKS_PER_MS);
-    } }
+    if (bots.length) { aim = []; for (const b of bots) aim[b] = botAim({ L: L(), path, seed: g.plan().seed, round: round(), b, wins, bots, rule: g.plan().botRule ?? 1, bull, target, stamp }); }
     show();
   }
   function show() {

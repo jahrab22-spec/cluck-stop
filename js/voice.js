@@ -84,6 +84,46 @@ export function makeAssembler({ now = () => Date.now(), timeout = TALK.TIMEOUT, 
   return { take, sweep, get pending() { return open.size; } };
 }
 
+/**
+ * What the mic asks the phone for. Echo cancelling off: on Android it is what puts the phone into a voice call, where its
+ * own sound (the music) goes thin and mono and comes through with your voice. Nothing plays while you hold the mic anyway
+ * (the music is faded right out, and other people's clips wait), so there is nothing to cancel.
+ */
+export const MIC = { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true };
+
+/* "Somebody is recording": a 🎙️ over their bird (or by their name in the room) on everybody else's phone, from the moment
+   they start holding the mic until they let go. It travels as ['vm', 'm', 1 or 0, lane] (a string in the second place, so an
+   older game's duo.hear() ignores it), and the host passes it on with the sender's lane, like 'e' and 'vc'. A mark that never
+   hears its "stopped" (a lost message, a phone that went away) goes by itself after MARK_MS. */
+export const MARK_MS = 10000;
+/** A 'vm' message, after its kind: ['m', on, lane]. Returns { on, lane } (lane may be missing: the host knows who sent it), or null. */
+export function readMark(x) {
+  if (!Array.isArray(x) || x[0] !== 'm' || (x[1] !== 0 && x[1] !== 1)) return null;
+  const lane = x[2];
+  if (lane != null && (!Number.isInteger(lane) || lane < 0 || lane > 7)) return null;
+  return { on: x[1] === 1, lane: lane ?? null };
+}
+/** Who is recording right now, lane by lane. set() says whether that changed anything (the host passes on only changes). */
+export function makeMarks({ now = () => Date.now(), ms = MARK_MS, lanes = 4 } = {}) {
+  const at = new Array(lanes).fill(0); // when their mark went on, or 0
+  const sweep = (t = now()) => { for (let k = 0; k < lanes; k++) if (at[k] && t - at[k] > ms) at[k] = 0; };
+  return {
+    set(k, on) {
+      if (!Number.isInteger(k) || k < 0 || k >= lanes) return false;
+      const t = now();
+      sweep(t);
+      const was = !!at[k];
+      at[k] = on ? t : 0; // on again: the clock starts over
+      return was !== on;
+    },
+    on(k) { sweep(); return !!at[k]; },
+    /** The lanes with a mark showing. */
+    list() { sweep(); return at.map((t, k) => (t ? k : -1)).filter((k) => k >= 0); },
+    clear() { at.fill(0); },
+    sweep,
+  };
+}
+
 /* ---------- the browser side ---------- */
 
 /** A WAV of a few silent samples: played once inside a tap, it lets iOS play the voice element later without one. */
@@ -97,7 +137,9 @@ function silence() {
 
 /**
  * The mic button, the recorder and the speaker.
- * o: { button, hush, hint, send(id, i, count, mime, data), speak(lane | null), toast(text), pip(kind), duck(on), wake(), fallback(bytes, mime), store, save }
+ * o: { button, hush, hint, send(id, i, count, mime, data), speak(lane | null), toast(text), pip(kind), duck(on), wake(), fallback(bytes, mime), store, save,
+ *   hushMic(on): the music right out while the mic is open; mark(on): tell the others you are recording, or have stopped;
+ *   media, Recorder: stand-ins for navigator.mediaDevices and MediaRecorder (the tests) }
  * fallback: plays bytes some other way (Web Audio) when the voice element can't play that kind of sound; resolves to
  * { stop(), done: Promise } or null.
  */
@@ -105,10 +147,12 @@ export function makeTalk(o) {
   const { button, hush, hint } = o, box = button.parentElement;
   const parts = makeAssembler();
   const log = []; // for the checks in tools/: what was heard and played
-  let shown = false, denied = false, stream = null, rec = null, startAt = 0, down = null, away = false, sendAt = 0, asking = false, frame = 0;
+  let shown = false, denied = false, rec = null, startAt = 0, down = null, away = false, sendAt = -1e9, asking = false, frame = 0;
   let queue = [], playing = null, el = null, unlocked = false;
-  const supported = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined';
-  const mimeOf = () => MIMES.find((m) => { try { return MediaRecorder.isTypeSupported(m); } catch { return false; } }) ?? '';
+  const media = () => o.media ?? (typeof navigator !== 'undefined' ? navigator.mediaDevices : null);
+  const Rec = () => o.Recorder ?? (typeof MediaRecorder !== 'undefined' ? MediaRecorder : null);
+  const supported = () => !!media()?.getUserMedia && !!Rec();
+  const mimeOf = () => MIMES.find((m) => { try { return Rec().isTypeSupported(m); } catch { return false; } }) ?? '';
 
   /* ----- the speaker ----- */
   const player = () => {
@@ -129,7 +173,7 @@ export function makeTalk(o) {
 
   const muted = () => !!o.store.voiceMute;
   function next() {
-    if (playing || !queue.length) return;
+    if (playing || !queue.length || rec || asking) return; // not while you are talking yourself: it waits
     const clip = queue.shift();
     let url = null, timer = 0, over = false, stopOther = null;
     const end = (how) => {
@@ -176,8 +220,24 @@ export function makeTalk(o) {
     return r.fresh;
   }
 
-  /* ----- the mic ----- */
-  const release = () => { const s = stream; stream = null; s?.getTracks().forEach((t) => t.stop()); o.wake?.(); }; // the phone's mic light goes off
+  /* ----- the mic -----
+     Open only while you hold the button: asked for on the press, every track stopped the moment the recording is done (and
+     on every other way out: let go while the phone asks, slid off, an error, the screen going away, the app going to the
+     background). While it is open the music is right out (hushMic), and other people's clips wait their turn. */
+  const live = new Set(); // streams open right now: one, or none
+  let hushing = false;
+  const quiet = (on) => { if (on === hushing) return; hushing = on; o.hushMic?.(on); };
+  /** Shut a stream: the phone's mic light goes off. With nothing open or being asked for, the music comes back. */
+  const release = (s) => {
+    if (s) { live.delete(s); try { s.getTracks().forEach((t) => { try { t.stop(); } catch { /* gone */ } }); } catch { /* not a stream */ } }
+    settle();
+  };
+  function settle() {
+    if (asking || rec || live.size) return;
+    quiet(false);
+    o.wake?.();
+    setTimeout(next, 300); // anything that came in while you talked
+  }
   const paint = () => {
     box.classList.toggle('rec', !!rec);
     box.classList.toggle('away', !!rec && away);
@@ -204,26 +264,33 @@ export function makeTalk(o) {
     if (!supported()) { o.toast(location.protocol === 'http:' && !/^(localhost|127\.)/.test(location.hostname) ? 'Talking needs the game’s https site or the app' : 'This browser can’t record. Try Chrome or Safari'); return; }
     if (performance.now() - sendAt < TALK.GAP) return;
     asking = true;
+    quiet(true); // the music goes before the mic opens, so none of it is in the clip (or on the call line)
     const t0 = performance.now();
+    let s;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch (e) { asking = false; stream = null; refuse(e); return; }
+      s = await media().getUserMedia({ audio: { ...MIC } });
+    } catch (e) { asking = false; refuse(e); settle(); return; }
     asking = false;
+    live.add(s);
     if (denied) { denied = false; paint(); }
     if (!down || !shown) { // let go while the phone asked about the mic: now it's allowed, hold again to talk
-      release();
+      release(s);
       if (performance.now() - t0 > 600) o.toast('Mic ready. Hold to talk');
       return;
     }
-    const mime = mimeOf();
+    const mime = mimeOf(), R = Rec();
+    let r;
     try {
-      rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 16000 });
-    } catch { try { rec = new MediaRecorder(stream); } catch (e) { rec = null; release(); refuse(e); return; } }
-    const r = rec, bits = [];
+      r = new R(s, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 16000 });
+    } catch { try { r = new R(s); } catch (e) { release(s); refuse(e); return; } }
+    const bits = [];
+    r.s = s;
     r.ondataavailable = (e) => { if (e.data?.size) bits.push(e.data); };
+    r.onerror = () => { if (rec === r) finish(false); else { clearTimeout(r.guard); release(s); } };
     r.onstop = () => {
+      clearTimeout(r.guard);
       const ms = performance.now() - r.at, keep = r.keep;
-      release();
+      release(s);
       if (!keep) return;
       if (ms < TALK.MIN_MS) return;
       const type = (r.mimeType || mime || 'audio/webm').replace(/\s+/g, ''), blob = new Blob(bits, { type });
@@ -232,8 +299,10 @@ export function makeTalk(o) {
     };
     away = false;
     startAt = r.at = performance.now();
+    rec = r;
     o.pip('start');
-    try { r.start(); } catch (e) { rec = null; release(); refuse(e); return; }
+    try { r.start(); } catch (e) { rec = null; release(s); refuse(e); return; }
+    o.mark?.(true);
     r.cap = setTimeout(() => { if (rec === r) finish(true); }, TALK.MAX_MS);
     paint(); ring();
   }
@@ -243,14 +312,20 @@ export function makeTalk(o) {
     if (!r) return;
     rec = null;
     clearTimeout(r.cap);
+    o.mark?.(false);
     const long = performance.now() - r.at >= TALK.MIN_MS;
     r.keep = keep && long;
     if (keep && !long) o.toast('Hold the mic while you talk');
     else if (!keep && long) o.pip('cancel');
-    try { if (r.state !== 'inactive') r.stop(); else release(); } catch { release(); }
+    r.guard = setTimeout(() => release(r.s), 1500); // a recorder that never says it stopped still lets go of the mic
+    try { if (r.state !== 'inactive') r.stop(); else { clearTimeout(r.guard); release(r.s); } } catch { clearTimeout(r.guard); release(r.s); }
     if (r.keep) { sendAt = performance.now(); if (!o.store.talked) { o.store.talked = true; o.save(); } }
     paint(); ring();
   }
+  // The app goes to the background, or the page goes away: drop what was being said, and shut the mic.
+  const leave = () => { if (typeof document !== 'undefined' && document.hidden === false) return; down = null; finish(false); };
+  if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', leave);
+  addEventListener('pagehide', () => { down = null; finish(false); });
   function ship(bytes, mime) {
     if (!goodMime(mime)) mime = 'audio/webm';
     const id = newId(), list = chunkClip(toBase64(bytes));
@@ -314,6 +389,6 @@ export function makeTalk(o) {
     /** Out of the room: nothing more to say or hear. */
     reset() { this.show(false); queue = []; playing?.stop(); },
     get shown() { return shown; },
-    get state() { return { shown, recording: !!rec, mic: !!stream, denied, playing: playing?.clip.from ?? null, queue: queue.length, pending: parts.pending, muted: muted(), log: log.slice(-30) }; },
+    get state() { return { shown, recording: !!rec, asking, mic: live.size > 0, hushing, denied, playing: playing?.clip.from ?? null, queue: queue.length, pending: parts.pending, muted: muted(), log: log.slice(-30) }; },
   };
 }

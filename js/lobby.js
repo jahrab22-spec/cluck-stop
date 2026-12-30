@@ -8,21 +8,23 @@ export const DEFAULT_SETUP = { to: 3, mix: 'mix', seats: 2, game: 'classic' };
 const WORDS = new Set(['mix', 'game', 'pace']);
 /** Games that are online only, and not duel games: Turns, and Endless and the two races (pack.js). */
 const ONLINE_ONLY = new Set(['turns', 'endless', 'rush', 'last']);
+/** Where those room games are played: online, and against the computer (local.js runs the online game with nobody else in it). */
+export const ROOM_PLACES = new Set(['online', 'robot']);
 /** The races: Endless's engine with their own win rule (pack.js GAMES), for two to four. */
 export const RACE_GAMES = new Set(['rush', 'last']);
 /** Where Together plays: online, a duel on this phone, against the computer, or pass the phone. */
 export const PLACES = ['online', 'duel', 'robot', 'pass'];
-/** The game as played there: an online-only game is Classic anywhere else. */
-export const gameHere = (s, place) => (place !== 'online' && ONLINE_ONLY.has(s.game) ? 'classic' : s.game);
+/** The game as played there: a room game is Classic anywhere else (a duel on this phone, pass the phone). */
+export const gameHere = (s, place) => (!ROOM_PLACES.has(place) && ONLINE_ONLY.has(s.game) ? 'classic' : s.game);
 /** Which setup rows a place and a game use, so nobody is asked anything that doesn't count. */
 export function rowsFor(place, game) {
   const duel = place === 'online' || place === 'duel' || place === 'robot';
   return {
     game: duel,
-    seats: place === 'pass' || place === 'duel' || place === 'online', // the computer picks its own number
-    pace: place === 'online' && game === 'endless',
+    seats: true, // against the computer too: you pick how many birds, and computer birds fill the other seats
+    pace: ROOM_PLACES.has(place) && game === 'endless',
     to: duel && (game === 'classic' || game === 'bullseye'),
-    mix: (duel && Object.hasOwn(GAMES, game)) || (place === 'online' && (isPackGame(game) || game === 'turns')), // Turns: which courses
+    mix: (duel && Object.hasOwn(GAMES, game)) || (ROOM_PLACES.has(place) && (isPackGame(game) || game === 'turns')), // Turns: which courses
   };
 }
 /* Turns plays Close Call courses, so its "floors" pick which courses are dealt. Plain: grass and hills. Chaos: three or
@@ -43,17 +45,18 @@ export function turnsPicks(courses, mix, count, rand = Math.random, ok = () => t
 /** What a game is, in a line or two, so the difference between them is plain before you pick. */
 export function blurb(s, place) {
   const g = gameHere(s, place), robot = place === 'robot', first = `First to ${s.to} ${s.to === 1 ? 'win' : 'wins'}.`;
+  const cpu = s.seats > 2 ? ` You and ${s.seats - 1} computer birds.` : ' You and a computer bird.';
   if (place === 'pass') return 'One phone, three Close Call courses, one go each. Flags show where everyone stopped. Lowest total wins.';
   return {
     classic: `Everyone runs at once. Closest to the edge wins the round. ${first}`,
     bullseye: `A gold line on the plank, somewhere new each round. Closest to it wins, short or long. ${first}`,
-    knockout: `The worst bird each round is out. Last bird standing wins.${robot ? ' You and 3 computer birds.' : ''}`,
-    stampede: `Everyone on one plank at once, harder every ledge. 3 hearts each: fall and lose one, a gold wins one back.${robot ? ' You and 3 computer birds.' : ' Last bird standing wins.'}`,
+    knockout: `The worst bird each round is out. Last bird standing wins.`,
+    stampede: `Everyone on one plank at once, harder every ledge. 3 hearts each: fall and lose one, a gold wins one back.${robot ? '' : ' Last bird standing wins.'}`,
     turns: 'Three Close Call courses, one go at a time, and everyone watches every go. Lowest total wins.',
     endless: `Everyone’s own endless run, all at the same time. See everyone’s bird live. Last bird standing wins. ${{ easy: 'Easy: the fox waits.', hard: 'Hard: the fox goes for you.', rush: 'Rush: 60 seconds.' }[paceOf(s.pace)]}`,
     rush: 'Everyone’s own 60-second Rush on the same ledges, the others live as ghosts. Most jumps when every clock is out wins.',
     last: 'The same Hard ledges for everyone, at once, the others live as ghosts. Fall or get caught and you’re out. Last bird standing wins.',
-  }[g] + (place === 'online' && g === 'turns' && s.mix !== 'mix' ? ` ${TURN_LINES[s.mix] ?? ''}` : '');
+  }[g] + (ROOM_PLACES.has(place) && g === 'turns' && s.mix !== 'mix' ? ` ${TURN_LINES[s.mix] ?? ''}` : '') + (robot ? cpu : '');
 }
 const TURN_LINES = { plain: 'Gentle courses: grass and hills.', chaos: 'Busy courses: three things at once.', crazy: 'Wild courses: trampolines, nets, portals and loops.' };
 const NAMES = { turns: 'Turns', endless: 'Endless', rush: 'Rush race', last: 'Last bird' };
@@ -109,7 +112,7 @@ export function bindSetup(root, store, save, changed = () => {}, where = () => '
       const v = WORDS.has(row.dataset.set) ? b.dataset.v : Number(b.dataset.v), on = (row.dataset.set === 'pace' ? s.pace ?? 'easy' : s[row.dataset.set]) === v;
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', on);
-      if (b.dataset.only) b.hidden = b.dataset.only !== place; // online-only games are only offered online
+      if (b.dataset.only) b.hidden = !b.dataset.only.split(' ').includes(place); // room games: online, and against the computer
     }
     for (const row of rows) row.parentElement.hidden = !show[row.dataset.set]; // only the rows that count here, for this game
     const label = rows.find((r) => r.dataset.set === 'mix')?.previousElementSibling;

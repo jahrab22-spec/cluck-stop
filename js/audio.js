@@ -3,14 +3,17 @@ let ac = null, master, sfx, music, noise;
 let on = { sfx: true, music: true };
 let room = null, voices = {};
 let skidNode = null, nextBeat = 0, heat = 0, ducking = 1, hushed = 1; // hushed: a friend's voice is playing
+let micOpen = false, easeUntil = 0, musicTo = 0; // micOpen: you hold to talk, so the music is right out of the way. easeUntil: come back gently
 
 const midi = (n) => 440 * 2 ** ((n - 69) / 12);
 
 export function setAudio(opts) {
   on = { ...on, ...opts };
   if (!ac) return;
-  sfx.gain.setTargetAtTime(on.sfx ? 0.9 * (hushed < 1 ? 0.55 : 1) : 0, ac.currentTime, 0.02);
-  music.gain.setTargetAtTime(on.music ? 0.32 * ducking * hushed : 0, ac.currentTime, hushed < 1 ? 0.08 : 0.05);
+  const ease = clock() < easeUntil; // after a voice, or your own mic: back up slowly, not with a jump
+  sfx.gain.setTargetAtTime(on.sfx ? 0.9 * (hushed < 1 ? 0.55 : 1) * (micOpen ? 0.45 : 1) : 0, ac.currentTime, micOpen ? 0.03 : ease ? 0.2 : 0.02);
+  musicTo = on.music && !micOpen ? 0.32 * ducking * hushed : 0;
+  music.gain.setTargetAtTime(musicTo, ac.currentTime, micOpen ? 0.04 : hushed < 1 ? 0.08 : ease ? 0.3 : 0.05);
 }
 
 /* ---------- keeping the sound alive ----------
@@ -60,7 +63,7 @@ function watch() {
   if (stuck && now > nextFix) wakeAudio();
 }
 /** For the checks in tools/: what state the sound is in. */
-export function audioHealth() { return { state: ac?.state ?? 'none', time: ac?.currentTime ?? 0, stuck, asleep, rebuilds, music: on.music, sfx: on.sfx, ducking }; }
+export function audioHealth() { return { state: ac?.state ?? 'none', time: ac?.currentTime ?? 0, stuck, asleep, rebuilds, music: on.music, sfx: on.sfx, ducking, mic: micOpen, musicTo }; }
 if (typeof document !== 'undefined' && typeof addEventListener === 'function') {
   const tap = () => { if (!ac || ac.state !== 'running' || stuck) wakeAudio(true); };
   for (const e of ['touchend', 'pointerup', 'click', 'keydown', 'pointerdown', 'mousedown']) addEventListener(e, tap, { capture: true, passive: true });
@@ -577,7 +580,49 @@ let pace = 1;
 export function setPace(k) { pace = k; }
 export function duck(k) { ducking = k; if (ac) setAudio({}); }
 /** A friend's voice is playing: the music steps right back and the effects a little, then come back. */
-export function hushFor(on) { hushed = on ? 0.2 : 1; if (ac) setAudio({}); }
+export function hushFor(on) { if (!on && hushed < 1) easeUntil = clock() + 1500; hushed = on ? 0.2 : 1; if (ac) setAudio({}); }
+
+/* ---------- your own mic ----------
+   Holding to talk takes the music right out (iPhones kept playing it under your voice, and into the clip). Phones also move
+   their sound into a "call" while a mic is open: Android onto a thin, mono line, iPhone into its play-and-record session.
+   So the music stays out until the mic is shut, the phone gets a moment to leave the call, its sound is nudged back onto
+   the normal speaker path, and only then does the music fade back in. */
+let micBack = 0, sessionWas = null;
+export const MIC_SETTLE = 350; // ms between the mic shutting and the music coming back
+/** The browser's audio session (Safari 16.4+), or null. */
+const session = () => (typeof navigator !== 'undefined' && navigator.audioSession && 'type' in navigator.audioSession ? navigator.audioSession : null);
+const android = () => typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent ?? '');
+/** on: the mic is about to open (call it before asking for it), or is open. off: it has been shut, every track stopped. */
+export function micHush(on) {
+  clearTimeout(micBack);
+  micBack = 0;
+  const s = session();
+  if (on) {
+    if (!micOpen && s) { try { sessionWas = s.type; s.type = 'play-and-record'; } catch { sessionWas = null; } }
+    micOpen = true;
+    if (ac) setAudio({});
+    return;
+  }
+  if (!micOpen) return;
+  if (s && sessionWas != null) { try { s.type = sessionWas; } catch { /* leave it */ } sessionWas = null; } // back to plain playback
+  micBack = setTimeout(() => {
+    micBack = 0;
+    reroute();
+    micOpen = false;
+    easeUntil = clock() + 2000;
+    if (ac) setAudio({});
+  }, MIC_SETTLE);
+}
+/** Android: pause and resume the sound, so its output opens again on the media path, not the call's. */
+function reroute() {
+  if (!ac || ac.state !== 'running' || !android()) return;
+  const me = ac;
+  try {
+    me.suspend().then(() => (ac === me && !asleep ? me.resume() : null)).then(() => { if (ac === me && me.state === 'running') healthy(); }, () => { stuck = true; });
+  } catch { /* an old browser: leave it */ }
+}
+/** For the checks in tools/ and the tests. */
+export const micState = () => ({ open: micOpen, coming: !!micBack, session: session()?.type ?? null });
 /**
  * Plays a voice clip through the game's own sound, for a kind of clip the voice element can't play (Safari and a webm,
  * say). Resolves to { stop(), done } or null if it can't be decoded.

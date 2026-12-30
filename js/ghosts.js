@@ -65,7 +65,7 @@ export const goSecs = (go) => ((go.n ?? 0) + (go.skid ? go.skid.s.length - 1 : 0
  */
 export function botGhost(plan, i, ledge, seed) {
   const done = plan.ledges[i], out = plan.out;
-  if (!done && (i !== plan.ledges.length || out.cause === 'time')) return null;
+  if (!done && (!out || i !== plan.ledges.length || out.cause === 'time')) return null; // not dealt this far yet (pack.js dealBot), or it never plays it
   const a = done ? done.a : out.a, d = done ? done.d : out.t - out.a;
   if (!Number.isFinite(a) || !Number.isFinite(d)) return null; // a plan from before ghosts
   const r = makeRng(hashString(`${seed}/ghost/${plan.k}/${i}`)).next, go = makeGo(ledge, 0);
@@ -153,8 +153,8 @@ export function makeGhosts({ scene, ledgeOf }) {
   /** The go to show for bird k on ledge i, and how far into it they are (ticks), or null. */
   function goOf(k, v) {
     if (game.bots.has(k)) {
-      const b = botGo[k];
-      if (!b || b.i !== v.i) botGo[k] = { i: v.i, g: game.plans[k] ? botGhost(game.plans[k], v.i, ledge(v.i), game.seed) : null };
+      const b = botGo[k], plan = game.plans[k], dealt = plan ? plan.ledges.length + (plan.out ? 1 : 0) : 0; // the host deals its ledges as it goes
+      if (!b || b.i !== v.i || (!b.g && b.dealt !== dealt)) botGo[k] = { i: v.i, dealt, g: plan ? botGhost(plan, v.i, ledge(v.i), game.seed) : null };
       const g = botGo[k].g;
       return g && { go: g.go, e: (v.vt - g.at) * TPS, key: `b${v.i}` };
     }

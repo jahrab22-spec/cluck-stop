@@ -37,61 +37,84 @@ const went = (c) => c === 'left' || c === 'gone'; // left the game, rather than 
 const MOST = 400; // ledges a computer bird can ever get to
 
 /**
- * A computer bird's whole run, worked out from the room's seed: every phone gets the same one. ledges[i]: when it cleared
+ * A computer bird's run, worked out from the room's seed: every phone gets the same one. ledges[i]: when it cleared
  * ledge i (seconds from the start), and how; a: when it began the go that cleared it, d: how long that go took (a ride
- * comes after), for its ghost (ghosts.js). out: where, when and why it went out, and a: when it got to that ledge.
+ * comes after), for its ghost (ghosts.js). out: where, when and why it went out, and a: when it got to that ledge; null
+ * while it is still running and nobody has dealt that far.
+ *
+ * It is dealt a ledge at a time (dealBot), each at a tempo: how long its goes take, as a percent of its own pace. At 100
+ * every time, it is the run every phone has always played (botRun). The tempo only ever stretches or shortens the time a
+ * go takes, and a little the chance of a gold: never which ledge it goes out on, so a computer bird keeps its character.
  */
-export function botRun(seed, k, pace = 'easy') {
-  if (paceOf(pace) === 'rush') return rushRun(seed, k);
-  const P = PACES[paceOf(pace)], r = makeRng(hashString(`${seed}/pack/${k}/${paceOf(pace)}`)).next;
+export function botPlan(seed, k, pace = 'easy') {
+  const p = paceOf(pace), r = makeRng(hashString(`${seed}/pack/${k}/${p}`)).next;
   const skill = 0.8 + r() * 0.45; // some computer birds are better than others
-  const ledges = [];
-  let t = 1.2 + r() * 1.4, golds = 0, best = null, out = null;
-  for (let i = 0; i < MOST && !out; i++) {
-    const step = P.lo + r() * (P.hi - P.lo), ride = (i + 1) % WORLD === 0 ? P.ride : 0, risk = Math.min(0.65, (P.fail + P.grow * i) / skill);
-    if (r() < risk || i === MOST - 1) { out = { t: t + step * (0.45 + r() * 0.3), cause: r() < 0.55 ? 'fell' : 'fox', a: t }; break; }
-    const gold = r() < Math.min(0.7, P.gold * skill), cm = gold ? 0.2 + r() * 5.5 : 6 + r() * 70, a = t;
-    t += step + ride;
-    if (gold) golds++;
-    if (best === null || cm < best) best = cm;
-    ledges.push({ t, gold, cm: Math.round(cm * 100) / 100, a, d: step });
-  }
-  return { k, skill, ledges, out: { ...out, score: ledges.length, golds, best: best === null ? null : Math.round(best * 100) / 100 } };
+  const t = 1.2 + r() * 1.4, plan = { k, skill, ledges: [], out: null };
+  if (p === 'rush') plan.start = t; // its clock starts running here
+  // How far it has got, for the next deal. Not enumerable: a plan compares and copies as the plain run it always was.
+  Object.defineProperty(plan, 'deal', { value: { r, pace: p, t, golds: 0, best: null, clock: RUSH.seconds, combo: 0, tempos: [] }, enumerable: false });
+  return plan;
 }
+/** The tempos a plan may be dealt at, in percent: slower than 100 is a longer think, faster a quicker one. */
+export const TEMPO = { min: 70, max: 200 };
+export const tempoOf = (f) => (Number.isInteger(f) && f >= TEMPO.min && f <= TEMPO.max ? f : 100);
+const finish = (plan, out) => { const s = plan.deal; plan.out = { ...out, score: plan.ledges.length, golds: s.golds, best: s.best === null ? null : Math.round(s.best * 100) / 100 }; return false; };
+/** It plays it safe when it is held back (a little less greedy for gold): only past its own pace, so never with no band. */
+const safer = (f, pace) => { const pull = f / BAND.base[pace]; return pull > 1 ? Math.max(0.8, 1 - (pull - 1) / 2.5) : 1; };
 /**
- * A computer bird's Rush, played as a person plays it: a miss costs RUSH.miss seconds and it has another go at the same
- * ledge, a gold adds time (more for a streak, more in the last seconds), and the clock stops on rides. It is out only when
- * its clock is. ledges[i].c: seconds left on its clock when it cleared ledge i, for the strip.
+ * Deal the plan's next ledge at tempo f (percent). Every phone that deals the same tempos in the same order gets the same
+ * run. Returns true while it is still running, false once it is out (plan.out says where, when and why).
  */
-function rushRun(seed, k) {
-  const P = PACES.rush, r = makeRng(hashString(`${seed}/pack/${k}/rush`)).next;
-  const skill = 0.8 + r() * 0.45;
-  const ledges = [];
-  let t = 1.2 + r() * 1.4, golds = 0, best = null, clock = RUSH.seconds, combo = 0, out = null;
-  const start = t; // its clock starts running here
-  for (let i = 0; i < MOST && !out; i++) {
-    const risk = Math.min(0.6, (P.fail * 2.5 + P.grow * i) / skill);
-    for (let tries = 0; !out; tries++) {
-      const step = P.lo + r() * (P.hi - P.lo);
-      if (step > clock) { out = { t: t + clock, cause: 'time', a: t }; break; }
-      if (tries < 6 && r() < risk) { // a miss: back to the start of the ledge, and 3 s off the clock
-        const lost = step * (0.5 + r() * 0.3);
-        t += lost; clock -= lost + RUSH.miss; combo = 0;
-        if (clock <= 0) out = { t, cause: 'time', a: t - lost }; // the penalty empties the clock
-        continue;
-      }
-      const gold = r() < Math.min(0.7, P.gold * skill), cm = gold ? 0.2 + r() * 5.5 : 6 + r() * 70, a = t;
-      clock -= step;
-      combo = gold ? combo + 1 : 0;
-      if (gold) clock += rushGold(combo, clock);
-      t += step + ((i + 1) % WORLD === 0 ? P.ride : 0);
-      if (gold) golds++;
-      if (best === null || cm < best) best = cm;
-      ledges.push({ t, gold, cm: Math.round(cm * 100) / 100, a, d: step, c: Math.round(clock * 100) / 100 });
-      break;
-    }
+export function dealBot(plan, f = 100) {
+  const s = plan.deal;
+  if (plan.out || !s) return false;
+  f = tempoOf(f);
+  s.tempos.push(f);
+  const P = PACES[s.pace], r = s.r, i = plan.ledges.length, x = f / 100, push = (gold, cm, a, d, extra = {}) => {
+    if (gold) s.golds++;
+    if (s.best === null || cm < s.best) s.best = cm;
+    plan.ledges.push({ t: s.t, gold, cm: Math.round(cm * 100) / 100, a, d, ...extra });
+  };
+  if (s.pace !== 'rush') {
+    const step = (P.lo + r() * (P.hi - P.lo)) * x, ride = (i + 1) % WORLD === 0 ? P.ride : 0, risk = Math.min(0.65, (P.fail + P.grow * i) / plan.skill);
+    if (r() < risk || i === MOST - 1) return finish(plan, { t: s.t + step * (0.45 + r() * 0.3), cause: r() < 0.55 ? 'fell' : 'fox', a: s.t });
+    const gold = r() < Math.min(0.7, P.gold * plan.skill) * safer(f, s.pace), cm = gold ? 0.2 + r() * 5.5 : 6 + r() * 70, a = s.t;
+    s.t += step + ride;
+    push(gold, cm, a, step);
+    return true;
   }
-  return { k, skill, start, ledges, out: { ...out, score: ledges.length, golds, best: best === null ? null : Math.round(best * 100) / 100 } };
+  // Rush, played as a person plays it: a miss costs RUSH.miss seconds and it has another go at the same ledge, a gold adds
+  // time (more for a streak, more in the last seconds), and the clock stops on rides. It is out only when its clock is.
+  // ledges[i].c: seconds left on its clock when it cleared ledge i, for the strip.
+  const risk = Math.min(0.6, (P.fail * 2.5 + P.grow * i) / plan.skill);
+  if (i >= MOST) return finish(plan, { t: s.t, cause: 'time', a: s.t });
+  for (let tries = 0; ; tries++) {
+    const step = (P.lo + r() * (P.hi - P.lo)) * x;
+    if (step > s.clock) return finish(plan, { t: s.t + s.clock, cause: 'time', a: s.t });
+    if (tries < 6 && r() < risk) { // a miss: back to the start of the ledge, and 3 s off the clock
+      const lost = step * (0.5 + r() * 0.3);
+      s.t += lost; s.clock -= lost + RUSH.miss; s.combo = 0;
+      if (s.clock <= 0) return finish(plan, { t: s.t, cause: 'time', a: s.t - lost }); // the penalty empties the clock
+      continue;
+    }
+    const gold = r() < Math.min(0.7, P.gold * plan.skill) * safer(f, s.pace), cm = gold ? 0.2 + r() * 5.5 : 6 + r() * 70, a = s.t;
+    s.clock -= step;
+    s.combo = gold ? s.combo + 1 : 0;
+    if (gold) s.clock += rushGold(s.combo, s.clock);
+    s.t += step + ((i + 1) % WORLD === 0 ? P.ride : 0);
+    push(gold, cm, a, step, { c: Math.round(s.clock * 100) / 100 });
+    return true;
+  }
+}
+/** When a plan starts its next ledge (seconds on the room's clock), and which one. null: it is out, or fully dealt. */
+export const botNext = (plan) => (plan.out || !plan.deal ? null : { i: plan.ledges.length, at: plan.deal.t });
+/** The tempos a plan was dealt at, in order. */
+export const botTempos = (plan) => plan.deal?.tempos.slice() ?? [];
+/** A computer bird's whole run at its own pace, as every phone has always played it: no rubber band. */
+export function botRun(seed, k, pace = 'easy') {
+  const plan = botPlan(seed, k, pace);
+  while (dealBot(plan, 100));
+  return plan;
 }
 /** Where a computer bird is, t seconds in. out: it has gone out by now (the host still has the last word). left: its Rush clock. */
 export function botAt(plan, t) {
@@ -103,10 +126,41 @@ export function botAt(plan, t) {
     if (best === null || l.cm < best) best = l.cm;
     last = l;
   }
-  const at = { score, golds, best, out: t >= plan.out.t };
-  if (plan.out.cause === 'time' && last?.c != null) at.left = at.out ? 0 : Math.max(0, Math.min(plan.out.t - t, last.c - Math.max(0, t - last.t)));
-  else if (plan.out.cause === 'time' && plan.start != null) at.left = at.out ? 0 : Math.max(0, Math.min(plan.out.t - t, RUSH.seconds - Math.max(0, t - plan.start))); // before its first ledge: its clock runs from the start
+  const end = plan.out?.t ?? Infinity, at = { score, golds, best, out: t >= end };
+  if (plan.start == null) return at;
+  // Rush: its clock. Past the last ledge dealt, it runs down from there (and never further than where it went out).
+  if (last?.c != null) at.left = at.out ? 0 : Math.max(0, Math.min(end - t, last.c - Math.max(0, t - last.t)));
+  else at.left = at.out ? 0 : Math.max(0, Math.min(end - t, RUSH.seconds - Math.max(0, t - plan.start))); // before its first ledge: its clock runs from the start
   return at;
+}
+
+/* ---------- the rubber band: computer birds keep it close ----------
+   A computer bird that gets ahead of the people takes its time (a longer think, and it plays it a bit safer); one that falls
+   well behind all of them hurries a little. Only the pace of its goes changes, never how far it gets: the ledge each one
+   goes out on is still its own, from the seed, so a really good player still outlasts them and a bad run still loses.
+   The host deals each computer bird's next ledge a moment before it starts it (BAND.lead seconds), from the jumps of the
+   people still running as the host knows them, and tells every phone the tempo ('xt'). Every phone deals the same tempos
+   in the same order (dealBot), so every phone has the same run, table and ghosts. */
+export const BAND = {
+  /** Its own pace, by the game's pace: people take longer than a computer bird's bare go (they look before they press). */
+  base: { easy: 116, hard: 132, rush: 138 },
+  /** Ahead of the front person by 1, 2, 3 or more jumps: this much slower. */
+  ahead: [100, 120, 140, 155],
+  /** Behind the last person by 2 or 3 or more: this much quicker (1 behind is still with them). */
+  behind: [100, 100, 88, 80],
+  /** Seconds before it starts a ledge that the host deals it, so every phone hears in time. */
+  lead: 1.5,
+};
+/**
+ * The tempo for a computer bird's next ledge, in percent: its pace, pulled by how it stands against the people still
+ * running. jumps: its jumps so far. people: the jumps of each person still running (none: no pull, it runs at its pace).
+ */
+export function bandTempo(jumps, people, pace = 'easy') {
+  const base = BAND.base[paceOf(pace)];
+  if (!people?.length) return base;
+  const ahead = jumps - Math.max(...people), behind = Math.min(...people) - jumps, at = (list, d) => list[Math.max(0, Math.min(list.length - 1, d))];
+  const pull = ahead > 0 ? at(BAND.ahead, ahead) : behind > 0 ? at(BAND.behind, behind) : 100;
+  return Math.max(TEMPO.min, Math.min(TEMPO.max, Math.round((base * pull) / 100)));
 }
 
 /** One bird's line: { score: jumps, golds, best: closest stop cm or null, out, order: when it went out (0 first), cause }. */
