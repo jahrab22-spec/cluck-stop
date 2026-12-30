@@ -16,6 +16,20 @@ function emitter() {
  * each other's batches before they are read. */
 const startOf = (name) => { let h = 7; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % SLOTS; };
 
+/** The next batch off the front of the queue: up to 40 messages, and never more than the database takes in one slot
+ * (database.rules.json: 4000 characters), unless one message alone is bigger. A voice clip's pieces each nearly fill one. */
+export const BATCH_CHARS = 3950;
+export function pack(queue) {
+  const out = [];
+  let len = 2;
+  while (queue.length && out.length < 40) {
+    const j = JSON.stringify(queue[0]);
+    if (out.length && len + j.length + 1 > BATCH_CHARS) break;
+    out.push(j); len += j.length + 1; queue.shift();
+  }
+  return `[${out.join(',')}]`;
+}
+
 /** Writes batches to one side's ring, in order, a few at a time. */
 function writer(base, token, code, side, k, to) {
   const from = startOf(k || to());
@@ -29,7 +43,7 @@ function writer(base, token, code, side, k, to) {
   const flush = (last = false) => {
     timer = 0;
     if (dead || !queue.length) return;
-    const m = JSON.stringify(queue.splice(0, 40)), s = seq++;
+    const m = pack(queue), s = seq++;
     put(JSON.stringify({ k, t: to(), s, m }), s, last && m.length < 6000);
     if (queue.length && !last) timer = setTimeout(flush, BATCH_MS);
   };

@@ -250,6 +250,8 @@ export function makeGhosts({ scene, ledgeOf }) {
       }
       return shown;
     },
+    /** Bird k's ghost, if it is in view now (for a reaction over its head). */
+    rootOf: (k) => (models[k]?.shown ? models[k].bird.root : null),
     /** For tests: what each ghost is doing now. */
     peek() { return models.map((m, k) => (m ? { k, shown: m.shown, alpha: m.alpha, x: m.x, live: live[k] ? { i: live[k].i, seq: live[k].seq, n: live[k].n, how: live[k].how, cm: live[k].cm } : null } : null)); },
   };

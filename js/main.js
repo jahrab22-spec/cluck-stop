@@ -10,8 +10,9 @@ import { makeBird, makeFox, FLOCK, birdById } from './birds.js';
 import { makePrize, makeTrap, makePack } from './prizes.js';
 import { makeFx } from './fx.js';
 import { MODES, RUSH, NEST, nestExtra, leapFor, nextGoal, goalsDone, grace, biteReach, dodgeTime, trickFor, PAY, POWERS, NAP, AWAY, lateBy, MAX_FEATHERS, BAIT, hasBait, PRIZES, prizeFor, SLOW_PACE, SHOWER, START_JET, rushGold, RUSH_PRIZES, rushPrizeFor, hasFuse, FUSE, landCorn, oldPoints, nestCorn, trickCorn } from './rules.js';
-import { sound, screech, initAudio, wakeAudio, sleepAudio, setAudio, setHeat, setPace, setTune, tickMusic, duck } from './audio.js';
+import { sound, screech, initAudio, wakeAudio, sleepAudio, setAudio, setHeat, setPace, setTune, tickMusic, duck, hushFor, playBytes } from './audio.js';
 import { store, save } from './store.js';
+import { isEmote, mine, addMine, dropMine, openPicker, closePicker } from './emotes.js';
 import { unitOf, scoreText } from './dares.js';
 import { parseDare, dareHash, gameUrl, shareText, saveFile, buzz } from './share.js';
 import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STARS } from './courses.js';
@@ -24,6 +25,7 @@ import { blurb, summary, RACE_GAMES } from './lobby.js';
 import { botRun, botAt, freshBird, rankPack, packWinner, leaderOf, toWin, readBird, causeOf, CAUSES, paceOf } from './pack.js';
 import { makeGhosts, HOWS } from './ghosts.js';
 import { makeRoom, warmUp, readCode, parseJoin, joinHash } from './net.js';
+import { makeTalk } from './voice.js';
 import { makeRng, hashString } from './rng.js';
 import { makeCloud, cleanName, parseFriend, isOnline, beats, jumpBests } from './cloud.js';
 import { makeFriends } from './friends.js';
@@ -2967,21 +2969,48 @@ function showCards(list, chooser, yours) {
 }
 function pickCard(i) { [...$('k-list').children].forEach((b, k) => { b.disabled = true; b.classList.add(k === i ? 'on' : 'off'); }); }
 
-/* Quick reactions, over the bird of whoever sent them. Only these five can ever be sent. */
-const REACTIONS = ['😂', '🔥', '😱', '😎', '🐔'];
+/* Quick reactions, over the bird of whoever sent them, in every online game. The built-in ones go as their number (an older
+   game knows the first five and ignores the rest); your own go as the emoji itself, checked by emotes.js on every phone. */
+const REACTIONS = ['😂', '🔥', '😱', '😎', '🐔', '😠'];
+const REACT_NAMES = ['Laugh', 'Fire', 'Shock', 'Cool', 'Chicken', 'Angry'];
 const bubbles = SIDES.map(() => { const b = document.createElement('div'); b.className = 'bubble'; $('reacts').before(b); return b; });
-function react(k, i) {
-  if (!REACTIONS[i] || !duo || !bubbles[k] || k >= duo.n) return;
-  bubbles[k].textContent = REACTIONS[i];
-  bubbles[k].t = 1.7;
-  bubbles[k].classList.remove('show');
-  void bubbles[k].offsetWidth;
-  bubbles[k].classList.add('show');
-  sound.cluck([1.5, 1.2, 1.8, 0.8, 1][i]);
+/** Your lane in the online game being played, or -1: not online, or not playing. */
+function chatLane() {
+  if (!room || document.body.dataset.screen !== 'play') return -1;
+  return duo?.far ? duo.me : run?.pass?.net ? run.pass.net.me : run?.pack ? run.pack.me : run?.race ? (room.host ? 0 : 1) : -1;
+}
+const chatN = () => (duo?.far ? duo.n : run?.pass?.net ? run.pass.n : run?.pack ? run.pack.n : run?.race ? 2 : 0);
+const chatName = (k) => (k === chatLane() ? 'You' : duo?.far ? duo.who(k) : run?.pass?.net ? pname(k) : run?.pack ? packName(k) : theirName);
+/** Lane k's bird, if it is on screen: in Turns whoever's go it is, in Endless your own or their ghost, in a race only yours. */
+function chatBird(k) {
+  if (duo?.far) return duo.birds[k]?.root;
+  if (run?.pass?.net) return run.pass.turn === k ? bird.root : null;
+  if (k === chatLane()) return bird.root;
+  return run?.pack ? ghosts.rootOf(k) : null;
+}
+/** what: the number of a built-in one, or one emoji. */
+function react(k, what) {
+  const e = Number.isInteger(what) ? REACTIONS[what] : isEmote(what) ? what : null, b = bubbles[k];
+  if (!e || !b || k >= chatN()) return;
+  b.textContent = e;
+  b.dataset.name = chatName(k); // shown under it when their bird isn't on screen
+  b.t = 1.7;
+  b.classList.remove('show');
+  void b.offsetWidth;
+  b.classList.add('show');
+  if (what === 5) sound.grumble(); else sound.cluck(Number.isInteger(what) ? [1.5, 1.2, 1.8, 0.8, 1][what] : 1.1);
 }
 /* With three or four birds, each wears its name so you can tell who is who in the crowd. */
 const tags = SIDES.map((s) => { const t = document.createElement('div'); t.className = 'tag'; t.style.setProperty('--p', s.color); $('reacts').before(t); return t; });
+let hintRoom = null;
 function moveBubbles(dt) {
+  const chat = chatLane() >= 0;
+  if (chat !== document.body.classList.contains('chat')) {
+    document.body.classList.toggle('chat', chat);
+    if (!chat) closePicker();
+    else if (room !== hintRoom) { hintRoom = room; store.seen.emoHint = (store.seen.emoHint ?? 0) + 1; save(); } // the first few online games: "Add your own!"
+    addHint.hidden = !!store.seen.emoAdd || (store.seen.emoHint ?? 0) > 3;
+  }
   tags.forEach((t, k) => {
     const root = duo?.birds[k]?.root, on = !!root?.visible && duo.n > 2 && document.body.dataset.screen === 'play' && !bubbles[k].t;
     t.classList.toggle('show', on);
@@ -2992,24 +3021,63 @@ function moveBubbles(dt) {
     t.style.left = `${Math.max(30, Math.min(innerWidth - 30, (_v.x * 0.5 + 0.5) * innerWidth))}px`;
     t.style.top = `${Math.max(80, (-_v.y * 0.5 + 0.5) * innerHeight)}px`;
   });
+  const n = chatN();
   bubbles.forEach((b, k) => {
     if (!b.t) return;
     b.t = Math.max(0, b.t - dt);
-    const root = duo?.birds[k]?.root;
-    if (!b.t || !root?.visible) { b.t = 0; b.classList.remove('show'); return; }
+    if (!b.t || k >= n) { b.t = 0; b.classList.remove('show'); return; }
+    const root = chatBird(k), seen = !!root?.visible;
+    if (seen !== !b.classList.contains('top')) b.classList.toggle('top', !seen);
+    if (!seen) { // up top, with their name: over their chip in Endless and races, else a place each
+      const chip = run?.pack ? $('pack').children[k] : run?.race && k !== chatLane() ? $('rival') : null, r = chip?.getBoundingClientRect();
+      b.style.left = `${Math.max(40, Math.min(innerWidth - 40, r?.width ? r.left + r.width / 2 : ((k + 0.5) / n) * innerWidth))}px`;
+      b.style.top = '';
+      return;
+    }
     _v.copy(root.position); _v.y += 1.35; _v.project(camera);
     b.style.left = `${Math.max(34, Math.min(innerWidth - 34, (_v.x * 0.5 + 0.5) * innerWidth))}px`;
     b.style.top = `${Math.max(90, (-_v.y * 0.5 + 0.5) * innerHeight)}px`;
   });
 }
 let reactAt = 0;
-REACTIONS.forEach((r, i) => {
+function sendReact(what) {
+  const me = chatLane();
+  if (me < 0 || performance.now() - reactAt < 450 || !(Number.isInteger(what) ? REACTIONS[what] : isEmote(what))) return;
+  reactAt = performance.now();
+  react(me, what);
+  room.send('e', what, me);
+}
+// The bar: the built-in ones and your own scroll along; + stays put at the end. Room is left on the right for the mic.
+const reactStrip = Object.assign(document.createElement('div'), { className: 'rx-strip' });
+const addWrap = Object.assign(document.createElement('span'), { className: 'rx-plus' });
+const addBtn = Object.assign(document.createElement('button'), { className: 'rx-add', textContent: '+' });
+const addHint = Object.assign(document.createElement('span'), { className: 'rx-hint', textContent: 'Add your own!', hidden: true });
+addBtn.setAttribute('aria-label', 'Add your own');
+addWrap.append(addHint, addBtn);
+$('reacts').append(reactStrip, addWrap);
+function reactButton(text, what, label, own) {
   const b = document.createElement('button');
-  b.textContent = r;
-  b.setAttribute('aria-label', ['Laugh', 'Fire', 'Shock', 'Cool', 'Chicken'][i]);
-  b.onclick = () => { if (!duo?.far || performance.now() - reactAt < 450) return; reactAt = performance.now(); react(duo.me, i); room?.send('e', i, duo.me); };
-  $('reacts').append(b);
-});
+  b.textContent = text;
+  b.setAttribute('aria-label', label);
+  b.onclick = () => { if (b.long) { b.long = false; return; } sendReact(what); };
+  if (!own) return b;
+  b.className = 'rx-own';
+  let timer = 0; // a long press: change it, or remove it
+  b.addEventListener('pointerdown', () => { b.long = false; clearTimeout(timer); timer = setTimeout(() => { b.long = true; buzz('light'); openPicker({ instead: text, pick: (e) => { addMine(e, REACTIONS, text); paintReacts(e); }, drop: () => { dropMine(text, REACTIONS); paintReacts(); } }); }, 550); });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => clearTimeout(timer));
+  return b;
+}
+function paintReacts(show = null) {
+  const own = mine(REACTIONS);
+  reactStrip.replaceChildren(...REACTIONS.map((r, i) => reactButton(r, i, REACT_NAMES[i], false)), ...own.map((e) => reactButton(e, e, `Your own ${e}. Hold to change`, true)));
+  const b = show && [...reactStrip.children].find((x) => x.textContent === show);
+  b?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+addBtn.onclick = () => {
+  if (!store.seen.emoAdd) { store.seen.emoAdd = true; save(); addHint.hidden = true; }
+  openPicker({ pick: (e) => { if (!REACTIONS.includes(e)) addMine(e, REACTIONS); paintReacts(e); sendReact(REACTIONS.includes(e) ? REACTIONS.indexOf(e) : e); } });
+};
+paintReacts();
 
 /* ---------- a duel between phones: two to four ---------- */
 
@@ -3043,6 +3111,7 @@ function leaveRoom() {
   document.body.classList.remove('lost', 'far', 'picking');
   if (duo) { $('banner').className = ''; $('toast').classList.remove('show'); }
   seats = []; match = null; lastInfo = null; asked.clear();
+  talk.reset();
   dropInvites();
   if (!room) return;
   const r = room;
@@ -3396,19 +3465,58 @@ function fromFriend(m, who) {
     if (room.host && match?.n > 2) { const s = seatOf(who); if (s) { room.drop(who); seatLeft(who, 'versions'); } } else endVersions();
   } else if (kind === 'e') {
     const k = room.host ? seatOf(who)?.slot : Number.isInteger(x[1]) ? x[1] : duo ? 1 - duo.me : -1;
-    if (!Number.isInteger(k) || k < 0 || k >= MAX_PLAYERS || performance.now() - heardAt[k] <= 300 || !Number.isInteger(x[0])) return;
+    const what = Number.isInteger(x[0]) ? (x[0] >= 0 && x[0] < 32 ? x[0] : null) : isEmote(x[0]) ? x[0] : null; // a number (a newer game may know more), or one emoji: nothing else ever goes on
+    if (!Number.isInteger(k) || k < 0 || k >= MAX_PLAYERS || performance.now() - heardAt[k] <= 300 || what == null) return;
     heardAt[k] = performance.now();
-    react(k, x[0]);
-    if (room.host) room.sendExcept(who, 'e', x[0], k);
+    react(k, what);
+    if (room.host) room.sendExcept(who, 'e', what, k);
   } else if (kind === 'a') { // somebody wants a rematch
     const k = room.host ? seatOf(who)?.slot : Number.isInteger(x[0]) ? x[0] : 0;
     if (!Number.isInteger(k)) return;
     asked.add(k);
     if (room.host) room.sendExcept(who, 'a', k);
     rematch();
+  } else if (kind === 'vc') { // a piece of somebody's voice clip: [id, i, count, mime, data, lane]
+    const s = room.host ? seatOf(who) : null, k = room.host ? s?.slot : Number.isInteger(x[5]) ? x[5] : -1;
+    if (!Number.isInteger(k) || k < 0 || k >= MAX_PLAYERS || k === myLane() || s?.gone) return;
+    if (talk.hear(k, x[0], x[1], x[2], x[3], x[4]) && room.host) room.sendExcept(who, 'vc', x[0], x[1], x[2], x[3], x[4], k); // new and good: on to the others
   } else duo?.hear(m);
 }
 function endVersions() { goHome(); screen('online'); onlineCard(...ENDED.versions, ['n-again']); }
+
+/* ---------- hold to talk (voice.js) ----------
+   In any online game (Duel and its games, Turns, Endless, races) a mic button: hold to say something, up to 8 seconds,
+   let go and it plays on the other phones. Pieces travel as 'vc' and the host passes them on with the sender's lane, like
+   'e'. An older game ignores them: its duo.hear() wants a round number where the clip id (a string) is. */
+let speaking = null, talkRoom = null;
+const speakerName = (k) => (run?.race ? theirName : run?.pack ? packName(k) : nameOf(k));
+const talk = makeTalk({
+  button: $('talk'), hush: $('hush'), hint: $('talk-hint'), store, save, toast,
+  send: (id, i, count, mime, data) => room?.send('vc', id, i, count, mime, data, myLane()),
+  speak(k) {
+    speaking = k;
+    const el = $('speaker');
+    if (k != null) el.textContent = `🔊 ${speakerName(k)}`;
+    el.classList.toggle('show', k != null);
+  },
+  pip: (kind) => sound.pip(kind), duck: hushFor, wake: () => wakeAudio(), fallback: (bytes) => playBytes(bytes),
+});
+/** Every frame: the mic only on the play screen of an online game, and who is talking, over their bird where there is one. */
+function moveTalk() {
+  const on = !!room?.up && document.body.dataset.screen === 'play' && !replay && !document.body.classList.contains('film') && !!(duo?.far || run?.pass?.net || run?.pack || run?.race);
+  if (on !== talk.shown) {
+    let teach = false;
+    if (on && talkRoom !== room) { talkRoom = room; teach = !store.talked && (store.talkHints ?? 0) < 2; if (teach) { store.talkHints = (store.talkHints ?? 0) + 1; save(); } } // the first couple of online games
+    talk.show(on, teach);
+  }
+  if (speaking == null) return;
+  const el = $('speaker'), root = duo?.far && document.body.dataset.screen === 'play' ? duo.birds[speaking]?.root : null;
+  el.classList.toggle('over', !!root?.visible);
+  if (!root?.visible) { el.style.left = el.style.top = ''; return; }
+  _v.copy(root.position); _v.y += 1.9; _v.project(camera);
+  el.style.left = `${Math.max(50, Math.min(innerWidth - 50, (_v.x * 0.5 + 0.5) * innerWidth))}px`;
+  el.style.top = `${Math.max(110, (-_v.y * 0.5 + 0.5) * innerHeight)}px`;
+}
 /** The host: tell one guest what is being played, and where they stand. */
 function sendPlan(s, wins, out, ko = duo?.ko ?? [], hp = duo?.hp ?? null) {
   const p = duoPlan, bots = seats.filter((q) => q.bot).map((q) => q.slot);
@@ -5174,6 +5282,7 @@ function frame(now) {
   finishFrame(Math.min(0.05, Math.max(0, gap / 1000)));
   moveBubbles(dt);
   showBank();
+  moveTalk();
   renderer.render(scene, camera);
   if (replay) film(dt); else if (duo?.film) duelFilm(dt);
 }
@@ -5197,7 +5306,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.Ca
 
 // A read-only window into the game for automated play-testing.
 window.__cluck = {
-  cloud, friendsUI,
+  cloud, friendsUI, chatLane,
   get replay() { return replay && { ...replay, photo: null }; },
   get duo() { return duo; },
   get clip() { return filmBlob && { size: filmBlob.size, type: filmBlob.type }; },
@@ -5215,6 +5324,7 @@ window.__cluck = {
   },
   get bird() { return bird.id; },
   get room() { return room; },
+  get talk() { return talk.state; },
   get plan() { return duoPlan; },
   openOnline,
   playCourse, startDuo, startPass, build, courses: COURSES, courseHash,

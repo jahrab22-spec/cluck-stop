@@ -2,15 +2,15 @@
 let ac = null, master, sfx, music, noise;
 let on = { sfx: true, music: true };
 let room = null, voices = {};
-let skidNode = null, nextBeat = 0, heat = 0, ducking = 1;
+let skidNode = null, nextBeat = 0, heat = 0, ducking = 1, hushed = 1; // hushed: a friend's voice is playing
 
 const midi = (n) => 440 * 2 ** ((n - 69) / 12);
 
 export function setAudio(opts) {
   on = { ...on, ...opts };
   if (!ac) return;
-  sfx.gain.setTargetAtTime(on.sfx ? 0.9 : 0, ac.currentTime, 0.02);
-  music.gain.setTargetAtTime(on.music ? 0.32 * ducking : 0, ac.currentTime, 0.05);
+  sfx.gain.setTargetAtTime(on.sfx ? 0.9 * (hushed < 1 ? 0.55 : 1) : 0, ac.currentTime, 0.02);
+  music.gain.setTargetAtTime(on.music ? 0.32 * ducking * hushed : 0, ac.currentTime, hushed < 1 ? 0.08 : 0.05);
 }
 
 /* ---------- keeping the sound alive ----------
@@ -166,6 +166,14 @@ export const sound = {
   step: run((speed, wood) => { hiss({ f: wood ? 700 : 1000 + speed * 60, q: 1, a: 0.004, d: 0.04, v: 0.1 }); tone({ f: (wood ? 220 : 130) * (0.94 + Math.random() * 0.12), f2: 70, d: 0.05, v: wood ? 0.2 : 0.15 }); }),
   go: run(() => { cluck(1.15, 0, 0.05); cluck(1.45, 0.07, 0.07); }),
   cluck: run((p = 1) => { cluck(p, 0, 0.06, 0.3); }),
+  /** Hold to talk: soft and low, nothing sharp. start: the mic is on; send: off it goes; anything else: dropped. */
+  pip: run((kind) => {
+    if (kind === 'start') tone({ f: 330, f2: 392, a: 0.02, d: 0.1, v: 0.16 });
+    else if (kind === 'send') { tone({ f: 392, f2: 330, a: 0.015, d: 0.09, v: 0.14 }); tone({ f: 330, f2: 294, t: 0.09, a: 0.015, d: 0.1, v: 0.12 }); }
+    else tone({ f: 262, f2: 196, a: 0.02, d: 0.14, v: 0.14 });
+  }),
+  /** Cross: two low, soft clucks over a little rumble. Nothing sharp. */
+  grumble: run(() => { cluck(0.62, 0, 0.09, 0.24); cluck(0.52, 0.12, 0.13, 0.2); tone({ type: 'triangle', f: 110, f2: 82, a: 0.03, d: 0.3, v: 0.14, filter: ['lowpass', 400, 0.7] }); }),
   hop: run(() => { cluck(1.3, 0, 0.09); hiss({ f: 500, f2: 1500, d: 0.2, v: 0.12 }); }),
   land: run(() => { tone({ f: 170, f2: 60, d: 0.09, v: 0.35 }); hiss({ f: 700, d: 0.06, v: 0.15 }); }),
   safe: run(() => { chime(4, 0, 0.42); chime(5, 0.07, 0.38); }),
@@ -562,6 +570,23 @@ let pace = 1;
 /** Slow motion slows the band down too. */
 export function setPace(k) { pace = k; }
 export function duck(k) { ducking = k; if (ac) setAudio({}); }
+/** A friend's voice is playing: the music steps right back and the effects a little, then come back. */
+export function hushFor(on) { hushed = on ? 0.2 : 1; if (ac) setAudio({}); }
+/**
+ * Plays a voice clip through the game's own sound, for a kind of clip the voice element can't play (Safari and a webm,
+ * say). Resolves to { stop(), done } or null if it can't be decoded.
+ */
+export async function playBytes(bytes) {
+  if (!ac) return null;
+  let buf;
+  try { buf = await ac.decodeAudioData(bytes.slice().buffer); } catch { return null; }
+  const s = ac.createBufferSource();
+  s.buffer = buf;
+  s.connect(master);
+  const done = new Promise((ok) => { s.onended = ok; });
+  s.start();
+  return { stop() { try { s.stop(); } catch { /* ended */ } }, done };
+}
 /** Menus and the results screen get a gentler arrangement of the same song. */
 const menu = () => { const s = typeof document !== 'undefined' && document.body?.dataset.screen; return !!s && s !== 'play'; };
 
