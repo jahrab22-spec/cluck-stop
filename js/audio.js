@@ -5,13 +5,14 @@ let room = null, voices = {};
 let skidNode = null, nextBeat = 0, heat = 0, ducking = 1, hushed = 1; // hushed: a friend's voice is playing
 let micOpen = false, easeUntil = 0, musicTo = 0; // micOpen: you hold to talk, so the music is right out of the way. easeUntil: come back gently
 
+export const MIC_SFX = 0.1; // sound effects while you hold to talk: low enough that the clip is your voice, not the game
 const midi = (n) => 440 * 2 ** ((n - 69) / 12);
 
 export function setAudio(opts) {
   on = { ...on, ...opts };
   if (!ac) return;
   const ease = clock() < easeUntil; // after a voice, or your own mic: back up slowly, not with a jump
-  sfx.gain.setTargetAtTime(on.sfx ? 0.9 * (hushed < 1 ? 0.55 : 1) * (micOpen ? 0.45 : 1) : 0, ac.currentTime, micOpen ? 0.03 : ease ? 0.2 : 0.02);
+  sfx.gain.setTargetAtTime(on.sfx ? 0.9 * (hushed < 1 ? 0.55 : 1) * (micOpen ? MIC_SFX : 1) : 0, ac.currentTime, micOpen ? 0.03 : ease ? 0.2 : 0.02);
   musicTo = on.music && !micOpen ? 0.32 * ducking * hushed : 0;
   music.gain.setTargetAtTime(musicTo, ac.currentTime, micOpen ? 0.04 : hushed < 1 ? 0.08 : ease ? 0.3 : 0.05);
 }
