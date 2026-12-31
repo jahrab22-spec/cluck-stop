@@ -274,7 +274,7 @@ export function makeSpectator(o) {
   function startRide(v, i) {
     const was = view.led, brink = was.x + was.end + (was.ledge.slide?.amp ?? 0), rise = RISE[i % RISE.length];
     const next = build(i);
-    const voy = makeVoyage({ scene: o.scene, from: was.biome, to: next.biome, x0: brink, y0: was.y, rise, seed: `${o.seed}/${i}`, kind: rideFor(o.seed, i), calm: !!o.calm });
+    const voy = makeVoyage({ scene: o.scene, from: was.biome, to: next.biome, x0: brink, y0: was.y, rise, seed: `${o.seed}/${i}`, kind: rideFor(o.seed, i), calm: !!o.calm, judged: false }); // the feed steers it perfectly, but can't know if they did: the fox stays on
     next.place(voy.x1, voy.y1);
     o.scene.add(next.group);
     view.nx = next;

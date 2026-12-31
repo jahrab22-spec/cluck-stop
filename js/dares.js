@@ -108,8 +108,60 @@ export function historyText(card, them, most = 5) {
   return `${cut ? '… ' : ''}${parts.join(' → ')}`;
 }
 
-/** Badge number: dares waiting for you to play, anything new you haven't looked at, and fresh live invites to you. */
-export const needCount = ({ cards, live }, me) => cards.filter((c) => c.status === 'play' || c.unread).length + live.filter((d) => d.to === me).length;
+/** How long a dare is kept before it is cleared away (cloud.js deletes it then). */
+export const KEEP_FOR = 14 * 864e5;
+/**
+ * Which list a card goes in. 'turn': yours to play (their dare, or they beat yours and you can get it back).
+ * 'wait': you've played, it's on them (your dare they haven't played, or you beat theirs and they can get it back).
+ * 'done': settled (a dare held): who won, and a rematch if you like.
+ */
+export const SECTION = { play: 'turn', beaten: 'turn', waiting: 'wait', won: 'wait', lost: 'done', held: 'done' };
+/** Whole days before the dare on a card is cleared away (1 on its last day), or null if it has no time on it. */
+export function daysLeft(c, now = Date.now()) {
+  const at = c?.latest?.at;
+  if (!Number.isFinite(at)) return null;
+  return Math.max(0, Math.ceil((at + KEEP_FOR - now) / 864e5));
+}
+/**
+ * The dares in three lists, each in the order to show it. Live invites go in too, as entries with `live: true`
+ * (to you: your turn, at the top; from you: waiting). Your turn: live invites, then dares about to run out (soonest
+ * first), then newest. Waiting: newest first. Finished: anything new first, then newest.
+ */
+export function sections({ cards = [], live = [] } = {}, me, { now = Date.now(), soon = 2 } = {}) {
+  const out = { turn: [], wait: [], done: [] };
+  for (const d of live) (d.to === me ? out.turn : out.wait).push({ key: `live:${d.id}`, live: true, latest: d, friend: d.from === me ? d.to : d.from, mine: d.from === me, at: d.at ?? 0, unread: d.from !== me });
+  for (const c of cards) out[SECTION[c.status] ?? 'done'].push(c);
+  const urgent = (c) => { if (c.live) return false; const n = daysLeft(c, now); return n != null && n <= soon; };
+  out.turn.sort((a, b) => (!!b.live - !!a.live) || (urgent(b) - urgent(a)) || (urgent(a) ? a.latest.at - b.latest.at : 0) || b.at - a.at);
+  out.wait.sort((a, b) => b.at - a.at);
+  out.done.sort((a, b) => (!!b.unread - !!a.unread) || b.at - a.at);
+  return out;
+}
 
-/** Cards with nothing left to do and nothing new: what "Clear finished" takes away. */
-export const finished = (c) => c.status !== 'play' && c.status !== 'waiting' && !c.unread;
+/** Badge number: what's your turn, live invites to you included. */
+export const needCount = (grouped, me) => sections(grouped, me).turn.length;
+
+/** Settled cards: what "Clear all" on the Finished list takes away. */
+export const finished = (c) => SECTION[c.status] === 'done';
+
+/**
+ * What a row says, in two short parts: `main` (the score state, bold) and `aside` (who it's on, how long is left, or
+ * the two scores, the winner's first), and the one thing to do: 'play', 'join', 'rematch' or null (nothing to do but
+ * wait). The row already names the friend, so only a wait names them again. `them`: the friend's name.
+ * Live invites (entries from sections) need `raceName`.
+ */
+export function cardText(c, them, { now = Date.now(), raceName = () => 'Duel', soon = 2 } = {}) {
+  const d = c.latest, s = (n) => scoreText(d, n), short = (n) => (unitOf(d) === 'cm' && Number.isFinite(n) ? String(Math.round(n * 10) / 10) : scoreText(d, n, true)); // the unit once: "your 12.3 vs 14.2 cm"
+  if (c.live) return c.mine
+    ? { main: `You asked for a ${raceName(d.mode)}`, aside: `waiting for ${them}`, act: null }
+    : { main: `Wants a ${raceName(d.mode)}, now!`, aside: '', act: 'join' };
+  const n = daysLeft(c, now), left = SECTION[c.status] === 'turn' && n != null && n <= soon ? (n <= 1 ? 'last day!' : `${n} days left`) : '';
+  switch (c.status) {
+    case 'play': return { main: `Beat ${s(c.toBeat)}`, aside: left, act: 'play', urgent: !!left };
+    case 'beaten': return { main: `Beat ${s(c.toBeat)}`, aside: left || `they beat your ${short(d.target)}`, act: 'play', urgent: !!left };
+    case 'waiting': return { main: `You set ${s(c.toBeat)}`, aside: `waiting for ${them}`, act: null };
+    case 'won': return { main: `You beat it with ${s(c.toBeat)}`, aside: `waiting for ${them}`, act: null };
+    case 'held': return { main: 'You won', aside: `${short(d.target)} vs ${s(d.got)}`, act: 'rematch' }; // the winner's score first
+    default: return { main: 'They won', aside: `${short(d.target)} vs ${s(d.got)}`, act: 'rematch' }; // lost
+  }
+}

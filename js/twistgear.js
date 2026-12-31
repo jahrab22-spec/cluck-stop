@@ -238,17 +238,27 @@ function label(text, color, w = 256, h = 128, size = 92) {
 export function makeTwistSign(kind, ledge, facing) {
   const root = new THREE.Group(), parts = [];
   if (kind === 'double') {
-    const mat = label('×2', '#ffe14d'), card = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.95), mat);
+    // A card hanging over the gold tip, at a prize's height: stop on gold and it flies to you with the double corn.
+    // main.js sets `at` every frame ({ x, y }: over the tip, lifted above a prize if the ledge has one too).
+    const mat = label('×2', '#ffe14d'), card = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.65), mat);
     card.renderOrder = 4;
     root.add(card);
     parts.push(card);
-    root.position.set(ledge.cliff + 0.2, 1.7, -0.2); // over the brink, where you are looking
-    return {
-      root,
-      update(dt, t) { card.lookAt(_o.position.copy(root.getWorldPosition(_o.position)).add(facing)); card.position.y = Math.sin(t * 3) * 0.08; card.scale.setScalar(1 + Math.sin(t * 6) * 0.04); },
-      win() { card.scale.setScalar(1.4); },
+    let taken = false;
+    const sign = {
+      root, card, at: null,
+      update(dt, t) {
+        if (taken) return;
+        const x = sign.at?.x ?? ledge.edge - Math.min(0.24, (ledge.edge - ledge.gold) / 2), y = sign.at?.y ?? 1.24;
+        card.position.set(x, y + 0.1 + Math.sin(t * 3) * 0.06, 0);
+        card.lookAt(_o.position.copy(card.getWorldPosition(_o.position)).add(facing));
+        card.scale.setScalar(1 + Math.sin(t * 6) * 0.05);
+      },
+      /** Taken: main.js flies the card over. */
+      win() { taken = true; },
       dispose() { card.geometry.dispose(); mat.map.dispose(); mat.dispose(); },
     };
+    return sign;
   }
   // The dare: a red line across the plank this far from the edge, and a flag saying how far.
   const cm = dareCm(ledge), at = ledge.edge0 - cm / CM_PER_UNIT;

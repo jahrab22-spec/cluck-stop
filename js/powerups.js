@@ -13,16 +13,18 @@ import { stopPoint, judge, CM_PER_UNIT } from './physics.js';
  * lasts: planks it works on, counted from the next one you land on. A plank it can't work on (a loop, fog, a see-saw...)
  * doesn't use it up: it waits. The bumper works once in that time. The mystery egg hatches after `golds` gold stops.
  * odds: how often each turns up. color: the bubble, the HUD chip and the pop.
+ * how: 'auto' works by itself once you have it, 'tap' needs a tap from you (only the Anchor). use: that, said in one line,
+ * the first times you pick one up and in the shop. The HUD chip says AUTO or TAP.
  */
 export const POWERUPS = {
-  eye: { name: 'Hawk eye', hint: 'A ring shows where you’d stop. Let go when it’s gold', short: 'See where you’ll stop', lasts: 2, odds: 3, color: '#22c9a6' },
-  anchor: { name: 'Anchor', hint: 'Let go, then tap to stop dead', short: 'Tap in a slide to stop', lasts: 2, odds: 3, color: '#4f7de8' },
-  bumper: { name: 'Bumper', hint: 'Go too far and it bounces you back', short: 'Overshoot? Bounce back', lasts: 3, odds: 3, color: '#ff5a4f' },
-  twin: { name: 'Twin gold', hint: 'A second gold spot, far from the edge', short: 'A second gold spot', lasts: 2, odds: 3, color: '#ffa41f' },
-  mystery: { name: 'Mystery egg', hint: '3 golds hatch it into a power-up', short: '3 golds hatch it', golds: 3, odds: 2, color: '#a46bff' },
+  eye: { name: 'Hawk eye', hint: 'A ring runs ahead to where you’ll stop. Let go when it’s gold', short: 'See where you’ll stop', how: 'auto', use: 'Works by itself: a ring shows where you’ll stop', lasts: 2, odds: 3, color: '#22c9a6' },
+  anchor: { name: 'Anchor', hint: 'Let go, then tap to stop dead', short: 'Tap in a slide to stop', how: 'tap', use: 'You tap: let go, then tap the screen to stop dead', lasts: 2, odds: 3, color: '#4f7de8' },
+  bumper: { name: 'Bumper', hint: 'Works by itself: go too far and it bounces you back', short: 'Overshoot? Bounce back', how: 'auto', use: 'Works by itself: overshoot and it bounces you back', lasts: 3, odds: 3, color: '#ff5a4f' },
+  twin: { name: 'Twin gold', hint: 'A second gold spot, far from the edge', short: 'A second gold spot', how: 'auto', use: 'Works by itself: a second gold spot to stop on', lasts: 2, odds: 3, color: '#ffa41f' },
+  mystery: { name: 'Mystery egg', hint: '3 golds hatch it into a power-up', short: '3 golds hatch it', how: 'auto', use: 'Works by itself: 3 golds hatch it into a power-up', golds: 3, odds: 2, color: '#a46bff' },
   // Double jumps: counted in jumps, not planks. Every jump you make while it lasts adds 2 to the big number, whatever the
   // plank (a loop, fog, a ledge flown over by jetpack): a jump is a jump. Bubbles only on double seeds (isDoubleSeed).
-  double: { name: 'Double jumps', hint: 'Your next 3 jumps count twice', short: 'Jumps count twice', lasts: 3, odds: 2, color: '#f0479b', jumps: true },
+  double: { name: 'Double jumps', hint: 'Your next 3 jumps count twice', short: 'Jumps count twice', how: 'auto', use: 'Works by itself: every jump adds 2 while it lasts', lasts: 3, odds: 2, color: '#f0479b', jumps: true },
 };
 /** What a power seed made before Double jumps deals, in the order it always dealt them. Its bubbles never change. */
 export const POWER_KINDS = ['eye', 'anchor', 'bumper', 'twin', 'mystery'];
@@ -127,12 +129,37 @@ export function powerWorks(kind, L, { fever = false } = {}) {
 
 /* ---------- Hawk eye ---------- */
 
-/** Where letting go after n ticks would stop you, and how that would be judged: the ring the Hawk eye draws. */
-export function eyeRing(L, path, n, { twin = null, fever = false } = {}) {
-  const s = stopPoint(L, path, n);
+// The ring runs ahead of you by a reaction time: it shows where you will stop if you let go when you SEE it, not where
+// letting go this very instant would. A gold window is only a few hundredths of a second long, and nobody reacts that
+// fast, so a ring showing "now" always turned gold too late. It goes amber just before it turns gold: get ready.
+export const EYE_LEAD = 0.25; // seconds: about how long a finger takes to react to the ring
+export const EYE_READY = 0.3; // seconds before gold that the ring turns amber
+const TPS = 480; // ticks a second (physics.js)
+/** The lead in ticks. rate: how fast the ledge's clock runs (below 1 in slow motion), so the lead is the same in seconds. */
+export const eyeLead = (rate = 1, secs = EYE_LEAD) => Math.max(0, Math.round(secs * TPS * Math.max(0, rate)));
+const verdictAt = (L, path, m, twin, fever) => {
+  const s = stopPoint(L, path, m);
   let end = judge(L, s);
   if (end === 'safe' && (fever || inTwin(twin, s))) end = 'perfect';
   return { s, end };
+};
+/**
+ * The ring the Hawk eye draws: where letting go `lead` ticks after tick n would stop you, and how that would be judged.
+ * soon: not gold yet, but gold within `ready` ticks more (the amber "get ready").
+ */
+export function eyeRing(L, path, n, { twin = null, fever = false, lead = 0, ready = 0 } = {}) {
+  const last = path.s.length - 1, m = Math.min(last, Math.max(0, n + lead));
+  const r = verdictAt(L, path, m, twin, fever);
+  r.soon = false;
+  if (r.end !== 'perfect' && r.end !== 'fall' && ready > 0) {
+    const step = Math.max(1, Math.min(6, Math.round(ready / 24))); // finer than the shortest gold window
+    for (let k = m + step; k <= Math.min(last, m + ready); k += step) {
+      const e = verdictAt(L, path, k, twin, fever).end;
+      if (e === 'perfect') { r.soon = true; break; }
+      if (e === 'fall') break;
+    }
+  }
+  return r;
 }
 
 /* ---------- Anchor ---------- */

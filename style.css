@@ -284,8 +284,8 @@ body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
 .fr-row b{font:400 18px/1.15 "Titan One",sans-serif;grid-column:2;min-width:0;overflow-wrap:anywhere}.fr-row small{grid-column:2;font-size:13px;opacity:.65}.fr-row .rec{grid-column:3;grid-row:1;font:400 18px/1 "Titan One",sans-serif}
 .fr-row .dot{grid-row:1/3;width:13px;height:13px;border-radius:50%;background:#cfd6e2;border:2px solid var(--ink)}.fr-row .dot.on{background:#58d63f}
 .fr-row .acts{grid-column:1/-1;display:flex;gap:7px;margin-top:9px}.fr-row .acts .btn{flex:1;min-height:42px;font-size:16px;box-shadow:0 3px 0 var(--ink)}.fr-row .acts .btn.quiet{flex:0 0 auto;background:#eef1f6}.fr-row .acts .btn.icon{width:42px;padding:0}
-.fr-row.dare{grid-template-columns:1fr}.fr-row.dare b,.fr-row.dare small{grid-column:1}.fr-row.dare .acts{margin-top:7px}.fr-row.new{background:#fff6cf}.fr-row.sent{opacity:.75}
-.fr-row.top{grid-template-columns:28px 1fr auto}.fr-row.top .place{font:400 18px/1 "Titan One",sans-serif;opacity:.6}.fr-row.top.me{background:#fff6cf}
+.fr-row.new{background:#fff6cf}
+.fr-row.top .place{font:400 18px/1 "Titan One",sans-serif;opacity:.6}.fr-row.top.me{background:#fff6cf}
 .fr-empty{text-align:center;font-size:15px;opacity:.75;padding:10px 6px;text-wrap:balance}
 .fr-chips{display:flex;gap:5px}.fr-chips button{flex:1;min-height:36px;border:2px solid var(--ink);border-radius:11px;background:#fff;font:400 14px/1 "Titan One",sans-serif}.fr-chips button.on{background:var(--ink);color:#fff}
 #fr-add{margin-top:10px}
@@ -296,12 +296,30 @@ body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
 #fr-keep .row{margin-top:4px;gap:6px}#fr-keep .row .fr-link{flex:1;margin-top:0}#fr-keep-set .fr-in{flex:1;min-width:0;margin-top:0}#fr-keep-set .btn{min-height:52px}
 #send{position:fixed;inset:0;z-index:7;display:none;align-items:flex-end;justify-content:center;padding:12px 12px calc(var(--bot) + 14px);background:rgb(42 26 58/.45)}#send.show{display:flex}#send header{display:flex;align-items:center;justify-content:space-between}#send h2{font-size:30px}#sd-line{margin-top:6px}#sd-link{width:100%;margin-top:12px}
 #invite{position:fixed;left:50%;top:calc(var(--top) + 64px);z-index:8;width:min(92vw,400px);transform:translate(-50%,calc(-100% - var(--top) - 90px));visibility:hidden;transition:transform .35s cubic-bezier(.25,1.4,.5,1),visibility 0s .35s;background:#fff;border:3px solid var(--ink);border-radius:20px;box-shadow:0 6px 0 var(--ink);padding:12px 14px 14px;text-align:center;pointer-events:auto}#invite.show{transform:translate(-50%,0);visibility:visible;transition:transform .35s cubic-bezier(.25,1.4,.5,1)}#invite b{font:400 20px/1.15 "Titan One",sans-serif}#invite .row{margin-top:10px}#invite .btn{flex:1;min-height:46px;box-shadow:0 4px 0 var(--ink)}
-/* Dare cards: one per friend and level */
-.fr-row.dare{row-gap:2px}.dt-head{display:flex;align-items:center;gap:8px;font-size:13px}.dt-kind{flex:1;text-transform:uppercase;letter-spacing:.5px;opacity:.6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dt-when{opacity:.6;white-space:nowrap}
-.dt-new{font:400 12px/1 "Titan One",sans-serif;font-style:normal;color:#fff;background:var(--red);border:2px solid var(--ink);border-radius:9px;padding:3px 6px 2px}
-.fr-row.dare .dt-level{font-size:20px;color:var(--red)}.dt-line{font-size:16px;line-height:1.2}.fr-row.dare .dt-hist{font-size:13px;opacity:.7;margin-top:2px;overflow-wrap:anywhere}
-.dt-wait{flex:1;display:grid;place-items:center;font-size:15px;opacity:.6}.fr-row.unread{box-shadow:inset 6px 0 0 var(--red)}.fr-row.live{background:#dff6ff}
-.fr-clear{width:100%;min-height:44px;font-size:15px;background:#eef1f6;box-shadow:0 3px 0 var(--ink)}
+/* Dares in three lists (Your turn, Waiting for them, Finished): one row each, the rest on a tap */
+#fr-main{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}#fr-main>*{flex:none}#fr-main #fr-list{display:flex;flex-direction:column;flex:0 1 auto;min-height:150px;max-height:none;overscroll-behavior:contain}#fr-list>*{flex:none}
+.fr-face{position:relative;display:block;width:40px;height:40px;border-radius:50%;background:#e4f4fd;border:2.5px solid var(--ink);font-style:normal}.fr-face svg{position:absolute;inset:-1px;width:calc(100% + 2px);height:calc(100% + 2px)}
+.fr-face.on::after{content:"";position:absolute;right:-4px;bottom:-3px;width:13px;height:13px;border-radius:50%;background:#58d63f;border:2.5px solid var(--ink)}
+.fr-row .fr-face{grid-column:1;grid-row:1/3}.fr-row.friend{min-height:62px}
+.fr-row.top{grid-template-columns:22px auto minmax(0,1fr) auto}.fr-row.top .fr-face{grid-column:2;grid-row:1;width:32px;height:32px}.fr-row.top b{grid-column:3}.fr-row.top .rec{grid-column:4}
+.dt-sec{position:sticky;top:-2px;z-index:1;display:flex;align-items:center;gap:7px;min-height:38px;margin:8px 0 -2px;padding:4px 2px;background:var(--paper);font:400 15px/1 "Titan One",sans-serif;letter-spacing:.3px;text-transform:uppercase}.dt-sec:first-child{margin-top:0}
+.dt-count{min-width:24px;height:24px;padding:0 7px;border-radius:12px;background:var(--ink);color:#fff;font:400 14px/24px "Titan One",sans-serif;font-style:normal;text-align:center;letter-spacing:0}.dt-sec.turn .dt-count{background:var(--red)}.dt-sec.done .dt-count{background:#8d8597}
+.dt-sec .dt-clear{margin-left:auto;min-height:36px;padding:0 12px;border-width:2px;border-radius:12px;font-size:14px;text-transform:none;letter-spacing:0;background:#eef1f6;box-shadow:0 2px 0 var(--ink)}
+.dt-none{padding:0 4px 4px;font-size:14px;opacity:.65}
+.dt-more{width:100%;min-height:44px;padding:4px 10px;border-width:2px;font-size:15px;background:#eef1f6;box-shadow:0 3px 0 var(--ink)}
+.fr-row.dare{grid-template-columns:auto minmax(0,1fr) auto;column-gap:9px;row-gap:1px;min-height:64px;padding:7px 7px 7px 9px;cursor:pointer}.fr-row.dare.idle{padding-right:11px}
+.fr-row.dare .fr-face{width:36px;height:36px}.fr-row.dare.wait{background:#f4f5f9}.fr-row.dare.live{background:#dff6ff}
+.dt-who{grid-column:2;grid-row:1;display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap}
+.fr-row .dt-who b{flex:0 0 auto;max-width:62%;overflow:hidden;text-overflow:ellipsis;font-size:17px}
+.dt-level{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13px;opacity:.6}
+.dt-new{flex:none;align-self:center;width:11px;height:11px;margin-left:-2px;border-radius:50%;background:var(--red);border:2px solid var(--ink);font-size:0;color:transparent;overflow:hidden}
+.dt-who .dt-when{flex:none;margin-left:auto;padding-left:4px;font-size:12px;opacity:.55}
+.dt-line{grid-column:2;grid-row:2;min-width:0;font-size:13.5px;line-height:1.2}.fr-row .dt-line b{font:700 15.5px/1.2 "Baloo 2",system-ui,sans-serif}.dt-line span{opacity:.68}.fr-row.urgent .dt-line span{opacity:1;color:var(--red-d)}
+.fr-row .dt-go{grid-column:3;grid-row:1/3;min-width:74px;min-height:48px;padding:2px 10px 4px;border-radius:15px;font-size:17px;box-shadow:0 3px 0 var(--ink)}.fr-row.done .dt-go{min-width:0;min-height:44px;padding-inline:8px;font-size:14px;background:#fff}.fr-row.dare.done .fr-face{width:32px;height:32px}
+.fr-row.dare.idle .dt-line{grid-column:2/-1}
+.dt-more-box{grid-column:1/-1;margin-top:7px;padding-top:7px;border-top:2px dashed rgb(42 26 58/.18);cursor:auto}.dt-more-box small{display:block;font-size:13px;line-height:1.3;opacity:.75;overflow-wrap:anywhere}
+.fr-row.dare .acts{margin-top:7px}.fr-row.dare .acts .btn.quiet{flex:1}
+.fr-row.dare:focus-visible,.fr-row.friend:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
 .fr-row .acts .btn,.fr-row .acts .btn.icon{min-height:44px}.fr-row .acts .btn.icon{width:44px}
 /* Play online: your friends, a tap away */
 #n-friends,#n-ask{margin-top:16px;padding-top:12px;border-top:3px dashed rgb(42 26 58/.18)}
@@ -314,7 +332,7 @@ body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
 #online .card,#friends .card{overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
 #fr-tabs button{min-height:44px}.fr-chips button{min-height:40px}
 #b-party.live small::before{content:"";display:inline-block;width:8px;height:8px;margin-right:4px;border-radius:50%;background:#58d63f;border:1.5px solid var(--ink);vertical-align:1px}
-@media (max-height:700px){#n-line{margin-top:6px;font-size:15px}#online .btn.big{margin-top:10px;min-height:52px}#n-start p{margin-top:10px}#n-friends{margin-top:12px;padding-top:9px}#n-input{height:48px}.fr-row.dare{padding:7px 10px}.fr-row.dare .acts{margin-top:5px}}
+@media (max-height:700px){#n-line{margin-top:6px;font-size:15px}#online .btn.big{margin-top:10px;min-height:52px}#n-start p{margin-top:10px}#n-friends{margin-top:12px;padding-top:9px}#n-input{height:48px}.fr-row.dare{min-height:60px;padding:6px 8px 6px 10px}.fr-row.dare .acts{margin-top:5px}.dt-sec{min-height:34px}}
 /* Duel setup (match length, floors, players), the online lobby, the podium for 3-4, and pads for 3-4 */
 .setup{display:grid;gap:7px;margin-top:12px}.setup>div{display:flex;align-items:center;gap:8px}.setup span{width:70px;flex:none;font:700 15px/1.05 "Baloo 2",system-ui,sans-serif;text-align:left}
 .seg{flex:1;display:flex;gap:5px}.seg button{flex:1;min-width:0;min-height:40px;border:3px solid var(--ink);border-radius:12px;background:#fff;font:400 15px/1 "Titan One",sans-serif;color:var(--ink);box-shadow:0 3px 0 var(--ink);padding:0 2px}.seg button.on{background:var(--corn)}.seg button:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}.seg button:focus-visible{outline:4px solid var(--sky)}
@@ -457,31 +475,57 @@ body.spectating #score,body.spectating #under,body.spectating #trip,body.spectat
 #over .card{max-height:100%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}
 #o-nums .num{font-size:clamp(54px,19vw,82px)}
 
-/* Your pocket (bag.js): the shop's power-ups, a button each down the left edge, fired when you tap. Clear of the score, the
-   corn and chips above, and of the bird and the fox below. Taps here never reach the game: they are not a run. */
-#bag{position:fixed;left:6px;top:max(calc(var(--top) + 180px),30vh);max-height:32vh;scroll-snap-type:y mandatory;display:none;flex-direction:column;gap:7px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:3px 8px 6px 2px;z-index:3;touch-action:pan-y}#bag::-webkit-scrollbar{display:none}
+/* Your pocket (bag.js): the shop's power-ups, a button each, fired when you tap. A column up from the bottom corner, where
+   the thumb already is while you hold to run: the first one you carry sits lowest. Right-handed by default; the shop's
+   "Pocket on the left" puts it in the other corner (body.lefty). Clear of the bird, the fox and the plank, and the coach
+   and toasts go narrower to make room. Taps here never reach the game: they are not a run, and a finger already holding
+   to run keeps running. */
+#bag{position:fixed;right:max(6px,env(safe-area-inset-right,0px));bottom:calc(var(--bot) + 12px);max-height:50vh;scroll-snap-type:y mandatory;scroll-padding:9px 0 7px;display:none;flex-direction:column-reverse;gap:9px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:9px 7px 7px 9px;z-index:3;touch-action:pan-y}#bag::-webkit-scrollbar{display:none}
+body.lefty #bag{right:auto;left:max(6px,env(safe-area-inset-left,0px))}
 body[data-screen=play].bagged #bag{display:flex}
 body.paused #bag,body.film #bag,body.spectating #bag,body.paused #bag-hint,body.film #bag-hint{visibility:hidden}
-#bag button{position:relative;flex:none;scroll-snap-align:start;width:46px;height:46px;min-height:0;padding:0;margin:0;border:3px solid var(--ink);border-radius:50%;background:#fff;box-shadow:0 3px 0 var(--ink);display:grid;place-items:center;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:filter .2s,opacity .2s}
-#bag button svg{width:29px;height:29px;pointer-events:none}
-#bag button b{position:absolute;right:-7px;bottom:-6px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--ink);color:#fff;font:400 12px/20px "Titan One",sans-serif;pointer-events:none}
-#bag button:active:not(.no){transform:translateY(3px);box-shadow:0 0 0 var(--ink)}
+#bag button{position:relative;flex:none;scroll-snap-align:end;width:58px;height:58px;min-height:0;padding:0;margin:0;border:3px solid var(--ink);border-radius:50%;background:#fff;box-shadow:0 4px 0 var(--ink);display:grid;place-items:center;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:filter .2s,opacity .2s}
+#bag button svg{width:35px;height:35px;pointer-events:none}
+#bag button b{position:absolute;right:-6px;bottom:-5px;min-width:21px;height:21px;padding:0 5px;border-radius:11px;background:var(--ink);color:#fff;font:400 13px/21px "Titan One",sans-serif;pointer-events:none}
+#bag button i{display:none;position:absolute;left:50%;top:-8px;transform:translateX(-50%);padding:1px 5px 0;border-radius:7px;background:var(--corn);color:var(--ink);border:2px solid var(--ink);font:400 10px/1.2 "Titan One",sans-serif;font-style:normal;letter-spacing:.04em;pointer-events:none}#bag.new button i{display:block}
+#bag button:active:not(.no){transform:translateY(4px);box-shadow:0 0 0 var(--ink)}
 #bag button.no{filter:grayscale(1);opacity:.5;box-shadow:0 1px 0 var(--ink)}
 #bag button.fired{animation:bagpop .45s cubic-bezier(.3,1.7,.5,1)}#bag button.nope{animation:rattle .3s}
 @keyframes bagpop{0%{transform:scale(1)}35%{transform:scale(1.32);background:var(--corn)}100%{transform:scale(1)}}
-#bag-hint{position:fixed;left:62px;top:calc(max(calc(var(--top) + 180px),30vh) + 6px);max-width:min(190px,calc(100vw - 80px));margin:0;padding:7px 10px 6px;border-radius:11px;background:var(--ink);color:#fff;font:700 14px/1.15 "Baloo 2",system-ui,sans-serif;pointer-events:none;z-index:3;animation:hintside 1.6s ease-in-out infinite}
-#bag-hint::before{content:"";position:absolute;right:100%;top:12px;border:7px solid transparent;border-right-color:var(--ink)}#bag-hint[hidden],body:not(.bagged) #bag-hint,body:not([data-screen=play]) #bag-hint{display:none}
-@keyframes hintside{50%{transform:translateX(4px)}}
-@media (max-height:720px){#bag button{width:42px;height:42px}#bag button svg{width:26px;height:26px}#bag-hint{left:58px}}
+#bag-hint{position:fixed;right:10px;bottom:calc(var(--bot) + 90px);max-width:min(200px,calc(100vw - 30px));margin:0;padding:7px 10px 6px;border-radius:11px;background:var(--ink);color:#fff;font:700 14px/1.15 "Baloo 2",system-ui,sans-serif;pointer-events:none;z-index:3;animation:hintup 1.6s ease-in-out infinite}
+#bag-hint::before{content:"";position:absolute;top:100%;right:26px;border:8px solid transparent;border-top-color:var(--ink)}#bag-hint[hidden],body:not(.bagged) #bag-hint,body:not([data-screen=play]) #bag-hint{display:none}
+body.lefty #bag-hint{right:auto;left:10px}body.lefty #bag-hint::before{right:auto;left:26px}
+@keyframes hintside{50%{transform:translateX(4px)}}@keyframes hintup{50%{transform:translateY(-4px)}}
+body.bagged[data-screen=play] :is(#coach,#toast){left:calc(50% - 39px);width:max-content;max-width:calc(100vw - 94px)}body.bagged.lefty[data-screen=play] :is(#coach,#toast){left:calc(50% + 39px)}body.bagged[data-screen=play] #coach b{max-width:calc(100vw - 150px)}
+@media (max-height:720px){#bag{gap:8px;max-height:46vh}#bag button{width:52px;height:52px}#bag button svg{width:31px;height:31px}body.bagged[data-screen=play] :is(#coach,#toast){left:calc(50% - 36px);max-width:calc(100vw - 88px)}body.bagged.lefty[data-screen=play] :is(#coach,#toast){left:calc(50% + 36px)}}
 /* Double jumps: the +2 that flies up by the big number, the ×2 chip, and the end card's "(6 doubled)". */
 #hud{--twice:#ff8fd0}
 #twice{position:absolute;left:calc(50% + 46px);top:6px;font:400 34px/1 "Titan One",sans-serif;color:var(--twice);text-shadow:var(--line);opacity:0;pointer-events:none}
 #twice.show{animation:gain 1.15s cubic-bezier(.25,1.4,.5,1) both}
 #kit .live.pw.dbl{background:var(--pw)}
+/* AUTO or TAP on a power-up chip: does it work by itself, or do you tap? (powerups.js how) */
+#kit .live.pw{position:relative}#kit:has(.how){row-gap:10px;padding-top:3px}#kit .live .how{position:absolute;right:-5px;top:-7px;padding:1px 4px 0;border-radius:6px;background:#fff;color:var(--ink);border:1.5px solid var(--ink);font:400 9px/1.15 "Titan One",sans-serif;font-style:normal;letter-spacing:.03em;text-shadow:none;pointer-events:none}#kit .live .how.tap{background:var(--corn)}
 #o-nums .twice{color:#f0479b;font-weight:700;text-transform:none;letter-spacing:0}
 @media (prefers-reduced-motion:reduce){#bag button.fired,#bag-hint,#twice.show{animation:none}}
 #f-kit .kit-row{position:relative;display:flex;min-width:0}#f-kit .kit-row>button:first-child{flex:1;min-width:0}
 #f-kit .kit-row:last-child:nth-child(odd){grid-column:1/-1}
 #f-kit .have{position:absolute;left:8px;top:8px;min-width:24px;height:24px;padding:0 6px;border-radius:12px;background:var(--ink);color:#fff;font:400 14px/24px "Titan One",sans-serif;font-style:normal}
 #f-kit .kit-row .back{position:absolute;right:6px;top:6px;width:34px;height:34px;min-height:0;padding:0;border-radius:50%;font-size:18px;line-height:1;display:grid;place-items:center;border:3px solid var(--ink);background:#fff;flex-direction:row}
+#f-how{margin:0 0 10px;padding:8px 12px;border:3px solid var(--ink);border-radius:16px;background:#fff8dc;font:600 14px/1.3 "Baloo 2",system-ui,sans-serif}#f-how summary{cursor:pointer;font-weight:800;font-size:16px}#f-how p{margin:7px 0 0}#f-how p b{font-weight:800}#f-how .how{display:inline-block;padding:1px 5px 0;border-radius:6px;background:#fff;border:1.5px solid var(--ink);font:400 10px/1.2 "Titan One",sans-serif;font-style:normal;vertical-align:1px}#f-how .how.tap{background:var(--corn)}
+#f-side{display:flex;align-items:center;gap:6px;margin:0 0 10px;font:700 14px/1.2 "Baloo 2",system-ui,sans-serif}#f-side span{flex:1}#f-side button{min-height:36px;padding:3px 11px 4px;border:3px solid var(--ink);border-radius:13px;background:#fff;font:700 14px/1 "Baloo 2",system-ui,sans-serif;color:var(--ink)}#f-side button.sel{background:var(--corn)}
 .kit-note{display:block;font:700 13px/1.2 "Baloo 2",system-ui,sans-serif;opacity:.75;text-transform:none;letter-spacing:0;margin-top:2px}
+#ver{margin-top:10px;font-size:12px;opacity:.6;color:#fff;text-shadow:0 1px 2px rgb(42 26 58/.6);letter-spacing:.02em}
+/* A ride's perfect counter (main.js, rideCount): gold while still on, grey once missed, glowing when done. */
+#ride-count{display:flex;flex-direction:column;align-items:flex-start;gap:3px;margin-top:-2px}#ride-count[hidden]{display:none}
+#ride-count span{display:inline-flex;align-items:center;gap:5px;padding:3px 12px 3px 8px;border-radius:15px;background:rgb(42 26 58/.55);border:2px solid transparent;font:400 19px/1 "Titan One","Baloo 2",sans-serif;color:#fff;text-shadow:var(--line);transition:background .25s,border-color .25s,opacity .25s,transform .15s}
+#ride-count svg{width:20px;height:20px}
+#ride-count.on span{border-color:var(--corn);color:var(--corn)}
+#ride-count.lost span{background:rgb(42 26 58/.35);border-color:rgb(255 255 255/.25);color:#c9c4d6;opacity:.75}#ride-count.lost svg{filter:grayscale(1)}
+#ride-count.done span{background:var(--corn);border-color:#fff;color:var(--ink);text-shadow:none;animation:rc-done .5s}
+@keyframes rc-done{40%{transform:scale(1.25)}}
+#ride-count small{max-width:128px;font:700 14px/1.2 "Baloo 2",system-ui,sans-serif;color:#fff;text-shadow:var(--line)}#ride-count small:empty{display:none}
+#banner.perfect{color:var(--corn);top:27%}#banner.perfect.show{animation-duration:2.4s}
+#bag-more{position:fixed;right:max(6px,env(safe-area-inset-right,0px));width:58px;min-height:0;height:30px;padding:0;margin:0;border:3px solid var(--ink);border-radius:15px;background:var(--corn);color:var(--ink);font:400 14px/1 "Titan One",sans-serif;box-shadow:0 3px 0 var(--ink);z-index:6;touch-action:none}
+#bag-more[hidden],body:not([data-screen=play]) #bag-more,body:not(.bagged) #bag-more,body.paused #bag-more,body.film #bag-more,body.spectating #bag-more{display:none}
+body.lefty #bag-more{right:auto;left:max(6px,env(safe-area-inset-left,0px))}
+@media (max-height:720px){#bag-more{width:52px}}

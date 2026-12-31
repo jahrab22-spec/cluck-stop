@@ -269,10 +269,10 @@ export function makeEyeRing() {
   return {
     root,
     show(end, t) {
-      const gold = end === 'perfect';
-      ring.material.color.set(gold ? '#ffcf1f' : end === 'fall' ? '#ff4b3e' : end === 'short' ? '#c7cdd8' : '#ffffff');
-      dot.material.color.set(gold ? '#ffcf1f' : '#22c9a6');
-      root.scale.setScalar(gold ? 1.2 + Math.sin(t * 26) * 0.1 : 1);
+      const gold = end === 'perfect', soon = end === 'soon'; // soon: gold in a moment, get ready
+      ring.material.color.set(gold ? '#ffcf1f' : soon ? '#ff9a2e' : end === 'fall' ? '#ff4b3e' : end === 'short' ? '#c7cdd8' : '#ffffff');
+      dot.material.color.set(gold ? '#ffcf1f' : soon ? '#ff9a2e' : '#22c9a6');
+      root.scale.setScalar(gold ? 1.2 + Math.sin(t * 26) * 0.1 : soon ? 1.06 + Math.sin(t * 12) * 0.05 : 1);
     },
     dispose() { root.removeFromParent(); ring.geometry.dispose(); dot.geometry.dispose(); ring.material.dispose(); dot.material.dispose(); },
   };

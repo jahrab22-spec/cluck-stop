@@ -1,3 +1,4 @@
+import { VERSION } from './config.js';
 // Cluck Stop: the game loop, rules, camera and screens.
 import { THREE, Builder, SHAPES, makeBackdrop, makeSea, makeStars, setSky, bloomSky, updateSky, setResolution } from './gfx.js';
 import { spring } from './motion.js';
@@ -43,7 +44,7 @@ import { tickTwists, lockTwists, resetTwists, landCart, rollCart, lockBridge, tw
 import { makeTwistSign } from './twistgear.js';
 import { makeFinish, verdictOf, chase as chaseMark, fmtGap, stampsFor } from './finish.js';
 import { makeBest, paintCard, placeOf } from './highlight.js';
-import { POWERUPS, powerFor, orbAt, powerWorks, eyeRing, anchorSkid, bumpSkid, twinSpot, twinJudge, inTwin, hatchFor, powerSeed, plainSeed, doubleSeed, MAX_DOUBLE, countJump, doubledNote } from './powerups.js'; // power-ups: bubbles on the run-up
+import { POWERUPS, powerFor, orbAt, powerWorks, eyeRing, eyeLead, EYE_READY, anchorSkid, bumpSkid, twinSpot, twinJudge, inTwin, hatchFor, powerSeed, plainSeed, doubleSeed, MAX_DOUBLE, countJump, doubledNote } from './powerups.js'; // power-ups: bubbles on the run-up
 import { whyNot as bagWhy, take as bagTake, carried as bagCarried, buy as bagBuy, giveBack as bagGiveBack, count as bagCount, MAX_BAG } from './bag.js'; // your pocket: shop power-ups you fire when you like
 import { makeOrb, makeEyeRing, makeRail, makeTwinPatch, makeAnchor, makePowerItem } from './prizes.js';
 
@@ -562,7 +563,15 @@ function twistPay(gold, cm) {
   for (const f of TWISTS) if (L[f]) store.twists[f] = (store.twists[f] ?? 0) + 1;
   if (gold && L.cart) { cur.gear.cart.win(); run.carts = (run.carts ?? 0) + 1; checkGoal(); }
   const later = (text) => setTimeout(() => { if (document.body.dataset.screen === 'play') toast(text); }, 420);
-  if (cur.twist === 'double' && gold) { const got = earn(DOUBLE_CORN, 'gold'); if (got) { later(`×2 gold!  +${got} corn`); sound.corn(8); } }
+  if (cur.twist === 'double' && gold && cur.sign && !cur.sign.taken) { // the ×2 card over the tip flies to you
+    cur.sign.taken = true;
+    cur.sign.win();
+    run.x2 = (run.x2 ?? 0) + 1;
+    const got = earn(DOUBLE_CORN, 'gold');
+    sound.grab(false);
+    pull(cur.sign.card, 0.4, () => { sound.corn(8); const b = bird.root.position; fx.confetti(b.x, b.y + 0.8, 0, 10); });
+    later(`×2 gold! Double corn${got ? `  +${got}` : ''}`);
+  } else if (cur.twist === 'double' && !gold && cur.sign && !cur.sign.taken && verdict === 'safe' && (store.x2miss = (store.x2miss ?? 0) + 1) <= 3) later('Stop on gold to grab the ×2');
   if (cur.twist !== 'dare' || !cur.sign || cur.sign.taken) return;
   const need = dareCm(L);
   if (cm <= need) {
@@ -581,7 +590,13 @@ function twistPay(gold, cm) {
 function twistFrame(dt) {
   if (!cur || !run) return;
   const L = cur.ledge;
-  for (const l of [cur, next]) l?.sign?.update(dt, time);
+  for (const l of [cur, next]) {
+    if (l?.twist === 'double' && l.sign) { // the ×2 card hangs over the gold tip like a prize, above the prize if there is one
+      const K = l.ledge;
+      l.sign.at = { x: K.edge - Math.min(0.24, (K.edge - K.gold) / 2), y: 1.24 + (K.seesaw ? l.height(K.edge) : 0) - (l === cur ? cur.bounce : 0) + (l.prize ? 0.55 : 0) };
+    }
+    l?.sign?.update(dt, time);
+  }
   if (L.cart && state === 'skid') rollCart(L, skidAt / 480);
   const inside = !!L.bubble && ['run', 'skid'].includes(state) && birdS >= L.bubble.a;
   if (inside && !bubbled) { bubbled = true; cur.gear.bubble.wobble(); sound.tape(false); fx.ring(wx(birdS), cur.y + 0.5, 12, '#bfe8ff', 0.8); }
@@ -729,7 +744,7 @@ function runOut() {
 
 const PW_LESSONS = 3; // planks each one is explained on, at the bottom
 let pwGo = { anchored: false, bump: null, bumpHit: false, twin: false }; // this go: what the power-ups did
-let pwEyeGold = false; // the Hawk eye's ring is on gold right now
+let pwEyeGold = false, pwEyeSoon = false; // the Hawk eye's ring is on gold right now (let go!), or about to be (get ready)
 let pwAnchor = null; // the anchor you dropped: { mesh, t }
 const pwRing = makeEyeRing();
 pwRing.root.visible = false;
@@ -781,7 +796,7 @@ function powerOn() {
   showKit();
 }
 /** Every go on a plank starts with the anchor up and the bumper ready. */
-function powerReset() { pwGo = { anchored: false, bump: null, bumpHit: false, twin: false }; pwEyeGold = false; }
+function powerReset() { pwGo = { anchored: false, bump: null, bumpHit: false, twin: false }; pwEyeGold = false; pwEyeSoon = false; }
 /** Ran through the bubble. */
 function grabOrb(o) {
   o.taken = true;
@@ -808,8 +823,9 @@ function gotPower(kind, hatched = false) {
   const b = bird.root.position;
   fx.confetti(b.x, b.y + 0.6, 0, 10);
   pop(`${p.name}!`, kind === 'mystery' ? `${run.egg} golds hatch it` : kind === 'double' ? `${hatched ? 'Out of the egg! ' : ''}Your next ${run.pw.double} jumps count twice` : `${hatched ? 'Out of the egg! ' : ''}Next ledge: ${p.short.toLowerCase()}`, 'gold');
-  if (kind === 'double' && !store.seen['pw-double']) { store.seen['pw-double'] = true; setTimeout(() => { if (document.body.dataset.screen === 'play') toast('Double jumps! Every jump adds 2 while the ×2 lasts'); }, 900); }
-  if (kind === 'mystery' && !store.seen['pw-mystery']) { store.seen['pw-mystery'] = true; setTimeout(() => { if (document.body.dataset.screen === 'play') toast(`Mystery egg! ${p.hint}`); }, 900); }
+  // Does it work by itself, or do you tap? Said the first two times you pick each one up (and on its HUD chip, always).
+  store.pwHow ??= {};
+  if ((store.pwHow[kind] ?? 0) < 2) { store.pwHow[kind] = (store.pwHow[kind] ?? 0) + 1; if (kind === 'double' || kind === 'mystery') store.seen[`pw-${kind}`] = true; setTimeout(() => { if (document.body.dataset.screen === 'play') toast(`${p.name} ${p.how === 'tap' ? 'needs your tap' : 'works by itself'}: ${p.use.slice(p.use.indexOf(': ') + 2)}`); }, 900); }
   showKit();
   checkGoal();
   save();
@@ -912,7 +928,7 @@ function powerLanded(gold) {
 function powerChips() {
   if (!run?.pw) return '';
   const list = [...Object.entries(run.pw).filter(([, n]) => n > 0), ...(run.egg > 0 ? [['mystery', run.egg]] : [])];
-  return list.map(([id, n]) => `<span class="live pw${cur?.pw?.[id] || id === 'double' ? ' on' : ''}${id === 'double' ? ' dbl' : ''}" style="--pw:${POWERUPS[id].color}"${id === 'double' ? ` aria-label="Double jumps: ${n} left"` : ''}><svg viewBox="0 0 24 24"><use href="#i-${id === 'mystery' ? 'mystery' : `pw-${id}`}"/></svg><b>${n}</b></span>`).join(''); // Double jumps works on every jump, so it is always lit
+  return list.map(([id, n]) => `<span class="live pw${cur?.pw?.[id] || id === 'double' ? ' on' : ''}${id === 'double' ? ' dbl' : ''}" style="--pw:${POWERUPS[id].color}" aria-label="${POWERUPS[id].name}: ${n} left. ${POWERUPS[id].use}"><svg viewBox="0 0 24 24"><use href="#i-${id === 'mystery' ? 'mystery' : `pw-${id}`}"/></svg><b>${n}</b><i class="how ${POWERUPS[id].how}" aria-hidden="true">${POWERUPS[id].how === 'tap' ? 'TAP' : 'AUTO'}</i></span>`).join(''); // Double jumps works on every jump, so it is always lit
 }
 /** The finger at the bottom, the first few planks each one works on. */
 function powerHint() {
@@ -922,7 +938,7 @@ function powerHint() {
     if (anchorable()) return ['', 'Tap to drop anchor!', 1, 'tap big'];
     if (early) return ['Let go, then', 'tap to stop dead', state === 'run' ? 0 : -1, state === 'run' ? 'down' : ''];
   }
-  if (p.eye && fresh('eye') && early) return pwEyeGold ? ['', 'Let go now!', 1, 'big'] : ['Watch the ring:', 'let go on gold', 0, state === 'run' ? 'down' : ''];
+  if (p.eye && fresh('eye') && early) return pwEyeGold ? ['', 'Let go now!', 1, 'big'] : pwEyeSoon ? ['Get ready…', 'let go on gold', 0, 'down'] : ['Watch the ring:', 'let go on gold', 0, state === 'run' ? 'down' : ''];
   if (p.twin && fresh('twin') && early) return ['Two gold spots:', 'stop on either', -1, ''];
   if (p.bumper && run.pw.bumper > 0 && fresh('bumper') && early) return ['Bumper on the edge:', 'go for it!', -1, ''];
   return null;
@@ -945,13 +961,15 @@ function powerFrame(dt) {
   const eyeOn = !!cur.pw?.eye && run.pw.eye > 0 && state === 'run' && !replay && !!path;
   pwRing.root.visible = eyeOn;
   if (eyeOn) {
-    const r = eyeRing(L, path, Math.min(ticks, path.s.length - 1), { twin: cur.pw.twin ? cur.twin : null, fever: !!cur.fever });
+    const rate = pace * slow; // a reaction time ahead of you, the same in seconds in slow motion (powerups.js eyeLead)
+    const r = eyeRing(L, path, Math.min(ticks, path.s.length - 1), { twin: cur.pw.twin ? cur.twin : null, fever: !!cur.fever, lead: eyeLead(rate), ready: eyeLead(rate, EYE_READY) });
     const gold = r.end === 'perfect';
-    if (gold && !pwEyeGold) sound.ding();
+    if (gold && !pwEyeGold) { sound.ding(); buzz('light'); } // felt as well as seen: let go now
     pwEyeGold = gold;
+    pwEyeSoon = r.soon;
     pwRing.root.position.set(wx(r.s), cur.y + (r.s <= L.edge ? cur.top(r.s) : 0) + 0.03, 0);
-    pwRing.show(r.end, time);
-  } else pwEyeGold = false;
+    pwRing.show(r.soon ? 'soon' : r.end, time);
+  } else { pwEyeGold = false; pwEyeSoon = false; }
   // The bumper: as you reach it on the way out.
   if (pwGo.bump != null && !pwGo.bumpHit && state === 'skid' && skidAt >= pwGo.bump) {
     pwGo.bumpHit = true;
@@ -999,6 +1017,7 @@ function fireItem(id) {
   if (!bagTake(store, id)) return false;
   run.fired++;
   store.seen.bag = true; // they know now: the hint goes for good
+  store.bagFired = (store.bagFired ?? 0) + 1;
   save();
   sound.fire();
   buzz('light');
@@ -1055,18 +1074,20 @@ const FIRE = {
     if (!store.seen['pw-double']) { store.seen['pw-double'] = true; save(); setTimeout(() => { if (document.body.dataset.screen === 'play') toast('Every jump adds 2 while the ×2 lasts'); }, 900); }
   },
 };
-/** The buttons, by the left edge: one for each kind you carry, with how many. Greyed out when it can't be used right now. */
+/** The buttons, up from the bottom corner (right, or left for left hands): one for each kind you carry, with how many. Greyed out when it can't be used right now. */
 let bagKey = '', bagHintAt = 0;
 function bagFrame(force = false) {
   const s = bagNow(), list = s.solo ? bagCarried(store.bag) : [];
   const key = list.map(([id, n]) => `${id}${n}${bagWhy(id, s) ? '-' : '+'}`).join(' ');
   document.body.classList.toggle('bagged', list.length > 0);
+  document.body.classList.toggle('lefty', store.pocketSide === 'left');
   // Taught once: until the first one is fired, for a few seconds in each of the first runs that has any.
   const ban = $('banner'), busy = ban.classList.contains('show') && ban.getAnimations().some((a) => a.playState === 'running'); // never over a banner
   const hint = $('bag-hint'), show = list.length > 0 && !store.seen.bag && (store.bagHints ?? 0) < 3 && (!busy || !!bagHintAt);
   if (show && !bagHintAt) { bagHintAt = performance.now(); store.bagHints = (store.bagHints ?? 0) + 1; save(); }
   const up = show && !busy && performance.now() - bagHintAt < 7000;
   if (hint.hidden === up) hint.hidden = !up;
+  if (up) { const top = $('bag').getBoundingClientRect().top; hint.style.bottom = `${Math.round(Math.max(innerHeight - top + 8 + ($('bag-more').hidden ? 0 : 38), innerHeight * 0.09 + 150))}px`; } // above the column, clear of the coach
   if (key === bagKey && !force) return;
   bagKey = key;
   const box = $('bag'), have = new Map([...box.children].map((b) => [b.dataset.id, b]));
@@ -1077,7 +1098,7 @@ function bagFrame(force = false) {
       b.type = 'button';
       b.tabIndex = -1; // never takes the space bar away from running
       b.dataset.id = id;
-      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${id === 'double' ? 'pw-double' : id}"/></svg><b></b>`;
+      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${id === 'double' ? 'pw-double' : id}"/></svg><i aria-hidden="true">TAP</i><b></b>`;
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); wakeAudio(); fireItem(id); });
       b.addEventListener('click', (e) => { if (e.detail === 0) fireItem(id); }); // a keyboard or a screen reader: a pointer has fired it already
     }
@@ -1088,10 +1109,37 @@ function bagFrame(force = false) {
     return b;
   });
   box.replaceChildren(...keep);
-  const step = box.children[0] ? box.children[0].offsetHeight + 7 : 53; // only whole buttons show; the rest are a scroll away
-  box.style.maxHeight = `${Math.max(2, Math.floor((innerHeight * 0.32) / step)) * step + 2}px`; // 3px padding above, 6 below, 7 between: whole buttons only
+  box.classList.toggle('new', (store.bagFired ?? 0) < 3); // TAP on each button, until you have fired a few
+  const gap = parseFloat(getComputedStyle(box).rowGap) || 9, step = box.children[0] ? box.children[0].offsetHeight + gap : 67; // only whole buttons show; the rest are a scroll away
+  box.style.maxHeight = `${Math.max(2, Math.floor((innerHeight * (innerHeight > 720 ? 0.5 : 0.46)) / step)) * step + 16 - gap}px`; // 9px padding above, 7 below: whole buttons only
   box.scrollTop = Math.min(box.scrollHeight - box.clientHeight, Math.round(box.scrollTop / step) * step); // one used up never leaves half a button showing
+  bagMore();
 }
+
+/** More kinds than fit: a tab above the column shows how many are out of sight, and a tap brings the next ones in. A swipe
+ *  can't do it, since a button fires the moment it's touched. */
+function bagMore() {
+  const box = $('bag'), tab = $('bag-more'), r = box.getBoundingClientRect();
+  const out = [...box.children].filter((b) => { const q = b.getBoundingClientRect(); return q.top < r.top - 2 || q.bottom > r.bottom + 2; });
+  tab.hidden = !out.length || getComputedStyle(box).display === 'none';
+  if (tab.hidden) return;
+  const above = out.filter((b) => b.getBoundingClientRect().bottom < r.top + 2).length; // none above: the tab takes you back down
+  tab.textContent = above ? `▲ +${above}` : `▼ +${out.length}`;
+  tab.setAttribute('aria-label', `${above || out.length} more power-ups`);
+  tab.style.bottom = `${Math.round(innerHeight - r.top + 6)}px`;
+}
+function bagPage() {
+  const box = $('bag'), r = box.getBoundingClientRect(), kids = [...box.children]; // the first kind sits lowest
+  const next = kids.find((b) => b.getBoundingClientRect().bottom < r.top + 2) ?? kids[0]; // the lowest one above the window, or round to the start
+  if (!next) return;
+  box.style.scrollSnapType = 'none';
+  box.scrollTop += next.getBoundingClientRect().bottom - (r.bottom - 7); // it lands where the lowest button sits
+  box.style.scrollSnapType = '';
+  bagMore();
+}
+$('bag-more').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); bagPage(); });
+addEventListener('resize', () => bagMore());
+$('bag-more').addEventListener('click', (e) => { if (e.detail === 0) bagPage(); });
 
 /* ---------- jetpack ---------- */
 
@@ -1262,7 +1310,7 @@ function showScore(bump) {
   } else {
     s.textContent = run.score;
     const rush = run.left != null && state !== 'voyage';
-    $('under').textContent = cur?.fever ? 'Gold fever! Double corn' : cur?.twist === 'double' ? '×2 ledge: double corn' : cur?.twist === 'dare' && !cur.sign?.taken ? `Edge dare: within ${dareCm(cur.ledge)} cm wins a golden egg` : voyage && state !== 'voyage' ? voyage.label : cur?.prize ? `Gold wins: ${prizeInfo(cur.prize.kind).name}`
+    $('under').textContent = cur?.fever ? 'Gold fever! Double corn' : cur?.twist === 'double' && !cur.sign?.taken ? '×2 ledge: stop on gold for double corn' : cur?.twist === 'dare' && !cur.sign?.taken ? `Edge dare: within ${dareCm(cur.ledge)} cm wins a golden egg` : voyage && state !== 'voyage' ? voyage.label : cur?.prize ? `Gold wins: ${prizeInfo(cur.prize.kind).name}`
       : rush && run.fuse && !run.fuse.out && !run.fuse.beat ? `Lit fuse! Let go in time: +${FUSE.gives} s`
       : rush && run.frozen > 0 ? 'Clock frozen! Go go go'
       : rush && (run.combo > 0 || run.left <= RUSH.clutch) ? `${run.combo > 1 ? `Streak ×${run.combo}  ·  ` : ''}next gold +${secs(rushGold(run.combo + 1, run.left, run.double > 0))}`
@@ -1985,7 +2033,9 @@ function startVoyage() {
   showScore();
   $('toast').classList.remove('show');
   const met = store.rode[voyage.kind] ?? 0;
+  store.perfectTold = (store.perfectTold ?? 0) + 1; // say what a perfect ride does on the first few
   banner(`${voyage.ride[0].toUpperCase()}${voyage.ride.slice(1)}!`, 'intro ride', met < RIDE_LESSONS + 1 ? `${met ? '' : 'New ride! '}${voyage.tip}` : '');
+  staged = time + 2; // its pops go lower while the name is up
 }
 
 /** What is in the air in each world, for the moment you first fly into it. */
@@ -1997,12 +2047,50 @@ function reveal() {
   setBiome(next.biome, false, [clamp01(_v.x / 2 + 0.5), clamp01(_v.y / 2 + 0.5)]);
   $('veil').classList.remove('on'); void $('veil').offsetWidth; $('veil').classList.add('on');
   banner(voyage.name === 'High Seas' ? 'The High Seas!' : `${voyage.name}!`, 'world');
+  staged = time + 1.9;
   sound.reveal();
   buzz('light');
   fx.drift(bird.root.position, 44, AIR[voyage.name] ?? '#ffffff');
 }
 
+/**
+ * A perfect ride (every corn, or every ring, basket, swing or landing the ride counts) shakes the fox off for a
+ * few ledges, as the phoenix always did. Only your own run changes: in online games nothing is sent for it.
+ */
+const PERFECT_LESSONS = 3;
+function perfectRide() {
+  const there = !voyage.noFox, p = voyage.bird.p;
+  store.perfects = (store.perfects ?? 0) + 1;
+  if (there) { sound.yelp(); fx.confetti(voyage.fox.p.x, voyage.fox.p.y, 0, 20); }
+  sound.unlock(); // a soft fanfare
+  buzz('win');
+  shake = calm.matches ? 0 : 0.3;
+  fx.confetti(p.x, p.y + 1, p.z, 16);
+  $('pops').replaceChildren(); hush = time + 1.3; staged = time + 2.4;
+  banner('Perfect ride!', 'perfect', there ? `${voyage.kind === 'phoenix' ? 'Shaken off!' : 'The fox falls off!'} Gone for ${AWAY} ledges` : `The fox stays away ${AWAY} more ledges`);
+}
+/** The ride's counter: how many of them so far, gold while a perfect ride is still on, grey once it's gone. */
+let countNow = '', hush = 0, staged = 0;
+function rideCount() {
+  const el = $('ride-count'), q = state === 'voyage' && voyage?.phase === 'ride' && voyage.u < 0.97 ? voyage.perfect : null;
+  const key = q ? `${q.word}|${q.have}|${q.of}|${q.lost}|${q.done}` : '';
+  if (key === countNow) return;
+  countNow = key;
+  el.hidden = !q;
+  if (!q) return;
+  const [b, small] = el.querySelectorAll('b, small');
+  b.textContent = q.done ? 'Perfect!' : `${q.word ? `${q.word} ` : ''}${Math.min(q.have, q.of)}/${q.of}`;
+  small.textContent = (store.perfectTold ?? 0) <= PERFECT_LESSONS && !q.done ? (q.lost ? 'Missed one. Next ride!' : 'Get them all and the fox falls off!') : '';
+  el.querySelector('svg').style.display = q.word || q.done ? 'none' : '';
+  el.className = q.done ? 'done' : q.lost ? 'lost' : 'on';
+}
 function ride(dt) {
+  const say = (...a) => { // the Perfect ride banner has the stage for a moment, and while a banner is up the ride's pops sit lower
+    if (time <= hush) return;
+    pop(...a);
+    const el = $('pops').lastChild;
+    if (time < staged && el) el.style.transform = `translate(${innerWidth / 2}px,${Math.round(innerHeight * 0.43)}px)`;
+  };
   for (const e of voyage.update(dt, time, held, fx)) {
     if (e === 'fuse') sound.fuse();
     if (e === 'go') {
@@ -2022,29 +2110,31 @@ function ride(dt) {
     if (e === 'world') reveal();
     if (e === 'roll' && !calm.matches) sound.whoosh();
     if (e === 'shot') { sound.boom(); buzz('heavy'); shake = calm.matches ? 0 : 0.35; }
-    if (e === 'bull') pop('Bullseye!', '', 'gold');
+    if (e === 'bull') say('Bullseye!', '', 'gold');
     if (e === 'line') sound.tick();
     if (e === 'load') { sound.clunk(); buzz('light'); fx.puff(voyage.bird.p.x, voyage.bird.p.y, voyage.bird.p.z, 6, '#ffffff', 1.1); }
     if (e === 'breach' || e === 'plunge') { const p = voyage.bird.p; sound.splash(); buzz('light'); fx.splash(p.x + 1, p.y - 0.8, 4.5, e === 'breach' ? 20 : 28); }
     if (e === 'swap') { sound.flap(); buzz('light'); }
-    if (e === 'zap' || e === 'bump') { sound.bonk(); buzz('lose'); shake = calm.matches ? 0 : 0.4; pop(e === 'zap' ? 'Zap!' : 'Ouch!', '', 'bad'); fx.feathers(voyage.bird.p.x, voyage.bird.p.y + 0.5, voyage.bird.p.z, 6, bird.info.body); }
-    if (e === 'boost') { sound.trick(voyage.chain); sound.whoosh(); buzz('heavy'); shake = calm.matches ? 0 : 0.22; pop(['Boost!', 'Double boost!', 'Triple boost!', 'Hyper boost!', 'Warp speed!'][voyage.chain - 1] ?? 'Boost!', '', 'gold'); }
-    if (e === 'fizzle') { sound.clunk(); pop('Too soon', '', 'bad'); }
+    if (e === 'zap' || e === 'bump') { sound.bonk(); buzz('lose'); shake = calm.matches ? 0 : 0.4; say(e === 'zap' ? 'Zap!' : 'Ouch!', '', 'bad'); fx.feathers(voyage.bird.p.x, voyage.bird.p.y + 0.5, voyage.bird.p.z, 6, bird.info.body); }
+    if (e === 'boost') { sound.trick(voyage.chain); sound.whoosh(); buzz('heavy'); shake = calm.matches ? 0 : 0.22; say(['Boost!', 'Double boost!', 'Triple boost!', 'Hyper boost!', 'Warp speed!'][voyage.chain - 1] ?? 'Boost!', '', 'gold'); }
+    if (e === 'fizzle') { sound.clunk(); say('Too soon', '', 'bad'); }
     if (e === 'jump') sound.hop();
     if (e === 'grind') { sound.slip(); fx.dust(voyage.bird.p.x - 0.5, voyage.bird.p.y - 0.3, 0, 5, '#ffe066', 1.2); }
     if (e === 'flap') { sound.flap(); buzz('light'); fx.feathers(voyage.fox.p.x, voyage.fox.p.y + 0.4, 0, 2, '#f47a20'); }
-    if (e === 'foxoff') { sound.yelp(); buzz('win'); shake = calm.matches ? 0 : 0.3; pop('Shaken off!', `Fox gone for ${AWAY} ledges`, 'gold'); fx.confetti(voyage.fox.p.x, voyage.fox.p.y, 0, 20); }
+    if (e === 'perfect') perfectRide(); // the phoenix's 'foxoff' comes with it
     if (e === 'tally') {
-      const all = voyage.got === CORN;
+      const flawless = voyage.perfect.done, all = voyage.got === CORN || flawless; // a perfect ride's last corn may still be on its way
       run.corn = Math.max(run.corn, voyage.got);
       run.rides++;
       checkGoal();
       if (all && run.feathers < MAX_FEATHERS) { run.feathers++; if (winged()) fullWings(); }
-      if (all) { sound.perfect(5); buzz('win'); showScore(); }
-      pop(all ? 'Every one!' : `${voyage.got} of ${CORN}`, all ? 'Bonus feather' : 'corn grabbed', all ? 'gold' : '');
+      if (all && !flawless) { sound.perfect(5); buzz('win'); }
+      if (all) showScore();
+      if (flawless) toast('Every one! Bonus feather'); // the Perfect ride banner is still up
+      else say(all ? 'Every one!' : `${voyage.got} of ${CORN}`, all ? 'Bonus feather' : 'corn grabbed', all ? 'gold' : '');
     }
     const q = CUES[e]; // the newer rides' moments
-    if (q) { sound[q.sound]?.(q.arg); if (q.buzz) buzz(q.buzz); if (q.shake && !calm.matches) shake = Math.max(shake, q.shake); if (q.pop) pop(q.pop, '', q.cls ?? ''); }
+    if (q) { sound[q.sound]?.(q.arg); if (q.buzz) buzz(q.buzz); if (q.shake && !calm.matches) shake = Math.max(shake, q.shake); if (q.pop) say(q.pop, '', q.cls ?? ''); }
     if (e === 'arrive') { arrive(); return; }
   }
   bird.root.position.copy(voyage.bird.p);
@@ -2086,7 +2176,10 @@ function arrive() {
   const d = (up + Math.sqrt(up * up + 2 * FALL * Math.max(0.5, b.y + push - next.y))) / FALL;
   const x1 = next.x - 0.2 - STEPS, pace = 4 + clamp01((x1 - b.x) / d / 7) * 3; // how fast it hits the ground running
   hop = { glide: true, x0: b.x, y0: b.y, z0: b.z, x1: next.x, y1: next.y, t: 0, k: 0, d, v: v.clone(), up, touch: x1, pace, stop: (2 * STEPS) / pace, turn: bird.root.quaternion.clone(), down: false };
-  if (voyage.foxOff) run.away = run.i + 1 + AWAY;
+  if (voyage.foxOff) run.away = Math.max(run.away, run.i + 1 + AWAY); // a perfect ride: it fell off (or, if it was away already, stays away)
+  const falling = voyage.foxOff && voyage.fox.show && voyage.foxFall;
+  if (falling) tumble = { x: k.x, y: k.y, z: k.z, vx: falling.x, vy: falling.y, a: fox.root.rotation.z }; // still on its way down as you land
+  rideCount();
   foxJump = null;
   // On Hard it lands flat on its face, which is what buys you the time to look.
   if (!away(run.i + 1)) foxJump = run.away ? comeBack() : { wait: 0.1, t: 0, d: 0.75, x0: k.x, y0: k.y, z0: k.z, turn: fox.root.quaternion.clone(), x1: next.x - 2.4, y1: next.y, flop: run.style === 'hard' ? 0.3 : 0 };
@@ -3865,6 +3958,7 @@ function sendSay(i) {
 // seats: the host's list of who is in, the host first: { who, slot, bird, name, ver, away, back, gone }. slot: their lane.
 // match: { n, to, mix } once a duel has begun, until the room closes.
 const PROTOCOL = 10; // 0: a game from before there could be more than two. 3: races count jumps, not points. 4: duel games (Bullseye, Knockout). 5: computer birds online. 6: Turns. 7: wild Chaos and the new courses. 8: Endless online. 9: Stampede and Crazy floors. 10: the races on Endless's engine for up to 4, floors for Endless and the races, and the new Hard ledges
+$('ver').textContent = `Version ${VERSION} · online ${PROTOCOL}`; // so friends can see they are on the same one
 const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or Turns) message says whose it is
 /**
  * What this copy of the game can do beyond its PROTOCOL number, said after it in 'b' (an older game sends nothing there, and
@@ -5504,6 +5598,12 @@ function fillShop() {
   $('f-corn').lastChild.textContent = store.corn;
   const kit = $('f-kit');
   kit.replaceChildren();
+  for (const b of $('f-side').querySelectorAll('button')) { // the pocket's corner: right for right thumbs, left for left
+    const on = (store.pocketSide === 'left') === (b.dataset.side === 'left');
+    b.className = on ? 'sel' : '';
+    b.setAttribute('aria-pressed', on);
+    b.onclick = () => { if (on) return; store.pocketSide = b.dataset.side; sound.tap(); save(); fillShop(); };
+  }
   // Power-ups go in your pocket, and you tap them in a run when you want them (bag.js). Tap to buy one more; ↩ gives one back.
   for (const [id, p] of Object.entries(POWERS)) {
     const n = bagCount(store.bag, id), full = n >= MAX_BAG, row = document.createElement('div'), btn = document.createElement('button');
@@ -5542,6 +5642,8 @@ function fillShop() {
 }
 
 function openShop() {
+  $('f-how').open = !store.seen.shopHow; // how power-ups work: open the first time, a tap away after that
+  store.seen.shopHow = true;
   const list = $('f-list');
   list.replaceChildren();
   const cam = new THREE.PerspectiveCamera(24, camera.aspect, 0.1, 30);
@@ -6135,7 +6237,7 @@ function updateFox(dt) {
     const f = tumble;
     f.vy -= 24 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.a -= dt * 8;
     fox.root.visible = true;
-    fox.root.position.set(f.x, f.y, 0.9);
+    fox.root.position.set(f.x, f.y, f.z ?? 0.9);
     fox.root.rotation.z = f.a;
     fox.update(dt, time, 'leap');
     if (f.y < cur.y - 12) { tumble = null; fox.root.rotation.set(0, 0, 0); sound.poof(); fx.puff(f.x, f.y, 0, 10, '#ffffff', 2); }
@@ -6337,6 +6439,7 @@ function frame(now) {
   pace = replay ? replay.pace : SLOWED.has(state) && lasting('slow') > 0 && run.i >= run.slow.from ? SLOW_PACE : 1;
   updateFox(dt);
   updateCoach();
+  rideCount();
   cur.rider = birdS > cur.ledge.cliff && ['run', 'skid', 'lunge', 'settle', 'totter', 'midair', 'rescue'].includes(state) ? birdS : null;
   cur.update(dt, time);
   fx.lay(cur, layAt);
@@ -6449,7 +6552,7 @@ window.__cluck = {
   get bonks() { return bonks; },
   /** Test helper: where the bird and the camera are on this frame, and at what time. */
   get film() { const b = bird.root.position; return { t: time, state, phase: voyage?.phase ?? '', u: voyage?.u ?? 0, bird: [b.x, b.y, b.z], eye: eye.toArray(), focus: focus.toArray(), fov, turn: bird.root.quaternion.toArray() }; },
-  get voyage() { return voyage && { kind: voyage.kind, phase: voyage.phase, u: voyage.u, got: voyage.got, want: voyage.want(), hazards: voyage.hazards, corn: voyage.corn.map((c) => ({ x: c.m.position.x, y: c.m.position.y, z: c.m.position.z, got: !!c.got, fly: !!c.fly, tied: !!c.tied })), bird: voyage.bird.p.toArray() }; },
+  get voyage() { return voyage && { kind: voyage.kind, phase: voyage.phase, u: voyage.u, got: voyage.got, perfect: voyage.perfect, foxOff: voyage.foxOff, want: voyage.want(), hazards: voyage.hazards, corn: voyage.corn.map((c) => ({ x: c.m.position.x, y: c.m.position.y, z: c.m.position.z, got: !!c.got, fly: !!c.fly, tied: !!c.tied })), bird: voyage.bird.p.toArray() }; },
   /** Test helper: can you see this point? */
   sees(x, y, z) { return !this.hides(x, y, z); },
   /** Test helper: what hides this point: the edge of the screen, the clouds, an island or a ride that is leaving? Null if you can see it. */
@@ -6471,11 +6574,12 @@ window.__cluck = {
   get bait() { return !!cur?.trap && !cur.trap.taken; },
   get prize() { return cur?.prize?.kind ?? null; },
   get twist() { return cur?.twist ?? ''; },
+  get x2() { const c = cur?.twist === 'double' ? cur.sign?.card : null; if (!c) return null; const w = new THREE.Vector3(); c.getWorldPosition(w); return { taken: !!cur.sign.taken, x: w.x, y: w.y, tip: wx(cur.ledge.edge - Math.min(0.24, (cur.ledge.edge - cur.ledge.gold) / 2)), ground: cur.y, n: run.x2 ?? 0 }; },
   get nextPrize() { return next?.prize?.kind ?? null; },
   get prizeX() { return cur?.prize?.x; },
   get painted() { return !!cur?.painted; },
   /** Test helper: power-ups. pw: planks left of each, egg: golds until it hatches, on: what works on this plank, orb: the bubble here. */
-  get power() { return run && { pw: { ...run.pw }, egg: run.egg, on: { ...cur?.pw }, orb: cur?.orb ? { kind: cur.orb.kind, s: cur.orb.s, taken: !!cur.orb.taken } : null, nextOrb: next?.orb?.kind ?? null, twin: cur?.twin ?? null, ring: pwRing.root.visible, gold: pwEyeGold, go: { ...pwGo }, s: birdS, v: speed, stop, verdict, got: run.pwGot, anchors: run.anchors, bumps: run.bumps, twins: run.twins, hatched: run.hatched }; },
+  get power() { return run && { pw: { ...run.pw }, egg: run.egg, on: { ...cur?.pw }, orb: cur?.orb ? { kind: cur.orb.kind, s: cur.orb.s, taken: !!cur.orb.taken } : null, nextOrb: next?.orb?.kind ?? null, twin: cur?.twin ?? null, ring: pwRing.root.visible, gold: pwEyeGold, soon: pwEyeSoon, ticks, lead: eyeLead(pace * slow), go: { ...pwGo }, s: birdS, v: speed, stop, verdict, got: run.pwGot, anchors: run.anchors, bumps: run.bumps, twins: run.twins, hatched: run.hatched }; },
   dropAnchor: () => dropAnchor(),
   get pace() { return pace; },
   /** Milliseconds you have been holding, by the ledge's own clock. */

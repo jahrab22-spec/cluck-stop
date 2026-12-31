@@ -116,7 +116,7 @@ export const TWIST_INTRO = {
   bridge: ['Drawbridge!', 'Up, it catches you. Down: gold'],
   cart: ['Gold cart!', 'Stop where the cart is going'],
   bubble: ['Slow-mo bubble!', 'Tiny plank, but time slows'],
-  double: ['×2 ledge!', 'Everything here counts double'],
+  double: ['×2 ledge!', 'Stop on gold to grab double corn'],
   dare: ['Edge dare!', 'Stop right by the edge for a golden egg'],
 };
 export const LESSONS = 3; // ledges of each with a live hint at the bottom

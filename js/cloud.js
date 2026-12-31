@@ -3,11 +3,12 @@
 // are and the dares you send each other. Nothing else leaves the phone.
 // The game never waits for any of this: if it can't connect, friends say so and everything else plays as normal.
 import { FIREBASE } from './config.js';
+import { KEEP_FOR } from './dares.js';
 
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const FRIEND_CODE = 6;
 const ONLINE_FOR = 100000; // seen this recently: online now
-const KEEP = 14 * 864e5; // dares older than this are cleared away
+const KEEP = KEEP_FOR; // dares older than this are cleared away (dares.js shows how long each has left)
 export const friendHash = (code) => `#friend-${code}`;
 export const parseFriend = (hash) => { const m = /^#friend-([a-z0-9]{6})$/i.exec(hash ?? ''); return m ? readFriendCode(m[1]) : null; };
 export function readFriendCode(text) {
