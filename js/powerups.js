@@ -20,10 +20,19 @@ export const POWERUPS = {
   bumper: { name: 'Bumper', hint: 'Go too far and it bounces you back', short: 'Overshoot? Bounce back', lasts: 3, odds: 3, color: '#ff5a4f' },
   twin: { name: 'Twin gold', hint: 'A second gold spot, far from the edge', short: 'A second gold spot', lasts: 2, odds: 3, color: '#ffa41f' },
   mystery: { name: 'Mystery egg', hint: '3 golds hatch it into a power-up', short: '3 golds hatch it', golds: 3, odds: 2, color: '#a46bff' },
+  // Double jumps: counted in jumps, not planks. Every jump you make while it lasts adds 2 to the big number, whatever the
+  // plank (a loop, fog, a ledge flown over by jetpack): a jump is a jump. Bubbles only on double seeds (isDoubleSeed).
+  double: { name: 'Double jumps', hint: 'Your next 3 jumps count twice', short: 'Jumps count twice', lasts: 3, odds: 2, color: '#f0479b', jumps: true },
 };
-export const POWER_KINDS = Object.keys(POWERUPS);
-/** What a mystery egg can hatch into. */
+/** What a power seed made before Double jumps deals, in the order it always dealt them. Its bubbles never change. */
+export const POWER_KINDS = ['eye', 'anchor', 'bumper', 'twin', 'mystery'];
+/** What a mystery egg can hatch into, on such a seed. */
 export const HATCHES = POWER_KINDS.filter((k) => k !== 'mystery');
+/** A double seed deals Double jumps as well, from bubbles and out of mystery eggs. */
+export const DOUBLE_KINDS = [...POWER_KINDS, 'double'];
+export const DOUBLE_HATCHES = [...HATCHES, 'double'];
+/** The most Double jumps you can have stacked up, however many you grab or fire. */
+export const MAX_DOUBLE = 6;
 export const FIRST_POWER = 3; // never on the first ledges: there is enough to learn there
 export const POWER_EVERY = 6; // one bubble in every six ledges, at a spot of its own
 
@@ -32,10 +41,24 @@ export const POWER_EVERY = 6; // one bubble in every six ledges, at a spot of it
 const ABC = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const CHECK = 3; // letters at the end of the seed that say "power-ups". One old seed in 46656 looks like one by chance
 const tag = (head) => { const h = hashString(`powers/${head}`); let s = ''; for (let k = 0; k < CHECK; k++) s += ABC[Math.floor(h / 36 ** k) % 36]; return s; };
+const tag2 = (head) => { const h = hashString(`powers2/${head}`); let s = ''; for (let k = 0; k < CHECK; k++) s += ABC[Math.floor(h / 36 ** k) % 36]; return s; };
+const shaped = (seed) => typeof seed === 'string' && /^[a-z][a-z0-9]{10}$/.test(seed);
+const oldMark = (seed) => shaped(seed) && seed.slice(-CHECK) === tag(seed.slice(0, -CHECK));
+/**
+ * A double seed: a power seed made since Double jumps, with a check of its own. It deals every power-up an older power
+ * seed does, plus Double jumps. A phone from before them sees no power-ups on it at all, so the host deals one only when
+ * every phone in the room says 'double' (main.js CAN). A seed whose two marks happen to agree counts as the older kind.
+ */
+export const isDoubleSeed = (seed) => shaped(seed) && !oldMark(seed) && seed.slice(-CHECK) === tag2(seed.slice(0, -CHECK));
 /** A run seed made since power-ups: eleven letters and digits whose last three are worked out from the rest. */
-export const isPowerSeed = (seed) => typeof seed === 'string' && /^[a-z][a-z0-9]{10}$/.test(seed) && seed.slice(-CHECK) === tag(seed.slice(0, -CHECK));
-/** Marks a fresh run seed as one that carries power-ups. Anything else comes back as it was. */
-export const powerSeed = (seed) => (typeof seed === 'string' && /^[a-z][a-z0-9]{10}$/.test(seed) ? seed.slice(0, -CHECK) + tag(seed.slice(0, -CHECK)) : seed);
+export const isPowerSeed = (seed) => oldMark(seed) || isDoubleSeed(seed);
+/** Marks a fresh run seed as one that carries power-ups (as they were before Double jumps). Anything else comes back as it was. */
+export const powerSeed = (seed) => (shaped(seed) ? seed.slice(0, -CHECK) + tag(seed.slice(0, -CHECK)) : seed);
+/** Marks a fresh run seed as a double seed (or, the one time in 46656 that the marks agree, an older power seed). */
+export const doubleSeed = (seed) => (shaped(seed) ? seed.slice(0, -CHECK) + tag2(seed.slice(0, -CHECK)) : seed);
+/** What this seed's bubbles are dealt from, and what its mystery eggs hatch into. */
+export const kindsFor = (seed) => (isDoubleSeed(seed) ? DOUBLE_KINDS : POWER_KINDS);
+export const hatchesFor = (seed) => (isDoubleSeed(seed) ? DOUBLE_HATCHES : HATCHES);
 /** The same seed with its marks rubbed out: for a room with a phone in it that knows nothing of power-ups. */
 export function plainSeed(seed) {
   if (!isPowerSeed(seed)) return seed;
@@ -48,10 +71,10 @@ export function plainSeed(seed) {
 
 /** Which one comes up n-th. Never the same twice in a row. */
 function powerKind(seed, n) {
-  const rng = makeRng(hashString(`powerups/${seed}`));
+  const rng = makeRng(hashString(`powerups/${seed}`)), kinds = kindsFor(seed);
   let last = '';
   for (let k = 0; k <= n; k++) {
-    const open = POWER_KINDS.filter((id) => id !== last);
+    const open = kinds.filter((id) => id !== last);
     let pick = rng.next() * open.reduce((sum, id) => sum + POWERUPS[id].odds, 0);
     last = open.find((id) => (pick -= POWERUPS[id].odds) < 0) ?? open[0];
   }
@@ -77,7 +100,7 @@ export function powerFor(seed, ledge) {
   return spotOf(seed, n) === at % POWER_EVERY ? powerKind(seed, n) : null;
 }
 /** What a mystery egg hatches into, on the ledge where the last gold was. The same for everybody on that seed. */
-export const hatchFor = (seed, i) => HATCHES[makeRng(hashString(`hatch/${seed}/${i}`)).int(0, HATCHES.length - 1)];
+export const hatchFor = (seed, i) => { const h = hatchesFor(seed); return h[makeRng(hashString(`hatch/${seed}/${i}`)).int(0, h.length - 1)]; };
 
 /** Where along the run-up the bubble floats: well before the plank, and clear of the chilli, the pill and the barrier. */
 export function orbAt(ledge) {
@@ -97,6 +120,7 @@ export function powerWorks(kind, L, { fever = false } = {}) {
   if (kind === 'eye') return !L.fog && !L.dark && !odd(L) && L.net == null && !L.cart && !L.bridge && !L.tide; // the ring would give fog and lights out away
   if (kind === 'anchor') return !odd(L) && !L.cart; // the cart is timed to your slide
   if (kind === 'bumper') return !L.fog && !odd(L) && L.net == null && !L.cart && !L.bridge;
+  if (kind === 'double') return false; // counted on jumps (main.js jumped), never used up by a plank
   if (kind === 'twin') return !L.fog && !fever && !odd(L) && !L.cart && !L.bridge && !L.slide && !L.gap && !!twinSpot(L);
   return false;
 }
@@ -179,3 +203,19 @@ export function twinJudge(L, stop, spot) {
 }
 /** How far a stop was from the nearest gold spot, in cm, for "so close" messages. */
 export const twinMiss = (spot, s) => (!spot ? Infinity : Math.max(0, spot.a - s, s - spot.b) * CM_PER_UNIT);
+
+/* ---------- Double jumps ---------- */
+
+/**
+ * One more jump on the counter: 1, or 2 while Double jumps lasts (and one fewer to go). Changes the run's score, cleared,
+ * doubled and pw.double. `alone`: a Close Call or the daily, where nothing doubles. Returns what it added.
+ */
+export function countJump(run, alone = false) {
+  const twice = !alone && (run.pw?.double ?? 0) > 0;
+  run.score += twice ? 2 : 1;
+  run.cleared = (run.cleared ?? 0) + 1;
+  if (twice) { run.pw.double--; run.doubled = (run.doubled ?? 0) + 1; }
+  return twice ? 2 : 1;
+}
+/** What the end card says under the jumps: "(6 doubled)", or nothing. */
+export const doubledNote = (n) => (n > 0 ? `(${n} doubled)` : '');

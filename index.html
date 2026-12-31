@@ -24,7 +24,7 @@
 <canvas id="game" tabindex="0" aria-label="Cluck Stop. Hold the screen or the space bar to run, let go to stop."></canvas>
 
 <div id="hud">
-  <div id="score">0</div>
+  <div id="score">0</div><b id="twice" aria-hidden="true">+2</b>
   <div id="under"></div>
   <div id="trip" aria-hidden="true"></div>
   <div id="rival" aria-live="polite"><span></span><b></b><small></small></div>
@@ -51,9 +51,11 @@
   <symbol id="i-pw-bumper" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="7" rx="3.500" fill="#ff5a4f" stroke="#2a1a3a" stroke-width="2"/><path d="M8 4.500v6M13 4.500v6" stroke="#fff" stroke-width="2.600"/><path d="M6 11v2l2 1.500-2 1.500 2 1.500-2 1.500V21M18 11v2l-2 1.500 2 1.500-2 1.500 2 1.500V21" fill="none" stroke="#2a1a3a" stroke-width="1.800" stroke-linejoin="round"/></symbol>
   <symbol id="i-pw-twin" viewBox="0 0 24 24"><circle cx="8.500" cy="9" r="6" fill="#ffcf1f" stroke="#2a1a3a" stroke-width="2"/><circle cx="15.500" cy="15" r="6" fill="#ffcf1f" stroke="#2a1a3a" stroke-width="2"/><circle cx="15.500" cy="15" r="3.200" fill="#fff0a8"/><circle cx="8.500" cy="9" r="3.200" fill="#fff0a8"/></symbol>
   <symbol id="i-mystery" viewBox="0 0 24 24"><path d="M12 2c4.500 0 8 6.500 8 11.500S16.500 22 12 22s-8-3.500-8-8.500S7.500 2 12 2Z" fill="#c9a8ff" stroke="#2a1a3a" stroke-width="2"/><circle cx="9" cy="10" r="1.700" fill="#ff7fbf"/><circle cx="15" cy="13" r="1.700" fill="#ffe36b"/><circle cx="10.500" cy="17" r="1.500" fill="#6be0ff"/><circle cx="14" cy="7.500" r="1.200" fill="#6be0ff"/></symbol>
+  <symbol id="i-pw-double" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#f0479b" stroke="#2a1a3a" stroke-width="2"/><path d="m5.200 9 5 6M10.200 9l-5 6" stroke="#fff" stroke-width="2.400" stroke-linecap="round"/><path d="M13.200 9.600c0-1.500 1.200-2.400 2.600-2.400s2.700.9 2.700 2.400c0 2.200-3.200 3.400-5.300 6.200h5.600" fill="none" stroke="#fff" stroke-width="2.300" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-egg" viewBox="0 0 24 24"><path d="M12 2c4.500 0 8 6.500 8 11.500S16.500 22 12 22s-8-3.500-8-8.500S7.500 2 12 2Z" fill="#ffcf1f" stroke="#2a1a3a" stroke-width="2"/><path d="M8 10.500c.4-2 1.400-3.600 2.600-4.500" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 <div id="left"><div id="timer"><div id="clock" aria-label="Time left"></div><b id="gain" aria-hidden="true"></b></div><div id="fuse" aria-label="Fuse"><i></i></div><div id="purse" aria-label="Corn this run"><svg viewBox="0 0 24 24"><use href="#i-corn"/></svg><b>0</b></div><div id="kit"></div></div>
+<div id="bag" aria-label="Your power-ups"></div><p id="bag-hint" role="status" hidden>Tap to use your power-ups when you want</p>
 <div id="danger"></div>
 <div id="dark" aria-hidden="true"></div>
 <div id="veil"></div>
@@ -109,7 +111,7 @@
   <div class="card">
     <header><h2>Shop</h2><p id="f-corn"><svg viewBox="0 0 24 24"><use href="#i-corn"/></svg><b>0</b></p><button id="b-close" class="btn icon" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="3.400" stroke-linecap="round"/></svg></button></header>
     <div id="f-scroll">
-      <h3>For your next run</h3>
+      <h3>Power-ups <small class="kit-note">Kept in your pocket. Tap one in a run, when you want it</small></h3>
       <div id="f-kit"></div>
       <h3>Birds</h3>
       <div id="f-list"></div>

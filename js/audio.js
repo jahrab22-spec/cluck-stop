@@ -242,6 +242,10 @@ export const sound = {
   brake: run(() => { hiss({ f: 520, f2: 300, q: 0.8, a: 0.03, d: 0.45, v: 0.22, type: 'lowpass' }); tone({ type: 'triangle', f: 92, f2: 70, a: 0.03, d: 0.35, v: 0.2 }); }),
   bonk: run(() => { tone({ type: 'triangle', f: 330, f2: 110, d: 0.11, v: 0.55 }); tone({ f: 620, f2: 590, d: 0.3, v: 0.2 }); hiss({ f: 800, q: 1.5, d: 0.04, v: 0.3 }); cluck(0.75, 0.1, 0.14, 0.45); }),
   ding: run(() => { chime(9, 0, 0.36); }),
+  /** A power-up out of your pocket: a soft low whoomp and two warm notes. */
+  fire: run(() => { tone({ type: 'triangle', f: 120, f2: 300, a: 0.01, d: 0.2, v: 0.32, filter: ['lowpass', 800, 0.8] }); hiss({ f: 300, f2: 900, q: 0.7, a: 0.04, d: 0.18, v: 0.12 }); [0, 4].forEach((s, i) => chime(s, 0.07 + i * 0.08, 0.36)); }),
+  /** A doubled jump: two low notes, one after the other, so you hear the "two". */
+  twice: run(() => { [2, 2].forEach((s, i) => chime(s + i * 2, i * 0.11, 0.38)); }),
   grow: run((t0 = 0) => { [48, 55, 60, 67].forEach((n, i) => tone({ type: 'sawtooth', f: midi(n), f2: midi(n + 5), t: t0 + i * 0.07, d: 0.16, v: 0.2, filter: ['lowpass', 1400, 2] })); cluck(0.5, t0 + 0.3, 0.22, 0.6); }),
   /** Swallowing the capsule: glug, glug, then it fizzes. */
   gulp: run(() => {

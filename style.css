@@ -456,3 +456,32 @@ body.spectating #score,body.spectating #under,body.spectating #trip,body.spectat
 #talk-hint,#reacts .rx-hint{white-space:normal;max-width:min(230px,calc(100vw - 100px));text-align:center}
 #over .card{max-height:100%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}
 #o-nums .num{font-size:clamp(54px,19vw,82px)}
+
+/* Your pocket (bag.js): the shop's power-ups, a button each down the left edge, fired when you tap. Clear of the score, the
+   corn and chips above, and of the bird and the fox below. Taps here never reach the game: they are not a run. */
+#bag{position:fixed;left:6px;top:max(calc(var(--top) + 180px),30vh);max-height:32vh;scroll-snap-type:y mandatory;display:none;flex-direction:column;gap:7px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:3px 8px 6px 2px;z-index:3;touch-action:pan-y}#bag::-webkit-scrollbar{display:none}
+body[data-screen=play].bagged #bag{display:flex}
+body.paused #bag,body.film #bag,body.spectating #bag,body.paused #bag-hint,body.film #bag-hint{visibility:hidden}
+#bag button{position:relative;flex:none;scroll-snap-align:start;width:46px;height:46px;min-height:0;padding:0;margin:0;border:3px solid var(--ink);border-radius:50%;background:#fff;box-shadow:0 3px 0 var(--ink);display:grid;place-items:center;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:filter .2s,opacity .2s}
+#bag button svg{width:29px;height:29px;pointer-events:none}
+#bag button b{position:absolute;right:-7px;bottom:-6px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--ink);color:#fff;font:400 12px/20px "Titan One",sans-serif;pointer-events:none}
+#bag button:active:not(.no){transform:translateY(3px);box-shadow:0 0 0 var(--ink)}
+#bag button.no{filter:grayscale(1);opacity:.5;box-shadow:0 1px 0 var(--ink)}
+#bag button.fired{animation:bagpop .45s cubic-bezier(.3,1.7,.5,1)}#bag button.nope{animation:rattle .3s}
+@keyframes bagpop{0%{transform:scale(1)}35%{transform:scale(1.32);background:var(--corn)}100%{transform:scale(1)}}
+#bag-hint{position:fixed;left:62px;top:calc(max(calc(var(--top) + 180px),30vh) + 6px);max-width:min(190px,calc(100vw - 80px));margin:0;padding:7px 10px 6px;border-radius:11px;background:var(--ink);color:#fff;font:700 14px/1.15 "Baloo 2",system-ui,sans-serif;pointer-events:none;z-index:3;animation:hintside 1.6s ease-in-out infinite}
+#bag-hint::before{content:"";position:absolute;right:100%;top:12px;border:7px solid transparent;border-right-color:var(--ink)}#bag-hint[hidden],body:not(.bagged) #bag-hint,body:not([data-screen=play]) #bag-hint{display:none}
+@keyframes hintside{50%{transform:translateX(4px)}}
+@media (max-height:720px){#bag button{width:42px;height:42px}#bag button svg{width:26px;height:26px}#bag-hint{left:58px}}
+/* Double jumps: the +2 that flies up by the big number, the ×2 chip, and the end card's "(6 doubled)". */
+#hud{--twice:#ff8fd0}
+#twice{position:absolute;left:calc(50% + 46px);top:6px;font:400 34px/1 "Titan One",sans-serif;color:var(--twice);text-shadow:var(--line);opacity:0;pointer-events:none}
+#twice.show{animation:gain 1.15s cubic-bezier(.25,1.4,.5,1) both}
+#kit .live.pw.dbl{background:var(--pw)}
+#o-nums .twice{color:#f0479b;font-weight:700;text-transform:none;letter-spacing:0}
+@media (prefers-reduced-motion:reduce){#bag button.fired,#bag-hint,#twice.show{animation:none}}
+#f-kit .kit-row{position:relative;display:flex;min-width:0}#f-kit .kit-row>button:first-child{flex:1;min-width:0}
+#f-kit .kit-row:last-child:nth-child(odd){grid-column:1/-1}
+#f-kit .have{position:absolute;left:8px;top:8px;min-width:24px;height:24px;padding:0 6px;border-radius:12px;background:var(--ink);color:#fff;font:400 14px/24px "Titan One",sans-serif;font-style:normal}
+#f-kit .kit-row .back{position:absolute;right:6px;top:6px;width:34px;height:34px;min-height:0;padding:0;border-radius:50%;font-size:18px;line-height:1;display:grid;place-items:center;border:3px solid var(--ink);background:#fff;flex-direction:row}
+.kit-note{display:block;font:700 13px/1.2 "Baloo 2",system-ui,sans-serif;opacity:.75;text-transform:none;letter-spacing:0;margin-top:2px}

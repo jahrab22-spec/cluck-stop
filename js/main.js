@@ -9,7 +9,7 @@ import { makeVoyage, rideFor, cloudStuff, CORN, RIDES, CUES } from './voyage.js'
 import { makeBird, makeFox, FLOCK, birdById } from './birds.js';
 import { makePrize, makeTrap, makePack } from './prizes.js';
 import { makeFx } from './fx.js';
-import { MODES, RUSH, NEST, nestExtra, leapFor, nextGoal, goalsDone, grace, biteReach, dodgeTime, trickFor, PAY, POWERS, NAP, AWAY, lateBy, MAX_FEATHERS, BAIT, hasBait, PRIZES, prizeFor, SLOW_PACE, SHOWER, START_JET, rushGold, RUSH_PRIZES, rushPrizeFor, hasFuse, FUSE, landCorn, oldPoints, nestCorn, trickCorn } from './rules.js';
+import { MODES, RUSH, NEST, nestExtra, leapFor, nextGoal, goalsDone, grace, biteReach, dodgeTime, trickFor, PAY, POWERS, DOUBLE_JUMPS, NAP, AWAY, lateBy, MAX_FEATHERS, BAIT, hasBait, PRIZES, prizeFor, SLOW_PACE, SHOWER, START_JET, rushGold, RUSH_PRIZES, rushPrizeFor, hasFuse, FUSE, landCorn, oldPoints, nestCorn, trickCorn } from './rules.js';
 import { sound, softly, screech, initAudio, wakeAudio, sleepAudio, setAudio, setHeat, setPace, setTune, tickMusic, duck, hushFor, playBytes, micHush } from './audio.js';
 import { store, save } from './store.js';
 import { isEmote, mine, addMine, dropMine, openPicker, closePicker } from './emotes.js';
@@ -43,7 +43,8 @@ import { tickTwists, lockTwists, resetTwists, landCart, rollCart, lockBridge, tw
 import { makeTwistSign } from './twistgear.js';
 import { makeFinish, verdictOf, chase as chaseMark, fmtGap, stampsFor } from './finish.js';
 import { makeBest, paintCard, placeOf } from './highlight.js';
-import { POWERUPS, powerFor, orbAt, powerWorks, eyeRing, anchorSkid, bumpSkid, twinSpot, twinJudge, inTwin, hatchFor, powerSeed, plainSeed } from './powerups.js'; // power-ups: bubbles on the run-up
+import { POWERUPS, powerFor, orbAt, powerWorks, eyeRing, anchorSkid, bumpSkid, twinSpot, twinJudge, inTwin, hatchFor, powerSeed, plainSeed, doubleSeed, MAX_DOUBLE, countJump, doubledNote } from './powerups.js'; // power-ups: bubbles on the run-up
+import { whyNot as bagWhy, take as bagTake, carried as bagCarried, buy as bagBuy, giveBack as bagGiveBack, count as bagCount, MAX_BAG } from './bag.js'; // your pocket: shop power-ups you fire when you like
 import { makeOrb, makeEyeRing, makeRail, makeTwinPatch, makeAnchor, makePowerItem } from './prizes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -194,12 +195,12 @@ let dark = 0; // how far the lights have gone down
 let thudded = false, bubbled = false; // stopped against a raised drawbridge; gone into a slow-mo bubble
 
 /** A fresh set of ledges, picked so the first ride is one you've been on least, and the early ledges show you something new. */
-function newSeed(lead, powers = true) {
+function newSeed(lead, powers = true, double = powers) {
   const times = (s) => store.rode[rideFor(s, WORLD)] ?? 0;
   const news = (s) => Object.entries(debutsFor(s)).filter(([at, f]) => at < 16 && !store.seen[f]).length;
   let best = null;
   for (let k = 0; k < 30; k++) {
-    const s = (powers ? powerSeed : plainSeed)(runSeed(Math.random, lead)); // marked, so only these deal the Hard blend. Older seeds build what they always did. Power seeds deal power-ups
+    const s = (powers ? (double ? doubleSeed : powerSeed) : plainSeed)(runSeed(Math.random, lead)); // marked, so only these deal the Hard blend. Older seeds build what they always did. Power seeds deal power-ups
     if (best === null || times(s) < times(best) || (times(s) === times(best) && news(s) > news(best))) best = s;
     if (k > 9 && !times(best)) break;
   }
@@ -279,10 +280,12 @@ function beginRun(mode, opts = {}) {
   slides.reset(run);
   if (['close', 'duo'].includes(mode)) Object.assign(run, { alone: true, course: opts.course ?? null, away: 1, style: 'close', plain: true, mark: opts.mark ?? null, tries: 0, pass: opts.pass ?? null });
   if (mode === 'daily') run.seed = `daily/${run.key}`;
-  run.kit = mode === 'endless' ? { ...store.kit } : {}; // the daily and dares are the same for everyone
-  run.feathers = run.kit.feather ? 1 : 0;
+  run.kit = {}; // what you have fired from your pocket this run (bag.js): only ever in your own Endless runs
+  run.feathers = 0;
   run.free = style === 'easy' ? 1 : 0; // Easy: one dodge a run without a feather. Hard never gives one
-  run.nap = run.kit.nap ? NAP : 0;
+  run.nap = 0;
+  run.doubled = run.fired = 0; // jumps that counted twice; power-ups fired from your pocket
+  bagHintAt = 0; // the pocket's hint, once a run
   powerStart();
   for (const c of treats) c.visible = false;
   mercy = stale = false;
@@ -292,8 +295,6 @@ function beginRun(mode, opts = {}) {
   pack.removeFromParent();
   pulls.length = 0;
   cur = buildLedge(ledgeFor(0), run.seed);
-  if (run.kit.fever) { cur.setFever(); run.fever = FEVER_LEDGES - 1; }
-  if (run.kit.jet) wearPack(); // she can't wait
   cur.place(0, 0);
   scene.add(cur.group);
   addNext();
@@ -735,8 +736,8 @@ pwRing.root.visible = false;
 scene.add(pwRing.root);
 /** A run starts with none going, or with a mystery egg from the shop. */
 function powerStart() {
-  run.pw = { eye: 0, anchor: 0, bumper: 0, twin: 0 };
-  run.egg = run.kit.mystery ? POWERUPS.mystery.golds : 0;
+  run.pw = { eye: 0, anchor: 0, bumper: 0, twin: 0, double: 0 }; // double: jumps, not planks
+  run.egg = 0;
   Object.assign(run, { pwGot: 0, anchors: 0, anchorGolds: 0, bumps: 0, twins: 0, hatched: 0 });
 }
 /** The bubble over this ledge's run-up, dealt from the seed. Never in the daily or a Close Call. */
@@ -802,10 +803,12 @@ function gotPower(kind, hatched = false) {
     if (run.egg > 0) { hatch(); return; } // a second egg hatches the first at once
     run.egg = p.golds;
   } else if (kind === 'bumper') run.pw.bumper = p.lasts; // one bounce, however many you pick up
+  else if (kind === 'double') run.pw.double = Math.min(MAX_DOUBLE, (run.pw.double ?? 0) + p.lasts);
   else run.pw[kind] = Math.min(4, run.pw[kind] + p.lasts);
   const b = bird.root.position;
   fx.confetti(b.x, b.y + 0.6, 0, 10);
-  pop(`${p.name}!`, kind === 'mystery' ? `${run.egg} golds hatch it` : `${hatched ? 'Out of the egg! ' : ''}Next ledge: ${p.short.toLowerCase()}`, 'gold');
+  pop(`${p.name}!`, kind === 'mystery' ? `${run.egg} golds hatch it` : kind === 'double' ? `${hatched ? 'Out of the egg! ' : ''}Your next ${run.pw.double} jumps count twice` : `${hatched ? 'Out of the egg! ' : ''}Next ledge: ${p.short.toLowerCase()}`, 'gold');
+  if (kind === 'double' && !store.seen['pw-double']) { store.seen['pw-double'] = true; setTimeout(() => { if (document.body.dataset.screen === 'play') toast('Double jumps! Every jump adds 2 while the ×2 lasts'); }, 900); }
   if (kind === 'mystery' && !store.seen['pw-mystery']) { store.seen['pw-mystery'] = true; setTimeout(() => { if (document.body.dataset.screen === 'play') toast(`Mystery egg! ${p.hint}`); }, 900); }
   showKit();
   checkGoal();
@@ -909,7 +912,7 @@ function powerLanded(gold) {
 function powerChips() {
   if (!run?.pw) return '';
   const list = [...Object.entries(run.pw).filter(([, n]) => n > 0), ...(run.egg > 0 ? [['mystery', run.egg]] : [])];
-  return list.map(([id, n]) => `<span class="live pw${cur?.pw?.[id] ? ' on' : ''}" style="--pw:${POWERUPS[id].color}"><svg viewBox="0 0 24 24"><use href="#i-${id === 'mystery' ? 'mystery' : `pw-${id}`}"/></svg><b>${n}</b></span>`).join('');
+  return list.map(([id, n]) => `<span class="live pw${cur?.pw?.[id] || id === 'double' ? ' on' : ''}${id === 'double' ? ' dbl' : ''}" style="--pw:${POWERUPS[id].color}"${id === 'double' ? ` aria-label="Double jumps: ${n} left"` : ''}><svg viewBox="0 0 24 24"><use href="#i-${id === 'mystery' ? 'mystery' : `pw-${id}`}"/></svg><b>${n}</b></span>`).join(''); // Double jumps works on every jump, so it is always lit
 }
 /** The finger at the bottom, the first few planks each one works on. */
 function powerHint() {
@@ -973,6 +976,123 @@ function powerFrame(dt) {
   }
 }
 
+/* ---------- your pocket: shop power-ups you fire when you like (bag.js) ---------- */
+
+/** What the run is doing, as bag.js whyNot reads it. */
+function bagNow() {
+  const solo = !!run?.kit && run.mode === 'endless' && !run.alone && document.body.dataset.screen === 'play' && !replay && !paused && !!cur; // a daily shown from the save has no run of its own
+  return {
+    solo, state, feathers: run?.feathers ?? 0, napping: solo && napping(), lunging: state === 'lunge' && !!lunge && !lunge.shut,
+    magnet: !!run?.kit?.magnet, lucky: !!run?.kit?.lucky, egg: !!run?.kit?.egg, fever: !!cur?.fever, double: run?.pw?.double ?? 0,
+    before: (state === 'ready' || state === 'run') && !jet && !(rest && !rest.seen) && !loopA && !inTrick && !flying, jetRoom: !!next && !voyage && !(run?.jet > 0) && toRide() > START_JET,
+  };
+}
+/** Fire one: out of the pocket, and on at once. From a tap on its button, or keys 1 to 9. */
+function fireItem(id) {
+  const why = bagWhy(id, bagNow()), btn = $('bag').querySelector(`[data-id="${id}"]`);
+  if (why) {
+    sound.clunk();
+    toast(why);
+    if (btn) { btn.classList.remove('nope'); void btn.offsetWidth; btn.classList.add('nope'); }
+    return false;
+  }
+  if (!bagTake(store, id)) return false;
+  run.fired++;
+  store.seen.bag = true; // they know now: the hint goes for good
+  save();
+  sound.fire();
+  buzz('light');
+  const b = bird.root.position;
+  fx.puff(b.x, b.y + 0.8, 0, 8, '#ffffff', 0.8);
+  if (btn) { btn.classList.remove('fired'); void btn.offsetWidth; btn.classList.add('fired'); }
+  FIRE[id]();
+  showScore();
+  showKit();
+  checkGoal();
+  bagFrame(true);
+  return true;
+}
+/** What each one does when fired. bag.js whyNot has already said it can. */
+const FIRE = {
+  feather() { // a feather now, and in a fix it is spent at once: a dodge mid-pounce, a flap back from over the edge
+    run.feathers++;
+    if (winged()) fullWings();
+    const inAir = state === 'totter' || state === 'midair' || (state === 'falling' && clock < 0.3);
+    const pounced = state === 'caught' && clock < 0.28 && ['short', 'crates', 'hay', 'belt', 'seesaw'].includes(run.cause);
+    if (state === 'lunge' && lunge && !lunge.shut) dodge();
+    else if (inAir || pounced) useFeather();
+    else pop('Spare feather!', 'Spend it to dodge, flap or slide', 'gold');
+  },
+  magnet() { run.kit.magnet = true; if (voyage) voyage.magnet = true; pop('Corn magnet!', 'Every ride’s corn comes to you', 'gold'); },
+  nap() {
+    run.nap = run.i + NAP;
+    setDanger(0);
+    if (state === 'lunge' && lunge && !lunge.shut) { lunge.shut = true; landSafe('Zzz!', 'The fox fell asleep mid-pounce'); return; }
+    if (fall?.warned && state === 'ready') fall = null;
+    pop('Sleepy fox!', `Harmless for ${NAP} ledges`, 'gold');
+  },
+  egg() { run.kit.egg = true; pop('Golden egg!', 'Your next fall hatches you back', 'gold'); },
+  lucky() {
+    run.kit.lucky = true;
+    if (next && !next.prize) setPrize(next);
+    if (state === 'ready' && !cur.prize) setPrize(cur);
+    pop('Lucky clover!', 'Twice as many prizes', 'gold');
+  },
+  jet() { run.started = true; startJet(START_JET - 1, true); }, // standing or running: up she goes, this ledge counted as flown
+  fever() {
+    cur.setFever();
+    if (next && !next.fever) { if (next.painted) run.paint++; next.setFever(); }
+    run.fever = Math.max(run.fever, FEVER_LEDGES - 2); // this plank, the next, and two more: four, as it always was
+    document.body.classList.add('fever');
+    sound.fever();
+    setHeat(4);
+    banner('Gold fever!', 'go', 'All-gold planks, double corn');
+  },
+  mystery() { gotPower('mystery'); },
+  double() {
+    run.pw.double = Math.min(MAX_DOUBLE, (run.pw.double ?? 0) + DOUBLE_JUMPS);
+    pop('Double jumps!', `Your next ${run.pw.double} jumps count twice`, 'gold');
+    if (!store.seen['pw-double']) { store.seen['pw-double'] = true; save(); setTimeout(() => { if (document.body.dataset.screen === 'play') toast('Every jump adds 2 while the ×2 lasts'); }, 900); }
+  },
+};
+/** The buttons, by the left edge: one for each kind you carry, with how many. Greyed out when it can't be used right now. */
+let bagKey = '', bagHintAt = 0;
+function bagFrame(force = false) {
+  const s = bagNow(), list = s.solo ? bagCarried(store.bag) : [];
+  const key = list.map(([id, n]) => `${id}${n}${bagWhy(id, s) ? '-' : '+'}`).join(' ');
+  document.body.classList.toggle('bagged', list.length > 0);
+  // Taught once: until the first one is fired, for a few seconds in each of the first runs that has any.
+  const ban = $('banner'), busy = ban.classList.contains('show') && ban.getAnimations().some((a) => a.playState === 'running'); // never over a banner
+  const hint = $('bag-hint'), show = list.length > 0 && !store.seen.bag && (store.bagHints ?? 0) < 3 && (!busy || !!bagHintAt);
+  if (show && !bagHintAt) { bagHintAt = performance.now(); store.bagHints = (store.bagHints ?? 0) + 1; save(); }
+  const up = show && !busy && performance.now() - bagHintAt < 7000;
+  if (hint.hidden === up) hint.hidden = !up;
+  if (key === bagKey && !force) return;
+  bagKey = key;
+  const box = $('bag'), have = new Map([...box.children].map((b) => [b.dataset.id, b]));
+  const keep = list.map(([id, n]) => {
+    let b = have.get(id);
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.tabIndex = -1; // never takes the space bar away from running
+      b.dataset.id = id;
+      b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${id === 'double' ? 'pw-double' : id}"/></svg><b></b>`;
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); wakeAudio(); fireItem(id); });
+      b.addEventListener('click', (e) => { if (e.detail === 0) fireItem(id); }); // a keyboard or a screen reader: a pointer has fired it already
+    }
+    const why = bagWhy(id, s);
+    b.lastChild.textContent = n;
+    b.classList.toggle('no', !!why);
+    b.setAttribute('aria-label', `${POWERS[id].name}, ${n} left${why ? `. ${why}` : ''}`);
+    return b;
+  });
+  box.replaceChildren(...keep);
+  const step = box.children[0] ? box.children[0].offsetHeight + 7 : 53; // only whole buttons show; the rest are a scroll away
+  box.style.maxHeight = `${Math.max(2, Math.floor((innerHeight * 0.32) / step)) * step + 2}px`; // 3px padding above, 6 below, 7 between: whole buttons only
+  box.scrollTop = Math.min(box.scrollHeight - box.clientHeight, Math.round(box.scrollTop / step) * step); // one used up never leaves half a button showing
+}
+
 /* ---------- jetpack ---------- */
 
 const pack = makePack();
@@ -1001,9 +1121,21 @@ function startJet(over, here = false) {
  * that moves the big number. `points` is what the old points score would have added, kept only for old dares.
  */
 function jumped(points = 1) {
-  run.score++;
-  run.cleared++;
+  const twice = countJump(run, run.alone || run.mode === 'daily') === 2; // Double jumps: this one counts two (powerups.js)
   run.points += points;
+  if (twice) showTwice();
+}
+/** A doubled jump: +2 flies up beside the big number, which goes up by two. */
+function showTwice() {
+  const g = $('twice');
+  g.className = '';
+  void g.offsetWidth;
+  g.className = 'show';
+  sound.twice();
+  buzz('light');
+  showKit();
+  checkGoal();
+  if (!run.pw.double) setTimeout(() => { if (run?.pw && !run.pw.double && document.body.dataset.screen === 'play') pop('Double jumps over', `${run.doubled} doubled this run`); }, 900);
 }
 /** Over the brink of one ledge and on to the next. Whatever you had going waits for you, so flying never wastes it. */
 function passLedge(flown) {
@@ -1303,12 +1435,7 @@ function press(ts) {
 const bent = (ts) => last + (ts - last) * pace * (state === 'run' ? slow : 1);
 
 function startHold(ts) {
-  if (!run.started) { // the run is really on, so what you bought is spent
-    for (const id of Object.keys(run.kit)) if (run.kit[id]) store.kit[id] = false;
-    save();
-  }
   run.started = true;
-  if (run.kit.jet) { run.kit.jet = false; startJet(START_JET - 1, true); return; }
   holdStart = ts;
   ticks = 0;
   coached = false;
@@ -1425,6 +1552,7 @@ addEventListener('keydown', (e) => {
   if ((e.key === 'Escape' || e.key === 'p' || e.key === 'P') && paused) { e.preventDefault(); resume(); return; }
   if (paused) return;
   if ((e.key === 'Escape' || e.key === 'p' || e.key === 'P') && playing()) { e.preventDefault(); pauseGame(); return; }
+  if (/^[1-9]$/.test(e.key) && !duo && document.body.dataset.screen === 'play') { const b = $('bag').children[+e.key - 1]; if (b && !e.repeat) { e.preventDefault(); fireItem(b.dataset.id); } return; } // the pocket, from the keyboard
   if (e.key === 'Escape' && document.body.dataset.screen !== 'play') { goHome(); return; }
   if (duo && document.body.dataset.screen === 'play') { if (document.activeElement instanceof HTMLButtonElement && document.body.classList.contains('picking')) return; const k = duoKey(e.code); if (k >= 0) { e.preventDefault(); if (!e.repeat) duo.press(k, stamp(e)); } return; }
   if (e.code !== 'Space' && e.code !== 'ArrowUp') return;
@@ -1471,7 +1599,7 @@ function pauseGame() {
   $('pz-line').textContent = daily ? `Daily ${dailyNumber(run.key)}, ledge ${Math.min(run.i + 1, DAILY_LEDGES)} of ${DAILY_LEDGES}. Quitting counts the rest as misses.`
     : run.mode === 'close' && !run.pass ? run.course.name
     : party ? 'Everyone take a breather.'
-    : `${jumpsText(run.score)}${run.left != null ? `, ${Math.ceil(Math.max(0, run.left))} s on the clock` : ''}.${run.style === 'nest' && run.nest ? ` Quitting loses the ${run.nest} corn in the nest.` : ''}`;
+    : `${jumpsText(run.score)}${run.doubled ? ` ${doubledNote(run.doubled)}` : ''}${run.left != null ? `, ${Math.ceil(Math.max(0, run.left))} s on the clock` : ''}.${run.style === 'nest' && run.nest ? ` Quitting loses the ${run.nest} corn in the nest.` : ''}`;
   if (run.pack) $('pz-line').textContent = 'The race goes on for them while you’re here.';
   $('pz-again').hidden = daily || !!run.pack;
   $('pz-quit').lastChild.textContent = daily ? 'Give up' : run.test ? 'Edit' : run.mode === 'close' || party || run.pack ? 'Leave' : 'Quit';
@@ -2596,7 +2724,7 @@ function endRun() {
   }
   overCard({
     title, why, corn: run.purse, split: run.cornBy,
-    nums: `<div class="num">${run.score}</div><p class="unit">${run.score === 1 ? 'jump' : 'jumps'}</p>${run.zeros ? `<p class="zero">ZERO${run.zeros > 1 ? ` ×${run.zeros}` : ''}  ·  0.0 cm</p>` : ''}${extra}`,
+    nums: `<div class="num">${run.score}</div><p class="unit">${run.score === 1 ? 'jump' : 'jumps'}${run.doubled ? ` <span class="twice">${doubledNote(run.doubled)}</span>` : ''}</p>${run.zeros ? `<p class="zero">ZERO${run.zeros > 1 ? ` ×${run.zeros}` : ''}  ·  0.0 cm</p>` : ''}${extra}`,
     share: run.answered?.won ? `Dare ${run.dareName ?? 'them'} back` : 'Dare a friend', again: (run.answered && !run.answered.won) || run.redare ? 'Try again' : 'Go again',
   });
 }
@@ -3749,10 +3877,12 @@ const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or T
  * nets: builds a y seed's ledges with the net stunts (pieces.js isNetSeed). The host deals a y seed only if every phone says so.
  * parts: can build the maker's stunt parts (courses.js MAKER_PARTS). A course with any is only dealt when every phone says so.
  * powers: deals power-up bubbles from a power seed (powerups.js isPowerSeed). The host deals one only if every phone says so.
+ * double: deals Double jumps from a double seed (powerups.js isDoubleSeed): bubbles, and out of mystery eggs. An older phone
+ * would see no power-ups at all on one, so the host deals a double seed only if every phone says so, else the older kind.
  * tricks2: builds a w seed's ledges with the tricks (pieces.js isTrickSeed). The host deals a w seed only if every phone says so,
  * else a y seed if they all say nets, else a z seed.
  */
-const CAN = ['ko2', 'ghost', 'band', 'bot2', 'nets', 'parts', 'powers', 'tricks2'];
+const CAN = ['ko2', 'ghost', 'band', 'bot2', 'nets', 'parts', 'powers', 'tricks2', 'double'];
 /** Who won games in this room, by name, so an end card can say "Series: You 2 · Ann 1". People only: computer birds change. */
 const series = { games: 0, wins: new Map() };
 let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, hostVer = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
@@ -4252,7 +4382,7 @@ function hostMatch(fresh, fill = false) {
     dropInvites(); // it has started: invites nobody answered go
     // A y seed deals the net stunts, which a phone from before them would build differently: only if every phone says it can.
     const all = (can) => seats.every((s) => s.slot === 0 || s.bot || s.can?.includes(can)); // a w seed deals the tricks too: only if every phone can
-    const set = setupOf(store), seed = newSeed(all('tricks2') ? undefined : all('nets') ? 'y' : 'z', all('powers')); // power-ups only if every phone deals them
+    const set = setupOf(store), seed = newSeed(all('tricks2') ? undefined : all('nets') ? 'y' : 'z', all('powers'), all('double')); // power-ups only if every phone deals them, and Double jumps only if they all know it
     seats = seats.filter((s, k) => k === 0 || s.bot || (!s.gone && room.isUp(s.who)));
     for (const s of seats) if (s.bot) s.bird = s.name = null; // a rematch deals the computer birds afresh, so no two matches look alike
     for (const s of seats) if (s.bot) dressBot(s);
@@ -5029,7 +5159,7 @@ function packCard(full = false) {
   const crown = (s) => (s.out ? '' : f ? '👑' : pk.game === 'rush' && pk.clocks[s.k] != null ? `⏱${pk.clocks[s.k]}` : 'running');
   const rows = list.map((s) => `<li data-k="${s.k}" style="--p:${SIDES[s.k].color}"${s.k === me ? ' class="me"' : ''}><b>${s.place}</b><span>${escName(packName(s.k))}</span><small${s.out ? '' : ' class="live"'}>${[s.golds ? `★${s.golds}` : '', crown(s)].filter(Boolean).join(' ')}</small><i>${s.score}</i></li>`); // the big number is jumps
   const recap = f ? recapPack(pk.line, pk.names.map((s) => escName(s)), me, pk.game) : [];
-  const nums = `<ol class="podium">${rows.join('')}</ol><p>Jumps, and ★ golds</p>${recap.map((l) => `<p class="recap">${l}</p>`).join('')}`; // names are escaped
+  const nums = `<ol class="podium">${rows.join('')}</ol><p>Jumps, and ★ golds${run.doubled ? ` · yours ${doubledNote(run.doubled)}` : ''}</p>${recap.map((l) => `<p class="recap">${l}</p>`).join('')}`; // names are escaped
   run.rematch = f ? () => { if (!room) { toast('They’ve gone. Send a new invite'); return; } asked.add(myLane()); room.send('a', myLane()); rematch(); } : () => toast('Birds are still running. Rematch at the end');
   if (full) {
     duck(0.45);
@@ -5043,7 +5173,7 @@ function packCatchUp(who) {
   const pk = run.pack, s = seatOf(who);
   if (!s) return;
   room.sendTo(who, 'xp', { n: pk.n, you: s.slot, seed: pk.seed, game: pk.game, pace: pk.pace, mix: pk.mix, fp: packPrint(pk.seed, pk.pace, pk.mix), birds: seats.map((q) => q.bird), names: pk.names, bots: [...pk.bots], late: 1, vt: pk.vt, ...(pk.band ? { bd: 1 } : {}) });
-  pk.line.forEach((b, k) => { if (k !== s.slot && !pk.bots.has(k) && !b.out) room.sendTo(who, 'xu', b.score, b.golds, b.best, b.score, k, pk.clocks[k]); });
+  pk.line.forEach((b, k) => { if (k !== s.slot && !pk.bots.has(k) && !b.out) room.sendTo(who, 'xu', b.score, b.golds, b.best, pk.on?.[k] ?? b.score, k, pk.clocks[k]); }); // the ledge they are on: with Double jumps, jumps run ahead of ledges
   pk.stops.forEach((st, k) => { if (k !== s.slot) for (const [i, cm] of Object.entries(st).slice(-20)) room.sendTo(who, 'xs', +i, cm, k); });
   for (const m of pk.log) room.sendTo(who, ...m);
 }
@@ -5374,19 +5504,34 @@ function fillShop() {
   $('f-corn').lastChild.textContent = store.corn;
   const kit = $('f-kit');
   kit.replaceChildren();
+  // Power-ups go in your pocket, and you tap them in a run when you want them (bag.js). Tap to buy one more; ↩ gives one back.
   for (const [id, p] of Object.entries(POWERS)) {
-    const on = !!store.kit[id], btn = document.createElement('button');
-    btn.className = on ? 'sel' : store.corn < p.price ? 'dear' : '';
-    btn.innerHTML = `<svg viewBox="0 0 24 24"><use href="#i-${id}"/></svg>`;
-    shopLine(btn, p.name, p.line, on ? 'Ready. Undo?' : p.price);
+    const n = bagCount(store.bag, id), full = n >= MAX_BAG, row = document.createElement('div'), btn = document.createElement('button');
+    row.className = 'kit-row';
+    btn.className = n ? 'sel' : store.corn < p.price ? 'dear' : '';
+    btn.dataset.id = id;
+    btn.innerHTML = `<svg viewBox="0 0 24 24"><use href="#i-${id === 'double' ? 'pw-double' : id}"/></svg>${n ? `<i class="have">${n}</i>` : ''}`;
+    shopLine(btn, p.name, `${p.line}. ${p.use}`, full ? 'Full' : p.price);
     btn.onclick = () => {
-      if (on) { store.kit[id] = false; store.corn += p.price; sound.tap(); }
-      else if (store.corn < p.price) { cantAfford(p.price); return; }
-      else { store.kit[id] = true; store.corn -= p.price; sound.goal(); buzz('light'); }
+      const no = bagBuy(store, id);
+      if (no === 'corn') { cantAfford(p.price); return; }
+      if (no === 'full') { toast(`You can carry ${MAX_BAG}`); sound.clunk(); return; }
+      if (no) return;
+      sound.goal(); buzz('light');
+      if (!store.seen.bagShop) { store.seen.bagShop = true; toast('In your pocket. Tap it in a run when you want it'); }
       save();
       fillShop();
     };
-    kit.append(btn);
+    row.append(btn);
+    if (n) {
+      const back = document.createElement('button');
+      back.className = 'mini back';
+      back.textContent = '↩';
+      back.setAttribute('aria-label', `Give one ${p.name} back for ${p.price} corn`);
+      back.onclick = () => { if (bagGiveBack(store, id)) { sound.tap(); save(); fillShop(); } };
+      row.append(back);
+    }
+    kit.append(row);
   }
   for (const btn of $('f-list').children) {
     const info = birdById(btn.dataset.bird), owned = store.owned.includes(info.id);
@@ -6206,6 +6351,7 @@ function frame(now) {
   movePulls(dt);
   twistFrame(dt);
   powerFrame(dt);
+  bagFrame();
   moveBone(dt);
   if (cur.painted && !cur.fever && Math.random() < dt * 9) fx.trail(wx(lerp(cur.ledge.gold, cur.ledge.edge, Math.random())), cur.y + 0.25, (Math.random() - 0.5) * 1.6, '#ffe36b', 0.07, 0.6, 0.1);
   if (pace < 1 && !replay && !calm.matches && ['run', 'skid'].includes(state)) fx.trail(bird.root.position.x - 0.35, bird.root.position.y + 0.55, 0, '#bfe6ff', 0.15, 0.55, 0.22);
@@ -6374,7 +6520,7 @@ window.__cluck = {
     if (extra.bait !== false) setBait(cur, extra.bait);
     if (extra.painted) cur.paint();
     setPrize(cur, extra.prize);
-    run.pw = { eye: 0, anchor: 0, bumper: 0, twin: 0, ...extra.pw }; // power-ups: what you carry, and the bubble here
+    run.pw = { eye: 0, anchor: 0, bumper: 0, twin: 0, double: 0, ...extra.pw }; // power-ups: what you carry, and the bubble here
     setOrb(cur, extra.power);
     setTwist(cur, extra.twist);
     scene.add(cur.group);

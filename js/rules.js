@@ -168,16 +168,21 @@ export function oldPoints({ gold = false, combo = 1, tiny = false, wings = false
 }
 export const NAP = 5;
 export const START_JET = 4;
-/** One-off power-ups: buy one and it is used up on your next run. */
+export const DOUBLE_JUMPS = 3; // jumps a Double jumps from the shop counts twice
+/**
+ * One-off power-ups from the shop. They go in your pocket (bag.js) and wait there, run after run, until you tap one in a
+ * run of your own. `line`: what it does, in the shop. `use`: when you can fire it, said under it there.
+ */
 export const POWERS = {
-  feather: { name: 'Spare feather', line: 'Start with a feather', price: 10 },
-  magnet: { name: 'Corn magnet', line: 'Pulls in ride corn', price: 15 },
-  nap: { name: 'Sleepy fox', line: `Harmless for ${NAP} ledges`, price: 20 },
-  egg: { name: 'Golden egg', line: 'Hatch back once', price: 35 },
-  lucky: { name: 'Lucky clover', line: 'Twice as many prizes', price: 20 },
-  jet: { name: 'Jetpack', line: `Fly past the first ${START_JET} ledges`, price: 25 },
-  fever: { name: 'Golden start', line: 'Begin in gold fever', price: 40 },
-  mystery: { name: 'Mystery egg', line: '3 golds hatch a power-up', price: 15 }, // powerups.js
+  feather: { name: 'Spare feather', line: 'A feather, when you need it', use: 'Falling or bitten? It saves you', price: 10 },
+  magnet: { name: 'Corn magnet', line: 'Pulls in ride corn', use: 'Lasts the rest of the run', price: 15 },
+  nap: { name: 'Sleepy fox', line: `Harmless for ${NAP} ledges`, use: 'Even mid-pounce', price: 20 },
+  egg: { name: 'Golden egg', line: 'Hatch back once', use: 'Fire it, and your next fall hatches you', price: 35 },
+  lucky: { name: 'Lucky clover', line: 'Twice as many prizes', use: 'Lasts the rest of the run', price: 20 },
+  jet: { name: 'Jetpack', line: `Fly past ${START_JET} ledges`, use: 'Before you let go, even running', price: 25 },
+  fever: { name: 'Golden start', line: 'Gold fever for 4 planks', use: 'Before you let go, even running', price: 40 },
+  mystery: { name: 'Mystery egg', line: '3 golds hatch a power-up', use: 'A second one hatches it at once', price: 15 }, // powerups.js
+  double: { name: 'Double jumps', line: `Next ${DOUBLE_JUMPS} jumps count twice`, use: 'Any time in a run', price: 25 },
 };
 
 /** Trick jumps after a perfect stop. They get sillier as the streak grows. */
@@ -196,6 +201,7 @@ export const GOALS = [
   { text: 'Win a prize with a gold stop', of: 1, n: (r) => r.prizes, pay: 15 },
   { text: 'Run through a power-up bubble', of: 1, n: (r) => r.pwGot ?? 0, pay: 10 },
   { text: 'Clear 7 ledges in one run', of: 7, n: (r) => r.cleared, pay: 15 },
+  { text: 'Tap a power-up from your pocket', of: 1, n: (r) => r.fired ?? 0, pay: 10 },
   { text: 'Ride to a new world', of: 1, n: (r) => r.rides, pay: 20 },
   { text: 'Grab 6 corn on one ride', of: 6, n: (r) => r.corn, pay: 15 },
   { text: 'Slam onto a plank off a bouncy net', of: 1, n: (r) => r.slams, pay: 15 },
@@ -206,6 +212,7 @@ export const GOALS = [
   { text: 'Make 15 jumps in Rush', was: 'Score 20 in Rush', of: 15, n: on('rush', (r) => r.score), pay: 20 },
   { text: 'Stop within 8 cm of the edge', of: 1, n: within(8), pay: 20 },
   { text: 'Drop anchor right onto gold', of: 1, n: (r) => r.anchorGolds ?? 0, pay: 20 },
+  { text: 'Make a doubled jump', of: 1, n: (r) => r.doubled ?? 0, pay: 15 },
   { text: 'Dodge late, send the fox overboard', of: 1, n: (r) => r.overboards, pay: 25 },
   { text: 'Set off gold fever', of: 1, n: (r) => r.fevers, pay: 30 },
   { text: 'Hatch a mystery egg', of: 1, n: (r) => r.hatched ?? 0, pay: 25 },
@@ -215,6 +222,7 @@ export const GOALS = [
   { text: 'Fly with a jetpack', of: 1, n: (r) => r.jets, pay: 25 },
   { text: 'Grab all 10 corn on one ride', of: 10, n: (r) => r.corn, pay: 30 },
   { text: 'Win 3 prizes in one run', of: 3, n: (r) => r.prizes, pay: 30 },
+  { text: 'Make 6 doubled jumps in one run', of: 6, n: (r) => r.doubled ?? 0, pay: 30 },
   { text: 'Clear 10 ledges on Hard', of: 10, n: on('hard', (r) => r.cleared), pay: 40 },
   { text: 'Freeze the clock in Rush', of: 1, n: on('rush', (r) => r.freezes), pay: 25 },
   { text: 'Beat a lit fuse in Rush', of: 1, n: on('rush', (r) => r.fuses), pay: 25 },
