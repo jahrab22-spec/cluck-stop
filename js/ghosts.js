@@ -134,6 +134,9 @@ function ghostModel(id, name, color) {
 export function makeGhosts({ scene, ledgeOf }) {
   let game = null; // { n, me, names, colors, birds, bots, plans, seed }
   const live = []; // people: their latest go, { i, seq, from, t0, n, end, how, cm, go, cancel }
+  const past = []; // people: their last few goes, oldest first (the same objects as live), for watching a moment behind live (spectate.js)
+  const presses = new Map(); // computer birds: when they press on a ledge, for the spectator's feed
+  const keep = (k) => { (past[k] ??= []).push(live[k]); if (past[k].length > 8) past[k].shift(); };
   const botGo = []; // computer birds: their go on the ledge you are on
   const models = [];
   const ledges = new Map();
@@ -165,7 +168,7 @@ export function makeGhosts({ scene, ledgeOf }) {
   }
   return {
     log,
-    start(g) { game = g; live.length = botGo.length = log.length = 0; ledges.clear(); hide(); },
+    start(g) { game = g; live.length = past.length = botGo.length = log.length = 0; presses.clear(); ledges.clear(); hide(); },
     stop() { game = null; hide(); },
     dispose,
     hide,
@@ -173,6 +176,30 @@ export function makeGhosts({ scene, ledgeOf }) {
     ledgeOf: (k) => live[k]?.i ?? null,
     /** Bird k's go on ledge v.i and how far into it they are, for watching them as the full bird (spectate.js). v: { i, now, vt }. */
     goFor: (k, v) => (game && k !== game.me ? goOf(k, v) : null),
+    /**
+     * Bird k's go on ledge v.i as it was at v.now (ms) or, for a computer bird, v.vt: a moment behind live, for the
+     * spectator's feed. A person's latest go on that ledge that had begun by then (a retry after a miss is a new one).
+     */
+    goThen(k, v) {
+      if (!game || k === game.me) return null;
+      if (game.bots.has(k)) return goOf(k, v);
+      const q = (past[k] ?? []).filter((p) => p.i === v.i && p.t0 <= v.now).at(-1);
+      if (!q) return null;
+      q.go ??= q.n == null ? makeGo(ledge(q.i), q.from) : letGoAt(makeGo(ledge(q.i), q.from), q.n, q.end, q.how, q.cm);
+      return { go: q.go, e: (v.now - q.t0) * TICKS_PER_MS, cancel: q.cancel && q.cancel <= v.now ? q.cancel : 0, key: `${q.i}.${q.seq}` };
+    },
+    /** Seconds from v.now (or v.vt) until bird k presses on ledge i, if that is known yet (negative: it already has). */
+    pressIn(k, i, v) {
+      if (!game || k === game.me) return null;
+      if (game.bots.has(k)) { // worked out once per ledge dealt: a go's run is a few thousand ticks
+        const plan = game.plans[k], key = `${k}/${i}/${plan?.ledges.length}/${plan?.out ? 1 : 0}`;
+        if (!presses.has(key)) { presses.set(key, plan ? botGhost(plan, i, ledge(i), game.seed)?.at ?? null : null); if (presses.size > 24) presses.delete(presses.keys().next().value); }
+        const at = presses.get(key);
+        return at == null ? null : at - v.vt;
+      }
+      const q = (past[k] ?? []).find((p) => p.i === i);
+      return q ? (q.t0 - v.now) / 1000 : null;
+    },
     /**
      * A go from another phone, already checked for shape. True if it was new. yh: holding (i, seq, from). yl: let go
      * (i, seq, n, end, how, cm). yf: it ended elsewhere after all (i, seq, end, how, cm). yc: never mind (i, seq).
@@ -183,10 +210,11 @@ export function makeGhosts({ scene, ledgeOf }) {
       if (kind === 'yh') {
         if (q && !fresh({ i, seq }, q)) return false;
         live[k] = { i, seq, from: x[2], t0: now, n: null, end: null, how: null, cm: null, go: null, cancel: 0 };
+        keep(k);
       } else if (kind === 'yl') {
         const [, , n, end, how, cm] = x;
         if (q && fresh(q, { i, seq })) return false;
-        if (!q || fresh({ i, seq }, q)) live[k] = { i, seq, from: 0, t0: now - Math.max(0, n) / TICKS_PER_MS, n: null, end: null, how: null, cm: null, go: null, cancel: 0 }; // their press never came
+        if (!q || fresh({ i, seq }, q)) { live[k] = { i, seq, from: 0, t0: now - Math.max(0, n) / TICKS_PER_MS, n: null, end: null, how: null, cm: null, go: null, cancel: 0 }; keep(k); } // their press never came
         const p = live[k];
         if (p.n != null) return false; // twice
         Object.assign(p, { n, end, how, cm });

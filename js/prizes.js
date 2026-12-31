@@ -178,3 +178,150 @@ export function makePack() {
   m.rotation.z = 0.35;
   return m;
 }
+
+/* ---------- power-ups: bubbles on the run-up (powerups.js), and what they put on the plank ---------- */
+
+/** The thing inside each bubble. Big, simple shapes, so you can tell them apart at a glance from the start of the ledge. */
+const POWER_MODELS = {
+  eye(b) { // a big cartoon eye
+    b.add('ball', '#ffffff', [0, 0, 0], [0.27, 0.22, 0.12]);
+    b.add('ball', '#22c9a6', [0, 0, 0.07], [0.13, 0.13, 0.07]);
+    b.add('ball', '#14202a', [0, 0, 0.11], [0.065, 0.065, 0.04]);
+    b.add('ball', '#ffffff', [0.035, 0.04, 0.14], [0.025, 0.025, 0.015]);
+    b.add('box', '#2a1a3a', [0, 0.25, 0.02], [0.3, 0.05, 0.05], [0, 0, 0.12]); // a determined brow
+  },
+  anchor(b) {
+    const ink = '#4a5a78', steel = '#9fb2d4';
+    b.add('tube', steel, [0, 0.02, 0], [0.045, 0.5, 0.045]);
+    b.add('box', ink, [0, 0.19, 0], [0.26, 0.05, 0.06]); // the stock
+    b.add('tube', steel, [0, 0.31, 0], [0.075, 0.03, 0.075], [Math.PI / 2, 0, 0]); // the ring
+    b.add('tube', steel, [0, -0.2, 0], [0.04, 0.42, 0.04], [0, 0, Math.PI / 2]); // the arms
+    for (const s of [-1, 1]) {
+      b.add('tube', steel, [s * 0.19, -0.15, 0], [0.04, 0.12, 0.04], [0, 0, s * -0.4]);
+      b.add('cone', ink, [s * 0.22, -0.07, 0], [0.07, 0.12, 0.05], [0, 0, s * -0.35]); // flukes
+    }
+  },
+  bumper(b) { // a striped pinball bumper on two springs
+    for (let k = 0; k < 5; k++) b.add('tube', k % 2 ? '#ffffff' : '#ff5a4f', [-0.24 + k * 0.12, 0.08, 0], [0.09, 0.12, 0.09], [0, 0, Math.PI / 2]);
+    for (const x of [-0.16, 0.16]) for (let k = 0; k < 3; k++) b.add('tube', '#c9d1de', [x, -0.06 - k * 0.07, 0], [0.06, 0.025, 0.06]);
+    b.add('box', '#39405e', [0, -0.27, 0], [0.48, 0.05, 0.12]);
+  },
+  twin(b) { // two gold coins
+    for (const [x, y, s] of [[-0.12, 0.07, 0.85], [0.12, -0.06, 1]]) {
+      b.add('tube', '#ffcf1f', [x, y, 0], [0.19 * s, 0.06, 0.19 * s], [Math.PI / 2, 0, 0]);
+      b.add('tube', '#fff0a8', [x, y, 0.01], [0.13 * s, 0.065, 0.13 * s], [Math.PI / 2, 0, 0]);
+      b.add('box', '#e0a000', [x, y, 0.045], [0.04 * s, 0.13 * s, 0.01]);
+    }
+  },
+  mystery(b) { // a speckled egg
+    b.add('ball', '#c9a8ff', [0, 0, 0], [0.2, 0.27, 0.2]);
+    for (const [x, y, z, c] of [[0.1, 0.12, 0.13, '#ff7fbf'], [-0.12, 0.02, 0.13, '#ffe36b'], [0.05, -0.12, 0.16, '#6be0ff'], [-0.03, 0.2, 0.09, '#ffe36b'], [0.15, -0.04, 0.09, '#6be0ff'], [-0.1, -0.15, 0.1, '#ff7fbf']]) b.add('ball', c, [x, y, z], [0.045, 0.045, 0.03]);
+  },
+};
+const orbBall = new THREE.SphereGeometry(0.46, 24, 16);
+const orbRim = new THREE.TorusGeometry(0.46, 0.028, 8, 36);
+const shine = new THREE.SphereGeometry(0.07, 10, 8);
+const white = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 });
+/** A power-up's bubble: see-through, in its own colour, with the thing itself turning inside. Faces the play camera like a prize. */
+export function makeOrb(kind, facing, color) {
+  const root = new THREE.Group(), face = new THREE.Group(), tilt = new THREE.Group();
+  const b = new Builder();
+  POWER_MODELS[kind](b);
+  const item = b.mesh();
+  const glass = new THREE.Mesh(orbBall, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false }));
+  const rim = new THREE.Mesh(orbRim, new THREE.MeshBasicMaterial({ color }));
+  const dot = new THREE.Mesh(shine, white);
+  dot.position.set(-0.2, 0.22, 0.3);
+  face.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), facing);
+  face.add(rim, dot);
+  tilt.rotation.set(-0.45, Math.atan2(facing.x, facing.z), 0, 'YXZ');
+  tilt.add(item);
+  root.add(glass, face, tilt);
+  root.scale.setScalar(1.2);
+  return {
+    kind, root, item,
+    update(t) {
+      item.rotation.set(0, Math.sin(t * 2.3) * 0.7, Math.sin(t * 2.9) * 0.12);
+      glass.scale.setScalar(1 + Math.sin(t * 4.2) * 0.04);
+      rim.scale.setScalar(1 + Math.sin(t * 4.2) * 0.04);
+    },
+    /** Popped: the bubble goes, the thing flies to you. */
+    pop() { glass.visible = face.visible = false; },
+    dispose() { root.removeFromParent(); item.geometry.dispose(); glass.material.dispose(); rim.material.dispose(); },
+  };
+}
+
+/** Hawk eye: the ring on the ground where you would stop if you let go now. White, gold when that's gold, red past the edge. */
+export function makeEyeRing() {
+  const root = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.5, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95, depthWrite: false }));
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.1, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#22c9a6', transparent: true, opacity: 0.9, depthWrite: false }));
+  dot.position.y = 0.002;
+  root.add(ring, dot);
+  root.renderOrder = 3;
+  return {
+    root,
+    show(end, t) {
+      const gold = end === 'perfect';
+      ring.material.color.set(gold ? '#ffcf1f' : end === 'fall' ? '#ff4b3e' : end === 'short' ? '#c7cdd8' : '#ffffff');
+      dot.material.color.set(gold ? '#ffcf1f' : '#22c9a6');
+      root.scale.setScalar(gold ? 1.2 + Math.sin(t * 26) * 0.1 : 1);
+    },
+    dispose() { root.removeFromParent(); ring.geometry.dispose(); dot.geometry.dispose(); ring.material.dispose(); dot.material.dispose(); },
+  };
+}
+
+/** The bumper: a striped rail on springs just past the edge of the plank. It squashes and wobbles when it bounces you. */
+export function makeRail(width = 1.7) {
+  const root = new THREE.Group(), rail = new Builder();
+  const n = 9;
+  for (let k = 0; k < n; k++) rail.add('tube', k % 2 ? '#ffffff' : '#ff5a4f', [0, 0, -width / 2 + (k + 0.5) * (width / n)], [0.085, width / n, 0.085], [Math.PI / 2, 0, 0]);
+  for (const z of [-width / 2, width / 2]) rail.add('ball', '#ff5a4f', [0, 0, z], 0.1);
+  const bar = rail.mesh(), legs = new Builder();
+  for (const z of [-width * 0.36, width * 0.36]) for (let k = 0; k < 3; k++) legs.add('tube', '#c9d1de', [0, 0.05 + k * 0.07, z], [0.05, 0.03, 0.05]);
+  const springs = legs.mesh();
+  bar.position.y = 0.28;
+  root.add(bar, springs);
+  let wob = 0;
+  return {
+    root,
+    hit() { wob = 1; },
+    update(dt, t) {
+      wob = Math.max(0, wob - dt * 1.6);
+      const k = Math.sin(t * 34) * wob;
+      bar.position.x = -0.12 * wob + k * 0.04;
+      bar.scale.set(1 + 0.4 * wob, 1, 1);
+      springs.scale.y = 1 - 0.3 * wob + k * 0.1;
+    },
+    dispose() { root.removeFromParent(); bar.geometry.dispose(); springs.geometry.dispose(); },
+  };
+}
+
+/** Twin gold: a second gold patch laid over the boards, exactly as long as it counts. */
+export function makeTwinPatch(length, width = 1.66) {
+  const root = new THREE.Group();
+  const gold = new THREE.Mesh(new THREE.BoxGeometry(length, 0.02, width), new THREE.MeshBasicMaterial({ color: '#ffcf1f' }));
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(length + 0.06, 0.012, width + 0.06), new THREE.MeshBasicMaterial({ color: '#d97a00' })); // an outline, so it never reads as part of the tip
+  edge.position.y = -0.004;
+  root.add(edge, gold);
+  return {
+    root,
+    update(t) { gold.material.color.setHSL(0.13, 1, 0.56 + Math.sin(t * 5) * 0.06); },
+    dispose() { root.removeFromParent(); gold.geometry.dispose(); edge.geometry.dispose(); gold.material.dispose(); edge.material.dispose(); },
+  };
+}
+
+/** The anchor that drops behind you and digs into the boards. */
+export function makeAnchor() {
+  const b = new Builder();
+  POWER_MODELS.anchor(b);
+  const m = b.mesh();
+  m.scale.setScalar(1.7);
+  return m;
+}
+/** Just the thing inside a bubble, for flying to the bird and for hatching out of an egg. */
+export function makePowerItem(kind) {
+  const b = new Builder();
+  POWER_MODELS[kind](b);
+  return b.mesh();
+}

@@ -143,7 +143,58 @@ export function zipHeight(zip, s) {
   return zip.top - 0.45 * k - 0.25 * Math.sin(Math.PI * k);
 }
 /** Touching down in the hole a hop, a drop or a throw was meant to clear: you are in it (a plain broken plank you can skid across). */
-const inHole = (ledge, x) => !!(ledge.hops || ledge.zip || ledge.nets) && !!ledge.gap && x > ledge.gap.a && x < ledge.gap.b;
+const inHole = (ledge, x) => !!(ledge.hops || ledge.zip || ledge.nets || ledge.cannon || ledge.rope) && !!ledge.gap && x > ledge.gap.a && x < ledge.gap.b;
+
+/* ---------- tricks (w seeds): the cannon and the rope swing ---------- */
+// cannon { at, fill, lo, hi, top }  a barrel cannon at the brink. Run into its mouth still holding and you are in it: you stop,
+//                        and it charges for as long as you hold (path.air is CANNON, path.v the speed it would fire you at),
+//                        from lo to hi over `fill` ticks. Let go and it fires. Hold on until it is full and it goes off by
+//                        itself, far too hard. Skid into its mouth instead and you stop there, short.
+// rope   { a, px, len, th0, th1, swing, lo, hi }  a rope swing hooked back at the lip. Reach a still holding and you grab it
+//                        (path.air is ROPE): it swings you down through its bottom (px) and up again, over `swing` ticks. Let go and
+//                        you are thrown at a speed from lo to hi, more the higher up you are. Hang on to the very top and it
+//                        flings you off, far too hard.
+// Either way you are thrown (path.air is THROWN less the ticks left) for THROW_TICKS, and land rolling with THROW_LAND of
+// your speed. Come down in the hole and you are in it. Speeds only ever grow while you hold, so a later let-go still always
+// lands further on.
+export const CANNON = -2, ROPE = -3, THROWN = -1000;
+export const THROW_TICKS = 220;
+export const THROW_LAND = 0.32;
+export const OVERCHARGE = 1.3; // going off by itself, or flung off the top of the swing
+export const CANNON_TOP = 0.55; // the muzzle, above the ground: where a shot starts
+export const ROPE_HANG = 1.05; // from the hands down to the toes
+const clamp1 = (k) => Math.max(0, Math.min(1, k));
+/** How fast the cannon fires you after `n` ticks of charging. */
+export const muzzle = (c, n) => c.lo + (c.hi - c.lo) * clamp1(n / c.fill);
+/** How far round the rope swing is after `n` ticks hanging from it: slow at the ends, fast through the bottom. */
+export const ropeAngle = (r, n) => r.th0 + ((r.th1 - r.th0) * (1 - Math.cos(Math.PI * clamp1(n / r.swing)))) / 2;
+/** Where the swing has you, along the lane. */
+export const ropeX = (r, n) => r.px + r.len * Math.sin(ropeAngle(r, n));
+/** And how hard letting go there throws you. */
+export const ropeThrow = (r, n) => r.lo + (r.hi - r.lo) * clamp1(n / r.swing) ** 2;
+/** The rope's angle when the toes are at s (it only ever swings forwards with you on it). */
+export const ropeAt = (r, s) => Math.asin(Math.max(-1, Math.min(1, (s - r.px) / r.len)));
+/** The pivot, above the ground at the lip: hanging back on its hook, the rope is just long enough to grab. */
+export const ropeTop = (r) => r.len * Math.cos(r.th0) + ROPE_HANG;
+/** How high the toes are, hanging from the rope at s (below 0 is down in the hole, through the bottom of the swing). */
+export const ropeY = (r, s) => ropeTop(r) - r.len * Math.cos(ropeAt(r, s)) - ROPE_HANG;
+/** A throw: how many ticks of it are left, from path.air, or -1 when air isn't one. */
+export const thrownLeft = (air) => (air <= THROWN ? THROWN - air : -1);
+/** The throw that goes off by itself: the cannon when it is full, the rope at the top of its swing. */
+export function autoToss(ledge) {
+  if (ledge.cannon) return { from: CANNON_TOP, lift: 0.35 + 0.075 * ledge.cannon.hi * OVERCHARGE };
+  const r = ledge.rope;
+  return { from: Math.max(0, ropeY(r, ropeX(r, r.swing))), lift: 0.25 + 0.05 * r.hi * OVERCHARGE };
+}
+/** Where a throw starts and how high it arcs, for the picture, when you let go at s with path.air `air`. Null when it isn't one. */
+export function tossOf(ledge, s, v, air) {
+  if (ledge.cannon && air === CANNON) return { from: CANNON_TOP, lift: 0.35 + 0.075 * v };
+  if (ledge.rope && air === ROPE) return { from: Math.max(0, ropeY(ledge.rope, s)), lift: 0.25 + 0.05 * v };
+  if ((ledge.cannon || ledge.rope) && air <= THROWN) return { from: tossHeight(autoToss(ledge), 1 - thrownLeft(air) / THROW_TICKS), lift: 0 }; // let go on the way: you just come down
+  return null;
+}
+/** Height above the ground k (0 to 1) of the way through a throw. */
+export const tossHeight = (t, k) => t.from * (1 - k * k) + t.lift * 4 * k * (1 - k);
 
 /* ---------- net stunts: a second net (ledge.nets), and a trampoline on a ledge with a net ---------- */
 // ledge.nets [at, ...]  more nets, past the first (ledge.net). Each throws you if you are still holding, and catches you
@@ -179,6 +230,7 @@ function trackOf(ledge) {
   if (ledge.belt) t.push({ at: ledge.belt.a, kind: 'belt' }, { at: ledge.belt.b, kind: 'belt' });
   if (ledge.hops) for (const at of ledge.hops) t.push({ at, kind: 'spring' });
   if (ledge.nets) for (const at of ledge.nets) t.push({ at, kind: 'net' });
+  if (ledge.cannon) t.push({ at: ledge.cannon.at, kind: 'cannon' });
   return t.length > 1 ? t.sort((p, q) => p.at - q.at) : t;
 }
 const kicked = (u, energy) => Math.sqrt(Math.max(0, u * u + energy));
@@ -207,7 +259,28 @@ export function runPath(ledge, until, from = 0) {
   const zip = ledge.zip;
   let hang = false;
   let hop = false; // on a ledge with a net: this flight is a trampoline's, not a throw
+  const { cannon, rope } = ledge;
+  let charge = -1, swing = -1, swung = false, toss = 0; // in the cannon; on the rope; thrown (ticks left)
   for (let n = 0; n < 480 * 12 && x < until; n++) {
+    if (cannon || rope) { // tricks: in the cannon, on the rope, or thrown by either
+      if (charge >= 0 && ++charge >= cannon.fill) { charge = -1; toss = THROW_TICKS; u = cannon.hi * OVERCHARGE; } // full: it goes off
+      if (rope && swing < 0 && !swung && !toss && fly <= 0 && turn <= 0 && x >= rope.a) swing = 0; // grabbed it
+      else if (swing >= 0 && ++swing >= rope.swing) { swing = -1; swung = true; toss = THROW_TICKS; u = rope.hi * OVERCHARGE; x = ropeX(rope, rope.swing); } // the top: flung off
+      if (charge >= 0 || swing >= 0) {
+        if (swing >= 0) x = ropeX(rope, swing);
+        while (k < track.length && track[k].at <= x) k++;
+        s.push(x); v.push(charge >= 0 ? muzzle(cannon, charge) : ropeThrow(rope, swing)); air.push(charge >= 0 ? CANNON : ROPE); arc.push(0);
+        continue;
+      }
+      if (toss > 0) {
+        toss--;
+        x += u * TICK;
+        if (!toss) u *= THROW_LAND; // down, rolling
+        while (k < track.length && track[k].at <= x) k++;
+        s.push(x); v.push(u); air.push(toss ? THROWN - toss : 0); arc.push(0);
+        continue;
+      }
+    }
     if (zip && !hang && fly <= 0 && turn <= 0 && x >= zip.a && x < zip.b) { hang = true; u = Math.max(ZIP_MIN, u * ZIP_KICK); }
     if (hang) { // carried along the line, at the speed you grabbed it
       x += u * TICK;
@@ -240,6 +313,7 @@ export function runPath(ledge, until, from = 0) {
         else if (hit.kind === 'crates') u = Math.max(2.5, kicked(u, -ledge.crates.cost));
         else if (hit.kind === 'hay') u = Math.max(2.5, kicked(u, -ledge.hay.cost));
         else if (hit.kind === 'barrel') u *= BARREL_KEEP;
+        else if (hit.kind === 'cannon') { charge = 0; u = 0; } // in: it starts to charge
       } else x = to;
     }
     s.push(x);
@@ -280,6 +354,16 @@ function slide(ledge, s0, v0, fly, turn, out) {
     u *= ZIP_LAND;
     while (k < track.length && track[k].at <= x) k++;
   }
+  if ((ledge.cannon || ledge.rope) && (fly === CANNON || fly === ROPE || fly <= THROWN)) { // tricks: fired, let go of the rope, or thrown on
+    const left = fly <= THROWN ? THROWN - fly : THROW_TICKS;
+    fly = 0;
+    for (let q = left - 1; q >= 0; q--) {
+      x += u * TICK;
+      if (out) { out.s.push(x); out.v.push(u); out.air.push(q ? THROWN - q : 0); out.arc.push(0); }
+    }
+    if (inHole(ledge, x)) { u = 0; log(); return x; } // came down in the hole
+    u *= THROW_LAND;
+  }
   while (u > 0 || beltAt(ledge, x)) {
     while (k < track.length && track[k].at <= x) k++;
     if (fly > 0) {
@@ -314,6 +398,7 @@ function slide(ledge, s0, v0, fly, turn, out) {
         else if (hit.kind === 'crates') u = kicked(u, -ledge.crates.cost);
         else if (hit.kind === 'hay') u = kicked(u, -ledge.hay.cost); // too little left and you stop in the straw
         else if (hit.kind === 'barrel') u *= BARREL_KEEP;
+        else if (hit.kind === 'cannon') u = 0; // into its mouth, and no further
       } else {
         u = slower;
         x = to;
@@ -344,6 +429,12 @@ function slide(ledge, s0, v0, fly, turn, out) {
 export function skidPath(ledge, s0, v0, fly = 0, turn = 0) {
   const drop = ledge.zip && fly === ZIP ? DROP_TICKS : 0; // off the zipline: shown as a drop from the line
   const slam = ledge.net != null && fly > 0 && fly <= HOP_AIR ? SLAM_TICKS : drop;
+  const toss = tossOf(ledge, s0, v0, fly);
+  if (toss) { // tricks: a throw, drawn as an arc from where it starts (out.lift)
+    const out = { s: [s0], v: [v0], air: [fly], arc: [turn], slam: fly <= THROWN ? thrownLeft(fly) : THROW_TICKS, from: toss.from, lift: toss.lift, drop: false, toss: true };
+    slide(ledge, s0, v0, fly, turn, out);
+    return out;
+  }
   const out = { s: [s0], v: [v0], air: [slam || fly], arc: [turn], slam, from: drop ? zipHeight(ledge.zip, s0) - ZIP_HANG : slam ? flightHeight(fly) : 0, drop: !!drop };
   slide(ledge, s0, v0, fly, turn, out);
   return out;

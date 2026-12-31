@@ -10,17 +10,18 @@ import { makeBird, makeFox, FLOCK, birdById } from './birds.js';
 import { makePrize, makeTrap, makePack } from './prizes.js';
 import { makeFx } from './fx.js';
 import { MODES, RUSH, NEST, nestExtra, leapFor, nextGoal, goalsDone, grace, biteReach, dodgeTime, trickFor, PAY, POWERS, NAP, AWAY, lateBy, MAX_FEATHERS, BAIT, hasBait, PRIZES, prizeFor, SLOW_PACE, SHOWER, START_JET, rushGold, RUSH_PRIZES, rushPrizeFor, hasFuse, FUSE, landCorn, oldPoints, nestCorn, trickCorn } from './rules.js';
-import { sound, screech, initAudio, wakeAudio, sleepAudio, setAudio, setHeat, setPace, setTune, tickMusic, duck, hushFor, playBytes, micHush } from './audio.js';
+import { sound, softly, screech, initAudio, wakeAudio, sleepAudio, setAudio, setHeat, setPace, setTune, tickMusic, duck, hushFor, playBytes, micHush } from './audio.js';
 import { store, save } from './store.js';
 import { isEmote, mine, addMine, dropMine, openPicker, closePicker } from './emotes.js';
 import { unitOf, scoreText } from './dares.js';
 import { parseDare, dareHash, gameUrl, shareText, saveFile, buzz } from './share.js';
-import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STARS } from './courses.js';
+import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STARS, needsTricks } from './courses.js';
 import { fillCourses, openMaker, keepCourse, markCourse, courseStars, showNext } from './menus.js';
 import { runSeed, PIECES } from './pieces.js'; // set pieces: fresh Hard seeds only
 import { STUNT_TIPS, dealLine } from './blend.js'; // the Hard blend: Crazy bursts, Chaos finales, stunts
 import { hangY } from './stuntgear.js';
 import { ZIP } from './physics.js';
+import { CANNON, ROPE, THROWN, THROW_TICKS, thrownLeft, autoToss, tossHeight, ropeY, ropeAt } from './physics.js'; // tricks (w seeds)
 import { makeDuo, makeFlag, laneZ, SIDES, DUO_FLOORS, DUO_WINS, floorName, floorColors, isDecider, floorCards, firstFloor, duoLedge as duoLedgeOf, roundLine, championOf, knownFloor, MATCH_LENGTHS, FLOOR_MIXES, MAX_PLAYERS } from './duo.js';
 import { setupOf, bindSetup, describe, podiumHtml, lobbyHtml } from './lobby.js';
 import { gameOf, knownKo, koStandings, lastStanding, stampedeChampion, stampedeStandings, knownHearts, AIR_TIPS, AIRBORNE, HEARTS, HERD_WORLD } from './duo.js';
@@ -32,7 +33,7 @@ import { botRun, botAt, freshBird, rankPack, packWinner, packWinners, leaderOf, 
 import { makeGhosts, HOWS } from './ghosts.js';
 import { makeRoom, warmUp, readCode, parseJoin, joinHash } from './net.js';
 import { makeTalk, readMark, makeMarks } from './voice.js';
-import { makeSpectator, makeSpecBar, firstTarget, stepTarget, watchable, watchersOf, readWatch } from './spectate.js'; // watching the rest once you're out
+import { makeSpectator, makeSpecBar, firstTarget, stepTarget, watchable, watchersOf, readWatch, makeLag, makeClock, feedRate, DELAY } from './spectate.js'; // watching the rest once you're out
 import { PHRASES, phraseOf, readPhrase, makeChatLog, GAP_MS as SAY_GAP } from './phrases.js'; // quick phrases and the room's chat log
 import { makeRng, hashString } from './rng.js';
 import { makeCloud, cleanName, parseFriend, isOnline, beats, jumpBests } from './cloud.js';
@@ -42,6 +43,8 @@ import { tickTwists, lockTwists, resetTwists, landCart, rollCart, lockBridge, tw
 import { makeTwistSign } from './twistgear.js';
 import { makeFinish, verdictOf, chase as chaseMark, fmtGap, stampsFor } from './finish.js';
 import { makeBest, paintCard, placeOf } from './highlight.js';
+import { POWERUPS, powerFor, orbAt, powerWorks, eyeRing, anchorSkid, bumpSkid, twinSpot, twinJudge, inTwin, hatchFor, powerSeed, plainSeed } from './powerups.js'; // power-ups: bubbles on the run-up
+import { makeOrb, makeEyeRing, makeRail, makeTwinPatch, makeAnchor, makePowerItem } from './prizes.js';
 
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -191,12 +194,12 @@ let dark = 0; // how far the lights have gone down
 let thudded = false, bubbled = false; // stopped against a raised drawbridge; gone into a slow-mo bubble
 
 /** A fresh set of ledges, picked so the first ride is one you've been on least, and the early ledges show you something new. */
-function newSeed(lead) {
+function newSeed(lead, powers = true) {
   const times = (s) => store.rode[rideFor(s, WORLD)] ?? 0;
   const news = (s) => Object.entries(debutsFor(s)).filter(([at, f]) => at < 16 && !store.seen[f]).length;
   let best = null;
   for (let k = 0; k < 30; k++) {
-    const s = runSeed(Math.random, lead); // marked, so only these deal the Hard blend. Older seeds build what they always did
+    const s = (powers ? powerSeed : plainSeed)(runSeed(Math.random, lead)); // marked, so only these deal the Hard blend. Older seeds build what they always did. Power seeds deal power-ups
     if (best === null || times(s) < times(best) || (times(s) === times(best) && news(s) > news(best))) best = s;
     if (k > 9 && !times(best)) break;
   }
@@ -229,6 +232,7 @@ function addNext() {
   if (run.fever > 0) { next.setFever(); run.fever--; } else if (run.paint > 0 && next.paint()) run.paint--;
   setBait(next);
   setPrize(next);
+  setOrb(next);
   setTwist(next);
   const brink = cur.x + cur.end + (cur.ledge.slide?.amp ?? 0);
   if (run.mode !== 'daily' && i % WORLD === 0) { // the next ledge is a world away
@@ -279,6 +283,7 @@ function beginRun(mode, opts = {}) {
   run.feathers = run.kit.feather ? 1 : 0;
   run.free = style === 'easy' ? 1 : 0; // Easy: one dodge a run without a feather. Hard never gives one
   run.nap = run.kit.nap ? NAP : 0;
+  powerStart();
   for (const c of treats) c.visible = false;
   mercy = stale = false;
   rest = null;
@@ -329,6 +334,8 @@ function prepareLedge() {
   }
   cur.gear.reset();
   cur.gear.loop?.paint(path);
+  cur.gear.cannon?.paint(path); // its gauge, for this run-up
+  trickReset();
   smashed = ported = false;
   bumped = hayed = false; // set pieces: the barrel and the haystack
   boosted = loopA = beltHum = 0;
@@ -358,6 +365,7 @@ function prepareLedge() {
   cur.fogged = true;
   if (cur.pill) cur.pill.visible = true;
   if (cur.chili) cur.chili.visible = true;
+  powerReset();
 }
 
 function setDanger(k) {
@@ -384,6 +392,7 @@ const RIDE_LESSONS = 3, SLAM_LESSONS = 3, // rides are counted one by one: each 
 function updateCoach() {
   const L = cur.ledge;
   if (state === 'voyage' && voyage && ((store.rode[voyage.kind] ?? 0) < RIDE_LESSONS || voyage.kind === 'phoenix')) coach(...voyage.coach(held));
+  else if (trickCoach()) coach(...trickCoach());
   else if (netCoach()) coach(...netCoach());
   else if (state === 'run' && L.net != null && store.slams < SLAM_LESSONS) {
     if (flying && onTarget) coach('', 'Let go now!', 1, 'big');
@@ -396,6 +405,7 @@ function updateCoach() {
   else if (state === 'lunge' && lunge.hint) coach('Tap to dodge!', '', 0, 'tap big');
   else if (twistHint()) coach(...twistHint());
   else if (pieceHint()) coach(...pieceHint());
+  else if (powerHint()) coach(...powerHint());
   else coach();
 }
 
@@ -435,7 +445,7 @@ function showKit() {
   const on = [run.kit.egg && 'egg', run.kit.magnet && 'magnet', run.kit.lucky && 'lucky', run.i < run.nap && 'nap'].filter(Boolean);
   // What a prize is doing for you, and how much of it is left.
   const live = [['slow', lasting('slow')], ['bone', lasting('bone')], ['paint', run.paint + !!cur?.painted + !!next?.painted], ['popcorn', run.popcorn], ['jet', run.jet], ['freeze', Math.ceil(run.frozen)], ['double', run.double]].filter(([, n]) => n > 0);
-  const html = on.map((id) => `<svg viewBox="0 0 24 24"><use href="#i-${id}"/></svg>`).join('') + live.map(([id, n]) => `<span class="live"><svg viewBox="0 0 24 24"><use href="#i-${id}"/></svg><b>${n}</b></span>`).join('');
+  const html = on.map((id) => `<svg viewBox="0 0 24 24"><use href="#i-${id}"/></svg>`).join('') + live.map(([id, n]) => `<span class="live"><svg viewBox="0 0 24 24"><use href="#i-${id}"/></svg><b>${n}</b></span>`).join('') + powerChips();
   if (html !== kitNow) $('kit').innerHTML = kitNow = html;
   document.body.classList.toggle('slowmo', lasting('slow') > 0);
   setPace(lasting('slow') > 0 ? 0.78 : 1);
@@ -546,6 +556,7 @@ function twistPay(gold, cm) {
   const L = cur.ledge;
   if (L.piece) { store.pieces ??= {}; store.pieces[L.piece] = (store.pieces[L.piece] ?? 0) + 1; } // set pieces: lessons left
   if (netStunt(L)) store.netStunts = (store.netStunts ?? 0) + 1; // net stunts: the finger at the bottom, the first few times
+  if (L.cannon || L.rope) { store.tricks ??= {}; const k = L.cannon ? 'cannon' : 'rope'; store.tricks[k] = (store.tricks[k] ?? 0) + 1; } // tricks: the same
   store.twists ??= {};
   for (const f of TWISTS) if (L[f]) store.twists[f] = (store.twists[f] ?? 0) + 1;
   if (gold && L.cart) { cur.gear.cart.win(); run.carts = (run.carts ?? 0) + 1; checkGoal(); }
@@ -615,6 +626,7 @@ function movePulls(dt) {
 }
 /** Perfect: whatever is on the plank is yours. Returns how much longer to stand there enjoying it. */
 function sweep() {
+  if (pwGo.twin) return 0; // Twin gold's second spot: a prize still needs the real tip
   const baited = grabBait();
   if (!cur.prize) return baited ? 0.25 : 0;
   const { kind, item } = cur.prize, rare = kind === 'jet' || kind === 'freeze';
@@ -710,6 +722,255 @@ function moveBone(dt) {
 function runOut() {
   if (run.slow && run.i >= run.slow.to) { run.slow = null; sound.tape(true); pop('Full speed!'); }
   if (run.bone && run.i >= run.bone.to) run.bone = null; // the fox has its own way of telling you
+}
+
+/* ---------- power-ups: bubbles on the run-up (powerups.js). Run through one and it changes how you play the next planks ---------- */
+
+const PW_LESSONS = 3; // planks each one is explained on, at the bottom
+let pwGo = { anchored: false, bump: null, bumpHit: false, twin: false }; // this go: what the power-ups did
+let pwEyeGold = false; // the Hawk eye's ring is on gold right now
+let pwAnchor = null; // the anchor you dropped: { mesh, t }
+const pwRing = makeEyeRing();
+pwRing.root.visible = false;
+scene.add(pwRing.root);
+/** A run starts with none going, or with a mystery egg from the shop. */
+function powerStart() {
+  run.pw = { eye: 0, anchor: 0, bumper: 0, twin: 0 };
+  run.egg = run.kit.mystery ? POWERUPS.mystery.golds : 0;
+  Object.assign(run, { pwGot: 0, anchors: 0, anchorGolds: 0, bumps: 0, twins: 0, hatched: 0 });
+}
+/** The bubble over this ledge's run-up, dealt from the seed. Never in the daily or a Close Call. */
+function setOrb(l, kind = null) {
+  if (!l || !run.pw || run.mode === 'daily' || run.alone) return;
+  if (!run.plain) kind ??= powerFor(run.seed, l.ledge);
+  if (!kind || !POWERUPS[kind]) return;
+  const s = orbAt(l.ledge);
+  l.orb = makeOrb(kind, VIEW_PLAY, POWERUPS[kind].color);
+  l.orb.s = s;
+  l.orb.root.position.set(s, l.height(s) + 0.9, 0);
+  l.group.add(l.orb.root);
+  l.extras.push(l.orb);
+}
+/** On a new plank: which of what you carry works here. Whatever can't waits for the next one. */
+function powerOn() {
+  if (!run?.pw || !cur || cur.pw) return;
+  const L = cur.ledge, on = {};
+  for (const k of Object.keys(run.pw)) if (run.pw[k] > 0 && powerWorks(k, L, { fever: !!cur.fever })) on[k] = true;
+  cur.pw = on;
+  if (on.twin) {
+    cur.twin = twinSpot(L);
+    cur.twinPatch = makeTwinPatch(cur.twin.b - cur.twin.a);
+    cur.group.add(cur.twinPatch.root);
+    cur.extras.push(cur.twinPatch);
+  }
+  if (on.bumper) {
+    cur.rail = makeRail();
+    cur.group.add(cur.rail.root);
+    cur.extras.push(cur.rail);
+  }
+  const first = Object.keys(on).find((k) => !store.seen[`pw-${k}`]);
+  if (first) { // explained where it is used, after anything else this plank has to say. Flown over by jetpack, it waits for a plank you land on
+    const was = $('banner').textContent, l = cur;
+    setTimeout(() => {
+      if (cur !== l || document.body.dataset.screen !== 'play') return;
+      const p = POWERUPS[first], busy = $('banner').textContent !== was;
+      setTimeout(() => { if (cur !== l || !['ready', 'run'].includes(state) || store.seen[`pw-${first}`]) return; store.seen[`pw-${first}`] = true; save(); banner(`${p.name}!`, 'intro', p.hint); }, busy ? 2600 : 0);
+    }, 0);
+  }
+  showKit();
+}
+/** Every go on a plank starts with the anchor up and the bumper ready. */
+function powerReset() { pwGo = { anchored: false, bump: null, bumpHit: false, twin: false }; pwEyeGold = false; }
+/** Ran through the bubble. */
+function grabOrb(o) {
+  o.taken = true;
+  o.pop();
+  run.pwGot++;
+  const w = new THREE.Vector3();
+  o.root.getWorldPosition(w);
+  fx.puff(w.x, w.y, 0, 10, POWERUPS[o.kind].color, 0.9);
+  fx.ring(w.x, w.y - 0.4, 10, '#ffffff', 0.6);
+  sound.pop(2);
+  sound.grab(false);
+  buzz('light');
+  pull(o.item, 0.32, () => gotPower(o.kind));
+}
+/** What a power-up gives you. From the next plank on, except a mystery egg, which waits for golds. */
+function gotPower(kind, hatched = false) {
+  const p = POWERUPS[kind];
+  if (kind === 'mystery') {
+    if (run.egg > 0) { hatch(); return; } // a second egg hatches the first at once
+    run.egg = p.golds;
+  } else if (kind === 'bumper') run.pw.bumper = p.lasts; // one bounce, however many you pick up
+  else run.pw[kind] = Math.min(4, run.pw[kind] + p.lasts);
+  const b = bird.root.position;
+  fx.confetti(b.x, b.y + 0.6, 0, 10);
+  pop(`${p.name}!`, kind === 'mystery' ? `${run.egg} golds hatch it` : `${hatched ? 'Out of the egg! ' : ''}Next ledge: ${p.short.toLowerCase()}`, 'gold');
+  if (kind === 'mystery' && !store.seen['pw-mystery']) { store.seen['pw-mystery'] = true; setTimeout(() => { if (document.body.dataset.screen === 'play') toast(`Mystery egg! ${p.hint}`); }, 900); }
+  showKit();
+  checkGoal();
+  save();
+}
+/** Three golds since the egg: out comes a power-up, the same one for everybody on this seed and ledge. */
+function hatch() {
+  run.egg = 0;
+  run.hatched++;
+  const kind = hatchFor(run.seed, run.i), b = bird.root.position;
+  sound.reveal();
+  buzz('win');
+  fx.confetti(b.x, b.y + 1, 0, 24);
+  fx.puff(b.x, b.y + 0.9, 0, 12, POWERUPS.mystery.color, 1);
+  const m = makePowerItem(kind);
+  m.position.set(b.x, b.y + 1.4, 0.3);
+  scene.add(m);
+  setTimeout(() => { m.removeFromParent(); m.geometry.dispose(); }, 700);
+  gotPower(kind, true);
+}
+/** Twin gold: a stop on the second spot is gold too. */
+const judged = (s) => (cur?.pw?.twin && cur.twin ? twinJudge(cur.ledge, s, cur.twin) : judge(cur.ledge, s));
+const bumperReady = () => !!cur?.pw?.bumper && run.pw.bumper > 0 && pwGo.bump == null && !replay;
+/** From letGo, once the slide is known: Twin gold's second spot, and the bumper waiting past the edge. */
+function powerLet() {
+  if (!cur?.pw || replay) return;
+  const L = cur.ledge;
+  if (cur.pw.twin && verdict === 'safe' && inTwin(cur.twin, stop)) { verdict = 'perfect'; pwGo.twin = true; slides.let(null); } // the film of your best slide can't show it
+  if (bumperReady() && verdict === 'fall' && stop > L.edge && !skid.slam) {
+    skid = bumpSkid(L, skid);
+    stop = skid.s[skid.s.length - 1];
+    verdict = judged(stop);
+    pwGo.bump = skid.bumped;
+    if (gateTick >= skid.s.length) gateTick = -1;
+    slides.let(null);
+  }
+}
+/** Held on over the edge, with the bumper there: it bounces you back instead. n: the tick, if you were still holding. */
+function bumpHeld(v, n = null) {
+  if (!bumperReady()) return false;
+  const L = cur.ledge;
+  if (n != null) { // still holding: this is your let-go
+    held = false;
+    if (run.pack) packLet(n);
+    if (run.fuse && !run.fuse.out) run.fuse.beat = true;
+    lockTwists(L, (performance.now() - plankFrom) / 1000);
+  }
+  birdS = L.edge - 0.02;
+  skid = bumpSkid(L, null, Math.max(2.5, v));
+  stop = skid.s[skid.s.length - 1];
+  verdict = judged(stop);
+  pwGo.bump = 0;
+  skidAt = 0;
+  gateTick = -1;
+  slides.let(null);
+  go('skid');
+  return true;
+}
+/** Can the anchor go down now? Only on the ground, sliding, once a go. */
+const anchorable = () => !!cur?.pw?.anchor && run.pw.anchor > 0 && !pwGo.anchored && state === 'skid' && !replay && !!skid && pwGo.bump == null
+  && !(skid.flap && skidAt < skid.flap) && !flying && !loopA && !(skid.slam && skidAt < skid.slam) && skid.s.length - 1 - skidAt > 6;
+/** Anchor: a tap in mid-slide and you stop dead. From press. */
+function dropAnchor() {
+  if (!anchorable()) return false;
+  const sk = anchorSkid(skid, skidAt);
+  if (!sk) return false;
+  pwGo.anchored = true;
+  run.anchors++;
+  skid = sk;
+  stop = sk.s[sk.s.length - 1];
+  verdict = judged(stop);
+  if (gateTick >= skid.s.length) gateTick = -1;
+  slides.let(null);
+  sound.brake();
+  sound.clunk();
+  buzz('heavy');
+  shake = Math.max(shake, calm.matches ? 0 : 0.12);
+  const b = bird.root.position;
+  fx.dust(b.x - 0.3, b.y, 0, 8, '#c9a06a', 1);
+  if (pwAnchor) pwAnchor.mesh.removeFromParent();
+  pwAnchor = { mesh: makeAnchor(), t: 0, x: b.x - 0.3, y: b.y };
+  scene.add(pwAnchor.mesh);
+  return true;
+}
+/** On landing safely on a plank: what was working here is one plank nearer used up, and golds crack the egg. */
+function powerLanded(gold) {
+  if (!run?.pw || !cur || cur.pwSpent) return;
+  cur.pwSpent = true;
+  store.pwTaught ??= {};
+  for (const k of Object.keys(cur.pw ?? {})) {
+    if (!cur.pw[k]) continue;
+    if (k !== 'bumper') run.pw[k] = Math.max(0, run.pw[k] - 1); else if (run.pw.bumper > 0) run.pw.bumper--; // a bumper that saved you is gone already
+    store.pwTaught[k] = (store.pwTaught[k] ?? 0) + 1;
+  }
+  if (pwGo.twin) { run.twins++; if (cur.prize) setTimeout(() => { if (document.body.dataset.screen === 'play') toast('Twin gold! A prize still needs the real tip'); }, 500); }
+  if (pwGo.anchored && gold) run.anchorGolds++;
+  if (gold && run.egg > 0 && --run.egg === 0) setTimeout(() => { if (run?.pw && document.body.dataset.screen === 'play') hatch(); }, 650);
+  showKit();
+}
+/** The HUD: what you carry and how long it lasts. Lit up when it is working on this plank. */
+function powerChips() {
+  if (!run?.pw) return '';
+  const list = [...Object.entries(run.pw).filter(([, n]) => n > 0), ...(run.egg > 0 ? [['mystery', run.egg]] : [])];
+  return list.map(([id, n]) => `<span class="live pw${cur?.pw?.[id] ? ' on' : ''}" style="--pw:${POWERUPS[id].color}"><svg viewBox="0 0 24 24"><use href="#i-${id === 'mystery' ? 'mystery' : `pw-${id}`}"/></svg><b>${n}</b></span>`).join('');
+}
+/** The finger at the bottom, the first few planks each one works on. */
+function powerHint() {
+  if (!cur?.pw || !run || run.alone || replay || document.body.dataset.screen !== 'play') return null;
+  const p = cur.pw, fresh = (k) => (store.pwTaught?.[k] ?? 0) < PW_LESSONS, early = state === 'ready' || state === 'run';
+  if (p.anchor && run.pw.anchor > 0 && !pwGo.anchored && fresh('anchor')) {
+    if (anchorable()) return ['', 'Tap to drop anchor!', 1, 'tap big'];
+    if (early) return ['Let go, then', 'tap to stop dead', state === 'run' ? 0 : -1, state === 'run' ? 'down' : ''];
+  }
+  if (p.eye && fresh('eye') && early) return pwEyeGold ? ['', 'Let go now!', 1, 'big'] : ['Watch the ring:', 'let go on gold', 0, state === 'run' ? 'down' : ''];
+  if (p.twin && fresh('twin') && early) return ['Two gold spots:', 'stop on either', -1, ''];
+  if (p.bumper && run.pw.bumper > 0 && fresh('bumper') && early) return ['Bumper on the edge:', 'go for it!', -1, ''];
+  return null;
+}
+/** Every frame: bubbles bob and get grabbed, the eye's ring follows your stop, the bumper bounces, the anchor digs in. */
+function powerFrame(dt) {
+  if (!run || !cur) return;
+  const L = cur.ledge;
+  for (const l of [cur, next]) {
+    const o = l?.orb;
+    if (!o || o.taken) continue;
+    o.root.position.y = l.height(o.s) + 0.9 + Math.sin(time * 3.2) * 0.07;
+    o.update(time);
+  }
+  const o = cur.orb;
+  if (o && !o.taken && !replay && ['run', 'skid'].includes(state) && birdS >= o.s - 0.2) grabOrb(o);
+  if (cur.twinPatch) { const c = (cur.twin.a + cur.twin.b) / 2; cur.twinPatch.root.position.set(c, cur.top(c) + 0.012, 0); cur.twinPatch.update(time); if (!calm.matches && Math.random() < dt * 8) fx.trail(wx(lerp(cur.twin.a, cur.twin.b, Math.random())), cur.y + 0.22, (Math.random() - 0.5) * 1.4, '#fff3b0', 0.07, 0.6, 0.1); } // it sparkles, like gold paint
+  if (cur.rail) { cur.rail.root.position.set(L.edge + 0.1, cur.top(L.edge - 0.03), 0); cur.rail.root.visible = run.pw.bumper > 0 || pwGo.bumpHit; cur.rail.update(dt, time); }
+  // Hawk eye: where you would stop if you let go now.
+  const eyeOn = !!cur.pw?.eye && run.pw.eye > 0 && state === 'run' && !replay && !!path;
+  pwRing.root.visible = eyeOn;
+  if (eyeOn) {
+    const r = eyeRing(L, path, Math.min(ticks, path.s.length - 1), { twin: cur.pw.twin ? cur.twin : null, fever: !!cur.fever });
+    const gold = r.end === 'perfect';
+    if (gold && !pwEyeGold) sound.ding();
+    pwEyeGold = gold;
+    pwRing.root.position.set(wx(r.s), cur.y + (r.s <= L.edge ? cur.top(r.s) : 0) + 0.03, 0);
+    pwRing.show(r.end, time);
+  } else pwEyeGold = false;
+  // The bumper: as you reach it on the way out.
+  if (pwGo.bump != null && !pwGo.bumpHit && state === 'skid' && skidAt >= pwGo.bump) {
+    pwGo.bumpHit = true;
+    run.pw.bumper = 0;
+    run.bumps++;
+    cur.rail?.hit();
+    sound.boing();
+    buzz('heavy');
+    shake = Math.max(shake, calm.matches ? 0 : 0.18);
+    fx.ring(wx(L.edge), cur.y + 0.3, 12, '#ff5a4f', 0.8);
+    fx.confetti(wx(L.edge), cur.y + 0.6, 0, 10);
+    pop('Boing!', 'The bumper saved you', 'gold');
+    showKit();
+    checkGoal();
+  }
+  if (pwAnchor) { // drops, digs in, then fades with the plank
+    const a = pwAnchor;
+    a.t += dt;
+    a.mesh.position.set(a.x, a.y + 0.3 + Math.max(0, 0.9 - a.t * 6), 0.62); // beside you, where the camera can see it
+    a.mesh.rotation.z = Math.min(0.5, a.t * 3);
+    if (a.t > 1.6 || state === 'hop' || state === 'over') { a.mesh.removeFromParent(); a.mesh.geometry.dispose(); pwAnchor = null; }
+  }
 }
 
 /* ---------- jetpack ---------- */
@@ -958,6 +1219,7 @@ const INTRO = {
   zip: ['Zipline!', 'Grab it running. Let go to drop'],
   ...Object.fromEntries(Object.entries(PIECES).map(([id, p]) => [`piece:${id}`, p.intro])), // set pieces, taught once each
   prize: ['A prize!', 'Stop on gold to win it'],
+  power: ['Power-up!', 'Run through the bubble to grab it'],
   trap: ['Fox bait!', `Stop on it for ${BAIT} corn, then dodge`],
   ...TWIST_INTRO,
 };
@@ -971,7 +1233,7 @@ function introduce() {
     banner(INTRO[`piece:${piece}`][0], 'intro', INTRO[`piece:${piece}`][1]);
     return;
   }
-  const f = [...cur.ledge.features.map((k) => (k === 'belt' && cur.ledge.belt.v < 0 ? 'back' : k)), ...(cur.prize ? ['prize'] : []), ...(cur.trap ? ['trap'] : []), ...(cur.twist ? [cur.twist] : [])].find((k) => INTRO[k] && !store.seen[k] && !(k === 'gate' && cur.ledge.gate?.off));
+  const f = [...cur.ledge.features.map((k) => (k === 'belt' && cur.ledge.belt.v < 0 ? 'back' : k)), ...(cur.prize ? ['prize'] : []), ...(cur.orb ? ['power'] : []), ...(cur.trap ? ['trap'] : []), ...(cur.twist ? [cur.twist] : [])].find((k) => INTRO[k] && !store.seen[k] && !(k === 'gate' && cur.ledge.gate?.off));
   if (dealBanner(f)) return;
   if (!f) return;
   store.seen[f] = true;
@@ -991,7 +1253,7 @@ function dealBanner(f) {
 /** A Crazy ledge on a run: what to do on it, said at the bottom the first three times each thing turns up (as in duels). */
 function teachRun(L) {
   if (L.deal !== 'crazy' || run?.alone) return;
-  const tips = { ...AIR_TIPS, ...STUNT_TIPS }, own = L.features.includes('net') && L.features.includes('hop') ? ['netboard'] : L.features.filter((f) => f === 'nethop' || f === 'cart'); // net stunts: their own tip first
+  const tips = { ...AIR_TIPS, ...STUNT_TIPS }, own = L.features.includes('net') && L.features.includes('hop') ? ['netboard'] : L.features.includes('net') && L.features.includes('cannon') ? ['netcannon'] : L.features.filter((f) => f === 'nethop' || f === 'cart'); // net stunts and tricks: their own tip first
   const kind = [...own, ...L.features].find((f) => tips[f] && (store.airTips?.[f] ?? 0) < 3);
   if (!kind) return;
   store.airTips = { ...(store.airTips ?? {}), [kind]: (store.airTips?.[kind] ?? 0) + 1 };
@@ -1030,6 +1292,7 @@ function press(ts) {
   if (s === 'home') { screen('play'); showScore(); }
   if (state === 'lunge') { held = true; dodge(); return; }
   if (state === 'voyage') { held = true; voyage.press(); return; }
+  if (dropAnchor()) return; // power-ups: a tap in mid-slide drops the anchor
   if (run.feathers > 0 && useFeather()) return;
   if (notMyGo()) return;
   held = true;
@@ -1084,13 +1347,14 @@ function letGo(ts) {
   cur.fogged = false;
   lockTwists(cur.ledge, (ts - plankFrom) / 1000);
   if (cur.ledge.slide || cur.ledge.bridge) sound.clunk();
-  if (path.s[n] > cur.ledge.edge && !(cur.ledge.net != null && path.air[n])) { beginFall(path.v[n], 'held'); return; }
+  if (path.s[n] > cur.ledge.edge && !(cur.ledge.net != null && path.air[n])) { if (!bumpHeld(path.v[n])) beginFall(path.v[n], 'held'); return; }
   birdS = path.s[n];
   skid = skidPath(cur.ledge, path.s[n], path.v[n], path.air[n], path.arc[n]);
   gateTick = gateHit(cur.ledge, skid, (ts - plankFrom) / 1000);
   stop = skid.s[skid.s.length - 1];
   landCart(cur.ledge, (ts - plankFrom) / 1000, (skid.s.length - 1) / 480);
   verdict = judge(cur.ledge, stop);
+  powerLet(); // power-ups: a second gold spot, a bumper past the edge
   skidAt = 0;
   flapHint = false;
   slammed = false;
@@ -1114,8 +1378,10 @@ function useFeather() {
   const sofar = state === 'skid' ? skidAt / 480 : 0;
   skid = flapPath(cur.ledge, birdS, pounced ? 0 : speed);
   stop = skid.s[skid.s.length - 1];
+  pwGo.twin = false;
   if (cur.ledge.cart?.locked) landCart(cur.ledge, cur.ledge.cart.rel + sofar, (skid.s.length - 1) / 480); // it rolls on while you flap
   verdict = judge(cur.ledge, stop);
+  powerLet(); // power-ups: the second gold spot and the bumper count after a flap too
   skidAt = 0;
   gateTick = -1;
   fall = null;
@@ -1414,7 +1680,7 @@ const lip = () => { const L = cur.ledge; return L.gap && stop < L.gap.b ? L.gap.
 /** Follows a flight off a trampoline or a net. `air` is how many ticks of it are left. */
 function flight(air, bounce = false) {
   const L = cur.ledge;
-  if (air === ZIP) return; // hanging from the zipline: see hang()
+  if (air === ZIP || air === CANNON || air === ROPE || air <= THROWN) return; // hanging from the zipline: see hang(). In the cannon, on the rope, thrown: see trick()
   // Net stunts: a trampoline on a ledge with a net is a trampoline's flight (bounce: one off a skid, which is always one).
   const a = airOf(L, air), net = a.kind === 'net' && !bounce;
   air = a.kind === 'spring' ? a.left : air;
@@ -1461,6 +1727,80 @@ function hang(air, s) {
   }
 }
 
+/* ---------- tricks (w seeds): the cannon and the rope swing ---------- */
+
+let inTrick = '', tossed = false; // 'cannon' or 'rope' while you are in it, 'toss' while it throws you; the throw has begun
+const TRICK_LESSONS = 3;
+function trickReset() { inTrick = ''; tossed = false; bird.root.visible = true; }
+/** Every frame of a run on a ledge with a trick: in the cannon (charging), hanging from the rope, or thrown for holding on too long. */
+function trickStep(air, s, dt) {
+  const L = cur.ledge;
+  if (!L.cannon && !L.rope) return;
+  const was = inTrick;
+  inTrick = air === CANNON ? 'cannon' : air === ROPE ? 'rope' : air <= THROWN ? 'toss' : '';
+  if (inTrick === 'cannon') {
+    const c = L.cannon, k = clamp01((speed - c.lo) / (c.hi - c.lo));
+    if (was !== 'cannon') { sound.clunk(); sound.stretch?.(); buzz('light'); pop('In!', 'Hold to charge', 'gold'); fx.puff(wx(c.at), cur.y + 0.4, 0, 5, '#ffffff', 0.7); }
+    bird.root.visible = false; // in the barrel
+    cur.gear.cannon?.charge(k);
+    airY = 0;
+    flying = false;
+    shake = Math.max(shake, calm.matches ? 0 : 0.02 + 0.04 * k);
+    if (Math.random() < dt * 25) fx.trail(wx(c.at - 0.8), cur.y + 0.45, 0, Math.random() < 0.5 ? '#ffcf1f' : '#ff8a1f', 0.08, 0.35, 0.25); // the fuse fizzing
+  } else if (inTrick === 'rope') {
+    const r = L.rope, gap = L.gap && s > L.gap.a && s < L.gap.b ? Math.sin((Math.PI * (s - L.gap.a)) / (L.gap.b - L.gap.a)) * 0.32 : 0; // poseBird adds a hop over a hole
+    if (was !== 'rope') { sound.whoosh(); buzz('light'); pop('Grab!', '', 'gold'); }
+    flying = true;
+    airY = ropeY(r, s) - gap;
+    flip = -0.6 * ropeAt(r, s); // leaning with the swing
+    cur.gear.rope?.ride(s);
+    if (Math.random() < dt * 20) fx.trail(bird.root.position.x - 0.2, bird.root.position.y + 0.5, 0, '#ffffff', 0.08, 0.3, 0.15);
+  } else if (inTrick === 'toss') { // held on too long: it goes off by itself
+    if (was !== 'toss') launchTrick(true);
+    const k = 1 - thrownLeft(air) / THROW_TICKS;
+    flying = true;
+    airY = tossHeight(autoToss(L), k);
+    tossFrame(k);
+  } else if (was) { flying = false; flip = 0; bird.root.visible = true; }
+}
+/** Off it goes: fired from the cannon, or let go of the rope. too: held on too long, so it did it by itself. */
+function launchTrick(too = false) {
+  const L = cur.ledge;
+  tossed = true;
+  bird.root.visible = true;
+  if (L.cannon) {
+    cur.gear.cannon?.fire();
+    sound.boom();
+    buzz('heavy');
+    shake = Math.max(shake, calm.matches ? 0 : 0.35);
+    const x = wx(L.cannon.at + 0.9), y = cur.y + 0.9;
+    fx.puff(x, y, 0, 14, '#ffffff', 1.4);
+    fx.confetti(x, y, 0, 10);
+    pop(too ? 'Too much!' : 'Boom!', '', too ? 'bad' : 'gold');
+  } else {
+    sound.whoosh();
+    buzz('heavy');
+    pop(too ? 'Hold on…' : 'Wheee!', too ? 'too long!' : '', too ? 'bad' : 'gold');
+  }
+}
+/** A frame of a throw, k of the way through it: one somersault, landing upright. */
+function tossFrame(k) {
+  if (!tossed) launchTrick();
+  flying = k < 1;
+  bird.root.visible = true;
+  flip = -6.2832 * smooth(clamp01(k * 1.1));
+  if (Math.random() < 0.5) fx.trail(bird.root.position.x - 0.2, bird.root.position.y + 0.5, 0, '#ffffff', 0.1, 0.3, 0.2);
+}
+/** What to say at the bottom on a trick, the first few times: each wants something new of your finger. */
+function trickCoach() {
+  const L = cur.ledge;
+  if (!(L.cannon || L.rope) || state !== 'run' || !run || run.alone && !L.course || ((store.tricks?.[L.cannon ? 'cannon' : 'rope'] ?? 0) >= TRICK_LESSONS && !run.test)) return null;
+  if (inTrick === 'cannon') return onTarget ? ['', 'Let go now!', 1, 'big'] : ['Keep holding', 'Wait for gold', 0, 'down'];
+  if (inTrick === 'rope') return onTarget ? ['', 'Let go now!', 1, 'big'] : ['Hang on…', 'Wait for the top', 0, 'down'];
+  if (L.net != null && flying) return ['Keep holding!', 'Ride it down', 0, 'down']; // net to cannon: the throw
+  return [L.cannon ? 'Run in, holding' : 'Hold to grab on', '', 0, 'down'];
+}
+
 /** Hitting the ground from a height. */
 function thump(power) {
   const x = wx(birdS), y = cur.y;
@@ -1489,10 +1829,10 @@ function netCoach() {
 /** Shows where you would stop if you let go now. */
 function aim(n) {
   const L = cur.ledge;
-  target.visible = flying && L.net != null && state === 'run';
+  target.visible = ((flying && L.net != null) || inTrick === 'cannon' || inTrick === 'rope') && state === 'run'; // tricks: where it would throw you
   if (!target.visible) { onTarget = false; return; }
   const s = stopPoint(L, path, n);
-  const end = judge(L, s), on = end === 'perfect' || (end === 'safe' && !netStunt(L)); // not over a hole in the plank either (net stunts: gold only)
+  const end = judge(L, s), on = end === 'perfect' || (end === 'safe' && !netStunt(L) && !L.cannon && !L.rope); // not over a hole in the plank either (net stunts and tricks: gold only)
   if (on && !onTarget) sound.ding();
   onTarget = on;
   target.position.set(wx(s) - 0.1, cur.y + (s < L.cliff ? cur.height(s) : 0) + 0.03, 0);
@@ -1734,11 +2074,30 @@ function dodge() {
   save();
   landSafe(late ? 'Fox overboard!' : 'Dodged!', late ? `Gone for ${AWAY} ledges  +${got} corn` : `${free ? 'Your free dodge' : 'Used a feather'}  +${got} corn`);
 }
+/** Stopped within a whisker of the plank's start: the jaws snap shut on the grass behind you. On Hard it is the only way
+ * to live through a bite without a feather; elsewhere it keeps your tail. */
+const WHISKER_CM = 3;
+function whisker(cm) {
+  foxS = Math.min(birdS - 0.7, cur.ledge.cliff - 0.2);
+  sound.snap();
+  buzz('win');
+  shake = calm.matches ? 0 : 0.25;
+  const b = bird.root.position;
+  fx.feathers(b.x - 0.3, b.y + 0.5, 0, 8, '#ffcf1f');
+  fx.dust(wx(birdS) - 0.5, cur.y, 0, 9, '#f0c48a', 1.4);
+  run.whiskers = (run.whiskers ?? 0) + 1;
+  const got = earn(PAY.dodge);
+  save();
+  landSafe('By a whisker!', `${fmt(cm)} cm onto the plank  +${got} corn`);
+  if (!store.seen.whisker) { store.seen.whisker = true; save(); toast('Right at the start of the plank, the fox can’t reach you'); }
+}
 /** The tail goes first. Without one, that's you done. */
 function bitten() {
   lunge.shut = true;
   setDanger(0);
-  if (run.bald) { foxS = birdS - 0.5; caught('bite'); return; }
+  const onIt = (stop - cur.ledge.cliff) * CM_PER_UNIT; // how far onto the plank you stopped
+  if (onIt >= 0 && onIt <= WHISKER_CM) { whisker(onIt); return; } // so close to the start that the jaws close on grass
+  if (run.bald || run.style === 'hard') { foxS = birdS - 0.5; caught('bite'); return; } // on Hard there is no tail to spare: only a feather (or a fox kept away) saves you
   run.bald = true;
   bird.tail(false);
   sound.snap();
@@ -1861,6 +2220,7 @@ function landSafe(word = '', sub = '') {
     else if (cur.prize) pop(`${fmt(Math.max(0.1, (cur.ledge.gold - stop) * CM_PER_UNIT))} cm off`, `the ${prizeInfo(cur.prize.kind).name.toLowerCase()}`); // so close
     else if (cur.ledge.tiny) pop('Tiny plank!', `${fmt(cm)} cm  ${plus}`); else pop(`${fmt(cm)} cm`, plus);
   }
+  powerLanded(gold);
   twistPay(gold, cm);
   if (run.fuse?.beat) { // let go before it burnt down
     run.fuses++;
@@ -1977,6 +2337,7 @@ function advance(far = 0, lead = false) {
   run.fuse = cur.fuse && run.style === 'rush' ? { left: FUSE.secs, lit: false, beat: false, out: false } : null;
   addNext();
   prepareLedge();
+  powerOn();
   if (run.i % WORLD === 0 && run.mode !== 'daily') setHeat(cur.fever ? 4 : run.combo);
   else setSky(cur.biome, false, lateness(run.i));
   groundY = cur.y;
@@ -3387,8 +3748,11 @@ const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or T
  * uses each only when every phone in the room says so, so an older phone still plays the same computer birds as the rest.
  * nets: builds a y seed's ledges with the net stunts (pieces.js isNetSeed). The host deals a y seed only if every phone says so.
  * parts: can build the maker's stunt parts (courses.js MAKER_PARTS). A course with any is only dealt when every phone says so.
+ * powers: deals power-up bubbles from a power seed (powerups.js isPowerSeed). The host deals one only if every phone says so.
+ * tricks2: builds a w seed's ledges with the tricks (pieces.js isTrickSeed). The host deals a w seed only if every phone says so,
+ * else a y seed if they all say nets, else a z seed.
  */
-const CAN = ['ko2', 'ghost', 'band', 'bot2', 'nets', 'parts'];
+const CAN = ['ko2', 'ghost', 'band', 'bot2', 'nets', 'parts', 'powers', 'tricks2'];
 /** Who won games in this room, by name, so an end card can say "Series: You 2 · Ann 1". People only: computer birds change. */
 const series = { games: 0, wins: new Map() };
 let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, hostVer = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
@@ -3887,7 +4251,8 @@ function hostMatch(fresh, fill = false) {
   if (fresh) {
     dropInvites(); // it has started: invites nobody answered go
     // A y seed deals the net stunts, which a phone from before them would build differently: only if every phone says it can.
-    const set = setupOf(store), seed = newSeed(seats.every((s) => s.slot === 0 || s.bot || s.can?.includes('nets')) ? undefined : 'z');
+    const all = (can) => seats.every((s) => s.slot === 0 || s.bot || s.can?.includes(can)); // a w seed deals the tricks too: only if every phone can
+    const set = setupOf(store), seed = newSeed(all('tricks2') ? undefined : all('nets') ? 'y' : 'z', all('powers')); // power-ups only if every phone deals them
     seats = seats.filter((s, k) => k === 0 || s.bot || (!s.gone && room.isUp(s.who)));
     for (const s of seats) if (s.bot) s.bird = s.name = null; // a rematch deals the computer birds afresh, so no two matches look alike
     for (const s of seats) if (s.bot) dressBot(s);
@@ -4132,10 +4497,10 @@ function finishParty(title, why, nums, rows, rematch, corn = 0) {
   go('over');
 }
 
-/** Can every phone in the room build this course? The new courses need protocol 7, and stunt parts need 'parts' (CAN). */
+/** Can every phone in the room build this course? The new courses need protocol 7, stunt parts 'parts' and the tricks 'tricks2' (CAN). */
 function buildable(c) {
-  const v7 = seats.every((q) => q.bot || (q.ver ?? 0) >= 7), parts = seats.every((q) => q.slot === 0 || q.bot || q.can?.includes('parts'));
-  return (v7 || !c.v7) && (parts || !c.stunt);
+  const v7 = seats.every((q) => q.bot || (q.ver ?? 0) >= 7), can = (k) => seats.every((q) => q.slot === 0 || q.bot || q.can?.includes(k));
+  return (v7 || !c.v7) && (can('parts') || !c.stunt) && (can('tricks2') || !needsTricks(c));
 }
 function startPass(n) {
   finish.forget();
@@ -4597,7 +4962,7 @@ function packFinal(w, list) {
   for (let k = 0; k < pk.n; k++) if (!pk.bots.has(k)) series.wins.set(pk.names[k], (series.wins.get(pk.names[k]) ?? 0) + (wins.includes(k) ? 1 : 0));
   save();
   packNews();
-  if (pk.mine) { specEnd(); packCard(true); } // watching: everybody to the results
+  if (pk.mine) specLast(() => { if (run?.pack === pk) packCard(true); }); // watching: the feed plays to the last moment, then everybody to the results
   else if (won) { banner('You win!', 'go', pk.game === 'rush' ? 'Most jumps' : 'Last bird standing'); sound.goal(); buzz('win'); } // it ends as soon as you're standing
   else packOver(true);
 }
@@ -4772,18 +5137,49 @@ function ghostFrame(dt) {
 // seed. Everything is by bird number, not by game. 'zw' says whose run you watch (['w', lane or -1], the host adds yours),
 // so the strip shows 👀 by them and they see your cheers over their own bird. Nothing here touches a run or the result.
 // Duels share one plank, so there you keep the duel's own camera, with a line to say you're watching.
+// The feed runs DELAY seconds behind live, like a sports broadcast, so it always knows what comes next: it hops on when
+// they do, rides when they ride and comes out with them, and a close one can play in slow motion and still catch up.
 const SPEC_AWAY = 4000; // how far from your own ledges theirs is built
-const specView = makeSpectator({ scene, build: (i) => buildLedge(ledgeFor(i), run.seed), at: () => ({ x: (cur?.x ?? 0) + SPEC_AWAY, y: cur?.y ?? 0 }) });
-let spec = null, leaveAsked = 0; // spec: { pk, k, from, lostAt, biome, r }
+const FAST_FEED = 2; // only computer birds left: how fast the feed plays them (the room runs at four times)
+let fastBehind = 28; // and how far behind (room seconds) it gets before it cuts ahead to them. Tools may raise it, to film a whole run
+const specSound = Object.fromEntries(Object.keys(sound).map((name) => [name, (...a) => softly(() => sound[name](...a), 0.4)])); // what you hear of their run: the same sounds, quieter
+const specView = makeSpectator({
+  scene, build: (i) => buildLedge(ledgeFor(i), run.seed), at: () => ({ x: (cur?.x ?? 0) + SPEC_AWAY, y: cur?.y ?? 0 }), get seed() { return run.seed; },
+  fx, sound: specSound, calm: calm.matches, sea: () => sea.on,
+  say: (text, sub, cls) => pop(text, sub, cls),
+  zero: () => { flashZero(); if (spec) spec.zeroT = 1.7; },
+  world: (biome, at) => { // a new world opens out from where the bird is
+    if (!spec) return;
+    spec.biome = biome;
+    _v.copy(at).project(camera);
+    setBiome(biome, false, [clamp01(_v.x / 2 + 0.5), clamp01(_v.y / 2 + 0.5)]);
+    banner(biome.name === 'High Seas' ? 'The High Seas!' : `${biome.name}!`, 'world');
+    specSound.reveal();
+  },
+});
+let spec = null, leaveAsked = 0; // spec: { pk, k, from, lostAt, biome, r, td, clock, lags, slowTo, slowed, zeroT }
 const specBar = makeSpecBar({ prev: () => specStep(-1), next: () => specStep(1), leave: specLeave });
 /** You're out of an Endless game: a moment to take it in, then the view follows a bird still running. */
 function specOut() {
-  const pk = run.pack, left = watchable(pk.line, pk.me).length;
-  spec = { pk, k: -1, from: performance.now() + (left ? 1700 : 600), lostAt: 0, biome: null, r: null };
+  const pk = run.pack, left = watchable(pk.line, pk.me).length, now = performance.now();
+  spec = { pk, k: -1, from: now + (left ? 1700 : 600), lostAt: 0, biome: null, r: null, td: now - DELAY * 1000, clock: makeClock(), lags: [], tally: [], last: null, slowTo: 0, slowed: '', zeroT: 0, cards: 0 };
   banner('You’re out!', '', left ? 'Watch the rest' : '');
 }
+/** What the feed knows of bird k: the ledge each person is on, as it changed (bots run from the seed). */
+function specLag(k) {
+  const pk = spec.pk, lag = spec.lags[k] ??= makeLag();
+  if (!pk.bots.has(k)) { lag.put(performance.now(), Math.max(pk.on[k] ?? 0, ghosts.ledgeOf(k) ?? 0)); (spec.tally[k] ??= makeLag()).put(performance.now(), pk.line[k].score * 1000 + pk.line[k].golds); }
+  return lag;
+}
+const placeText = (n) => `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'}`;
 function specWatch(k) {
   const pk = spec.pk;
+  if (k !== spec.k && k >= 0) { // a cut: a swoosh and their name card
+    const b = pk.line[k], place = rankPack(pk.line, pk.game).find((q) => q.k === k)?.place;
+    specBar.cut(packName(k), SIDES[k].color, [place ? placeText(place) : '', `${b.score} ${b.score === 1 ? 'jump' : 'jumps'}`, b.golds ? `★${b.golds}` : ''].filter(Boolean).join(' · '));
+    if (spec.k >= 0 && !calm.matches) specSound.whoosh();
+    spec.cards++;
+  }
   spec.k = k; spec.lostAt = 0;
   pk.watch ??= Array(pk.n).fill(-1);
   pk.watch[pk.me] = k;
@@ -4799,13 +5195,20 @@ function specLeave() {
   if (room?.host && !room.local && performance.now() - leaveAsked > 2500) { leaveAsked = performance.now(); toast('You’re the host: leaving ends it for everyone. Tap again to go'); return; }
   goHome();
 }
+/** It's over while you watch: the feed is a moment behind, so it plays on to the end (a few seconds at most), then then(). */
+function specLast(then) {
+  if (!spec || !specView.on || !document.body.classList.contains('spectating')) { specEnd(); then(); return; }
+  const pk = spec.pk, now = performance.now(), vt = pk.vt + (Math.min(1000, now - pk.at) / 1000) * 4;
+  spec.last = { at: now, vt, max: now + (fastBehind > 100 ? 120000 : 5000), then }; // tools that film it all may let it play out
+}
 /** Back to your own view: the game is over, or you left. */
 function specEnd() {
-  document.body.classList.remove('spectating');
+  document.body.classList.remove('spectating', 'spec-slow');
   if (!spec && !specView.on) return;
   const had = spec?.biome;
   specView.stop();
   spec = null;
+  if (fov !== 30) { fov = 30; camera.fov = 30; camera.updateProjectionMatrix(); }
   if (had && cur) { setBiome(cur.biome, true); focus.x = bird.root.position.x; focus.y = cur.y; } // no sweep across the world back to your ledge
 }
 /** Somebody who is out is watching lane w (-1: nobody). */
@@ -4817,50 +5220,116 @@ function watchHeard(k, w) {
   if (w === pk.me && was !== w && !pk.mine && !pk.final) toast(`👀 ${packName(k)} is watching you`);
   packNews();
 }
-/** Every frame: the bird you watch, and the bar. Duels: a line to say you're out and watching. */
+/** Every frame: the bird you watch, a moment behind live, and the bar. Duels: a line to say you're out and watching. */
 function specFrame(dt) {
   const duelOut = !!duo?.far && !!duo.out[duo.me] && document.body.dataset.screen === 'play' && !replay;
   if (duelOut !== document.body.classList.contains('duelwatch')) document.body.classList.toggle('duelwatch', duelOut);
   if (duelOut) { const left = duo.out.filter((o) => !o).length; specBar.paint('You’re out', SIDES[duo.me].color, `${left} ${left === 1 ? 'bird' : 'birds'} left · cheer them on`, false); }
   if (!spec) return;
   const pk = spec.pk, now = performance.now();
-  if (run?.pack !== pk || pk.final) { specEnd(); return; }
+  if (run?.pack !== pk || (pk.final && !spec.last)) { specEnd(); return; }
+  if (spec.last && (now > spec.last.max || (spec.vtd != null ? spec.vtd >= spec.last.vt + 1.5 : spec.td >= spec.last.at + 1500))) { const then = spec.last.then; specEnd(); then(); return; }
+  const people = pk.line.some((b, j) => !b.out && !pk.bots.has(j)), rate = people ? 1 : 4, vt = pk.vt + (Math.min(1000, now - pk.at) / 1000) * rate;
+  spec.clock.put(now, vt);
+  for (let j = 0; j < pk.n; j++) if (j !== pk.me) specLag(j);
   if (now < spec.from || document.body.dataset.screen !== 'play') return;
   if (!document.body.classList.contains('spectating')) {
     document.body.classList.add('spectating');
+    spec.td = Math.max(spec.td, now - DELAY * 1000); // the feed starts a moment behind live
     if ((store.seen.spectate ?? 0) < 2) { store.seen.spectate = (store.seen.spectate ?? 0) + 1; save(); toast('Tap the screen or the arrows to watch someone else'); }
   }
+  // The feed's own clock: a moment behind live, slower on a close one, then a little faster until it has caught up.
+  const slow = now < spec.slowTo, fr = feedRate((now - spec.td) / 1000, slow), real = Math.min(0.05, dt);
+  spec.td = Math.min(now - 200, spec.td + real * 1000 * fr);
+  const td = spec.td, fdt = real * Math.min(fr, 3);
+  // Only computer birds left: the room runs four times as fast, but the feed plays at a watchable pace, and cuts ahead
+  // to catch up when it falls too far behind (nothing of theirs depends on how fast it is shown).
+  let vtd = spec.clock.at(td), recut = false;
+  if (rate > 1) {
+    spec.vtd = spec.vtd == null ? vtd : spec.vtd + real * (slow ? 0.32 : FAST_FEED);
+    if (vt - spec.vtd > fastBehind && spec.k >= 0 && !(spec.r && ['run', 'skid', 'ride', 'hop', 'totter', 'midair'].includes(spec.r.phase))) { // cut ahead, to the start of the ledge they are on now
+      const p = pk.plans[spec.k], now = p ? p.ledges.filter((l) => l.t <= vt).at(-1)?.t ?? 0 : 0;
+      spec.vtd = now > spec.vtd ? now - 0.1 : vt - 1.5; recut = true;
+    }
+    vtd = spec.vtd = Math.min(vt, spec.vtd);
+  } else spec.vtd = null;
+  if (slow !== document.body.classList.contains('spec-slow')) document.body.classList.toggle('spec-slow', slow);
   let k = spec.k;
-  if (k >= 0 && pk.line[k].out) { // they're out too: see them go, then on to somebody still running
+  if (k >= 0 && pk.line[k].out && !spec.last) { // they're out too: see them go (the feed is a moment behind), then on to somebody still running
     spec.lostAt ||= now;
-    if (now - spec.lostAt > 2400) { const n = stepTarget(pk.line, pk.me, k, 1); if (n >= 0) toast(`${packName(k)} is out! Watching ${packName(n)}`); if (n >= 0) specWatch(n); else spec.k = -1; k = n; }
+    const r = spec.r, shown = !r || r.phase === 'fall' && r.fall > 0.9 || r.phase === 'caught' || r.phase === 'wait';
+    if (now - spec.lostAt > (shown ? 2400 : 2400 + DELAY * 1000 + 2500)) { const n = stepTarget(pk.line, pk.me, k, 1); if (n >= 0) toast(`${packName(k)} is out! Watching ${packName(n)}`); if (n >= 0) specWatch(n); else spec.k = -1; k = n; }
   }
   if (k < 0) { k = firstTarget(pk.line, pk.me); if (k >= 0) specWatch(k); }
-  if (k < 0) { specBar.paint('Everyone’s out', '#8a8196', 'The result is on its way', false); return; }
-  const rate = pk.line.some((b, j) => !b.out && !pk.bots.has(j)) ? 1 : 4, vt = pk.vt + (Math.min(1000, now - pk.at) / 1000) * rate;
-  const i = pk.bots.has(k) ? pk.line[k].score : Math.max(pk.on[k] ?? 0, ghosts.ledgeOf(k) ?? 0);
-  const r = spec.r = specView.frame({ k, bird: lastInfo?.birds?.[k] ?? 'hen', i, got: ghosts.goFor(k, { i, now, vt }), dt, time });
-  if ((r.cut || r.world) && specView.biome && specView.biome !== spec.biome) { const first = !spec.biome; spec.biome = specView.biome; setBiome(spec.biome, first); }
-  if (r.world && !calm.matches) sound.goal?.();
+  if (k < 0) { specBar.paint('Everyone’s out', '#8a8196', 'The result is on its way', false); specBar.chip('', 'none'); return; }
+  const bot = pk.bots.has(k), plan = pk.plans[k], lag = spec.lags[k] ?? specLag(k), vtPace = rate > 1 ? FAST_FEED : 1; // room seconds per second of feed
+  const cleared = (t) => (plan ? plan.ledges.filter((l) => l.t <= t).length : 0); // a computer bird's ledge, at room time t
+  const i = bot ? cleared(vtd) : lag.at(td) ?? 0;
+  if (recut) specBar.cut(packName(k), SIDES[k].color, 'Catching up · live');
+  const r = spec.r = specView.frame({
+    k, bird: lastInfo?.birds?.[k] ?? 'hen', name: packName(k), i, dt: fdt, time, leaps: !bot, recut,
+    goOn: (j) => ghosts.goThen(k, { i: j, now: td, vt: vtd }),
+    ahead: (j) => (bot ? !!plan?.ledges[j] : (lag.last ?? 0) > j),
+    next: (j) => { const s = ghosts.pressIn(k, j, { now: td, vt: vtd }); return s == null ? null : bot ? s / vtPace : s; },
+    until: (j) => { if (bot) { const t = plan?.ledges[j - 1]?.t; return t == null ? null : (t - vtd) / vtPace; } const w = lag.when(j); return w == null ? null : (w - td) / 1000; },
+    streak: (j) => { let n = 0; if (bot && plan) for (let q = Math.min(j, plan.ledges.length - 1); q >= 0 && plan.ledges[q].gold; q--) n++; return n; },
+  });
+  if (r.cut) { const b = specView.biome; if (b && b !== spec.biome) { const first = !spec.biome; spec.biome = b; setBiome(b, first); } }
+  // A close one: once per go, the feed drops into slow motion, as a replay would.
+  const key = `${k}/${specView.i}/${r.film ? r.how : ''}`;
+  if (r.close && spec.slowed !== key && !calm.matches) { spec.slowed = key; spec.slowTo = now + 1500; specSound.tape?.(true); }
+  spec.zeroT = Math.max(0, spec.zeroT - real);
   const b = pk.line[k], eyes = watchersOf(pk.watch, pk.line, k).length, list = watchable(pk.line, pk.me);
-  specBar.paint(packName(k), SIDES[k].color, `${b.score} ${b.score === 1 ? 'jump' : 'jumps'}${b.golds ? ` · ★${b.golds}` : ''}${b.out ? ' · out' : ''}${eyes > 1 ? ` · 👀${eyes}` : ''}`, list.length > 1 || (list.length === 1 && list[0] !== k));
+  const place = rankPack(pk.line, pk.game).find((q) => q.k === k)?.place;
+  // The feed's own count, as it stood at the moment on screen, so the chip never runs ahead of what you see.
+  const was = bot ? null : spec.tally[k]?.at(td), jumps = bot ? cleared(vtd) : was != null ? Math.floor(was / 1000) : b.score;
+  const golds = bot ? (plan?.ledges.slice(0, jumps).filter((l) => l.gold).length ?? 0) : was != null ? was % 1000 : b.golds;
+  const ride = specView.ride, doing = ride ? ((n) => n[0].toUpperCase() + n.slice(1))(RIDES[ride.kind]?.name ?? 'riding') : r.phase === 'fall' || r.phase === 'caught' ? 'Out!' : `Ledge ${specView.i + 1}${specView.biome ? ` · ${specView.biome.name}` : ''}`;
+  specBar.paint(packName(k), SIDES[k].color, `${doing}${eyes > 1 ? ` · 👀${eyes}` : ''}`, list.length > 1 || (list.length === 1 && list[0] !== k));
+  specBar.chip([place ? placeText(place) : '', `${jumps} ${jumps === 1 ? 'jump' : 'jumps'}`, golds ? `★${golds}` : ''].filter(Boolean).join(' · '), slow ? 'slow' : rate > 1 ? 'fast' : '');
 }
-/** The camera on the bird you watch, in place of your own. False: not spectating. */
+/** The camera on the bird you watch, framed as your own play camera frames you. False: not spectating. */
 function specCamera(dt) {
   const r = spec?.r;
   if (!r || !specView.on) return false;
-  want.set(r.x + 0.2 + r.ahead, r.ground + 0.55 + (r.phase === 'hop' ? (r.y - r.ground) * 0.35 : 0) - (r.phase === 'fall' ? 1.2 : 0), 0);
+  const f = r.film, ride = r.ride, slowK = document.body.classList.contains('spec-slow');
+  const riding = ride?.view ?? null, looping = !!f?.loop;
+  let ahead = 4.3 * r.wide, z = r.wide, rate = 6, lens = 30;
+  const from = riding ? viewOf.set(...riding.from).normalize() : looping ? VIEW_LOOP : VIEW_PLAY;
+  if (ride) { rate = 11; if (riding) { ahead = riding.ahead; z = riding.z + ride.reveal * 0.07; lens = calm.matches ? 30 : (riding.lens ?? 34 + ride.speed * 9) + ride.reveal * 5; } else { ahead = 2.6; z = 0.9; } }
+  else if (r.phase === 'hop') { ahead = 2.4 * r.wide; z = r.wide * (r.hop?.flip ? 1.14 : 1); }
+  else if (r.phase === 'run') { const high = r.air === 'net' || r.air === 'zip'; ahead = (high ? 3.4 : 4.5) * r.wide; if (high) z = r.wide * 1.12; }
+  else if (r.phase === 'skid') { ahead = lerp(1.6, 4.2, clamp01((f?.v ?? 0) / 6)); z = r.close ? 0.55 : 0.86; rate = r.close ? 7 : 5; }
+  else if (r.phase === 'rest' || r.phase === 'totter' || r.phase === 'midair') { ahead = 1.2; z = r.how === 'p' || r.phase === 'totter' ? 0.55 : 0.75; if (spec.zeroT > 0) { ahead = 0.35; z = 0.3; rate = 10; } }
+  else if (r.phase === 'caught') { ahead = 0.4; z = 0.6; }
+  else if (r.phase === 'fall') { ahead = 0.6; z = 0.95; }
+  else if (r.phase === 'wait') { ahead = 2.6 * r.wide; z = r.wide; }
+  if (looping) { ahead = 1.5; z = 1; }
+  if (slowK) z *= 0.9;
+  if (calm.matches) z = Math.max(z, 0.85);
+  want.set(r.x + 0.2 + ahead, r.ground + 0.55, 0);
   if (r.phase === 'run') want.x = Math.min(want.x, r.edgeX + 1.8);
-  if (r.cut) { focus.copy(want); zoom = r.z; }
-  focus.x = damp(focus.x, want.x, r.phase === 'run' ? 9 : 6, dt);
-  focus.y = damp(focus.y, want.y, 5, dt);
-  focus.z = damp(focus.z, 0, 5, dt);
-  zoom = damp(zoom, r.z, 5, dt);
-  VIEW.lerp(VIEW_PLAY, 1 - Math.exp(-7 * dt)).normalize();
-  if (fov !== 30) { fov = 30; camera.fov = 30; camera.updateProjectionMatrix(); }
+  if (r.close && (r.phase === 'skid' || r.phase === 'rest' || r.phase === 'totter')) { want.x = (r.x + 0.2 + r.edgeX) / 2 + 0.9; z = Math.max(z, 0.62); } // a close one: the toes and the edge, both in the shot
+  if (f?.h) want.y += f.h * 0.4;
+  if (looping) want.y += 0.6;
+  if (r.phase === 'fall') want.y -= Math.min(3, r.fall * 4);
+  if (r.phase === 'hop' && r.hop) want.y = lerp(r.hop.y0, r.hop.y1, r.hop.k) + 0.55 + (r.hop.flip ? Math.sin(r.hop.k * Math.PI) * 1.1 : 0);
+  if (!ride && camera.aspect < 1) { want.y -= 0.7 + Math.max(0, 1 - z) * 1.1; if (r.phase !== 'run') want.x -= 0.5; } // on a phone, the bird sits a little higher and nearer the middle, clear of the bar you switch with
+  if (ride) want.y = lerp(want.y, r.y + 1, riding || ride.phase === 'board' ? 1 : 0);
+  want.z = ride ? ride.z * (riding?.side ?? 0.45) : 0;
+  if (r.cut) { focus.copy(want); zoom = z; VIEW.copy(from); }
+  focus.x = damp(focus.x, want.x, rate + (r.phase === 'run' ? 3 : 0), dt);
+  focus.y = damp(focus.y, want.y, ride ? 8 : 5, dt);
+  focus.z = damp(focus.z, want.z, 5, dt);
+  zoom = damp(zoom, z, rate, dt);
+  VIEW.lerp(from, 1 - Math.exp(-(looping ? 5 : 7) * dt)).normalize();
+  const to = damp(fov, lens, 4, dt);
+  if (Math.abs(to - fov) > 0.01 || (fov !== 30 && Math.abs(to - 30) < 0.02)) { fov = Math.abs(to - 30) < 0.02 ? 30 : to; camera.fov = fov; camera.updateProjectionMatrix(); }
   const dist = 24.5 * zoom * (camera.aspect > 1 ? 0.9 : Math.max(1, 0.5 / camera.aspect));
   camera.position.copy(focus).addScaledVector(VIEW, dist);
   eye.copy(camera.position);
+  shake = Math.max(damp(shake, 0, 9, dt), calm.matches ? 0 : r.shake ?? 0);
+  if (!calm.matches && shake > 0.002) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; }
   camera.lookAt(focus);
   sun.position.set(focus.x - 6, focus.y + 15, focus.z - 5);
   sun.target.position.copy(focus);
@@ -5004,7 +5473,7 @@ function step(dt, now, gap) {
   if (replay) rollReplay(dt);
   turnTick();
   if (run.pack) packWatch(); // Endless online: your go, for your ghost on the others' phones
-  const teach = !run.alone && state === 'run' && !calm.matches && (L.loop ? loopA > 0 && (store.loops ?? 0) < SLAM_LESSONS : flying && L.net != null && store.slams < SLAM_LESSONS);
+  const teach = !run.alone && state === 'run' && !calm.matches && (L.loop ? loopA > 0 && (store.loops ?? 0) < SLAM_LESSONS : (inTrick === 'cannon' || inTrick === 'rope') ? (store.tricks?.[inTrick] ?? 0) < TRICK_LESSONS : flying && L.net != null && store.slams < SLAM_LESSONS); // tricks too: the first times, the gauge and the swing go slower
   if (L.bubble && state === 'run' && birdS >= L.bubble.a) { // inside the bubble: the ledge's clock runs slow
     slow = L.bubble.slow;
     holdStart += dt * 1000 * (1 - slow);
@@ -5100,6 +5569,7 @@ function step(dt, now, gap) {
     roundLoop(path.arc[n], n);
     flight(path.air[n]);
     hang(path.air[n], s);
+    trickStep(path.air[n], s, dt);
     aim(n);
     if (loopA) { if (stepDist > 0.75) { stepDist = 0; sound.step(speed, true); } }
     else if (stepDist > (big ? 1.1 : 0.75) && !flying) {
@@ -5125,7 +5595,7 @@ function step(dt, now, gap) {
       coached = true; // shown early: people take about a quarter of a second to react
       banner('Let go!', 'go');
     }
-    if (s > L.edge + (flying && L.net != null ? 1.3 : flying && L.zip ? 0.8 : 0)) beginFall(speed, 'held'); // off a net, or the zipline's end
+    if (s > L.edge + (flying && L.net != null ? 1.3 : flying && L.zip ? 0.8 : 0)) { if (!bumpHeld(speed, n)) beginFall(speed, 'held'); } // off a net, or the zipline's end (power-ups: or the bumper bounces you back)
   } else if (state === 'skid') {
     const v = skid.v[Math.min(skid.v.length - 1, Math.floor(skidAt))];
     const near = Math.min(Math.abs(stop - L.edge), Math.abs(stop - L.cliff), L.gap ? Math.abs(stop - L.gap.a) : 9, L.gap ? Math.abs(stop - L.gap.b) : 9);
@@ -5173,9 +5643,9 @@ function step(dt, now, gap) {
     }
     if (skid.slam && !slammed) {
       const k = clamp01(n / skid.slam);
-      airY = skid.from * (1 - k * k);
-      const level = Math.round(flip / 6.2832) * 6.2832;
-      flip = damp(flip, level, 30, dt);
+      airY = skid.from * (1 - k * k) + (skid.lift ?? 0) * 4 * k * (1 - k);
+      if (skid.toss) tossFrame(k); // tricks: fired, or let go of the rope: a somersault on the way
+      else flip = damp(flip, Math.round(flip / 6.2832) * 6.2832, 30, dt);
       fx.trail(wx(birdS), cur.y + airY + 1.1, 0, '#ffffff', 0.12, 0.3, 0.3);
       foxPose = 'run';
       foxS = Math.min(foxLeash(), damp(foxS, birdS - 1.7, 4, dt));
@@ -5244,7 +5714,7 @@ function step(dt, now, gap) {
         if (run.alone && run.course && !replay && take && over === L.edge && fall.over <= NEAR_OVER_CM && run.cause !== 'held') take.photo = takePhoto(fall.over, true); // the toes, a toenail over
         sound.gasp();
         go('totter');
-      } else if (verdict === 'short' && L.net != null && !skid.slam) {
+      } else if (verdict === 'short' && L.net != null && !skid.slam && !(L.cannon && stop >= L.cannon.at - 1e-6)) {
         // Let go too soon. The first time, show them how it works and let them try again.
         const onPad = stop >= L.net - 1e-6;
         if (onPad) { cur.spring(); sound.flop(); pop('Flop!', '', 'bad'); }
@@ -5253,9 +5723,10 @@ function step(dt, now, gap) {
         if (replay) endReplay(); else missed('short');
       } else if (verdict === 'short') {
         // What stopped you, if it wasn't your own feet.
-        const by = L.crates && stop === L.crates.at ? 'crates' : L.hay && stop === L.hay.at ? 'hay' : L.belt?.v < 0 && stop === L.belt.a ? 'belt' : L.loop && stop <= L.loop.at ? 'loop' : L.seesaw && stop > L.cliff - 1e-5 ? 'seesaw' : '';
+        const by = L.cannon && stop >= L.cannon.at - 1e-6 ? 'cannon' : L.crates && stop === L.crates.at ? 'crates' : L.hay && stop === L.hay.at ? 'hay' : L.belt?.v < 0 && stop === L.belt.a ? 'belt' : L.loop && stop <= L.loop.at ? 'loop' : L.seesaw && stop > L.cliff - 1e-5 ? 'seesaw' : '';
         if (by === 'crates') { cur.gear.crates.smash(0); sound.bonk(); buzz('heavy'); pop('Too slow!', '', 'bad'); }
         if (by === 'hay') { cur.gear.hay.catch(); sound.hay(false); pop('Stuck in the hay!', '', 'bad'); }
+        if (by === 'cannon') { sound.clunk(); buzz('heavy'); pop('Clonk!', 'Hold to get in', 'bad'); } // tricks: skidded into the cannon's mouth
         if (by === 'loop' && lesson('')) return;
         if (by && !napping()) { caught('short'); run.cause = by; }
         else if (run.i === 0 && run.mode !== 'daily') { toast('Hold a bit longer. Reach the plank'); sound.cluck(0.8); go('rewind'); } else if (napping()) stirs(); else caught('short');
@@ -5610,7 +6081,7 @@ function updateCamera(dt) {
     rate = 11;
     if (riding) { ahead = riding.ahead; z = riding.z + voyage.reveal * 0.07; } else if (voyage.phase === 'board') { ahead = 2.6; z = 0.9; }
   }
-  else if (state === 'run') { const high = flying && L.net != null; ahead = (high ? 3.4 : 4.5) * wide; if (high) z = wide * 1.12; }
+  else if (state === 'run') { const high = (flying && L.net != null) || !!inTrick; ahead = (high ? 3.4 : 4.5) * wide; if (high) z = wide * 1.12; }
   else if (state === 'skid') { const tense = slow < (L.bubble && birdS >= L.bubble.a ? L.bubble.slow : 1); ahead = lerp(1.6, 4.2, clamp01(speed / 6)); z = tense ? 0.55 : 0.86; rate = tense ? 7 : 5; } // a slow-mo bubble alone is no reason to zoom in
   else if (['settle', 'totter', 'midair', 'rescue'].includes(state)) { ahead = 1.2; z = verdict === 'perfect' || state === 'totter' ? 0.55 : 0.75; if (zeroT > 0) { ahead = 0.35; z = 0.3; rate = 10; } } // ZERO: right in on the toes
   else if (state === 'lunge') { ahead = -0.1; z = 0.58; rate = 8; }
@@ -5734,6 +6205,7 @@ function frame(now) {
   for (const o of old) floatPrize(o.l, dt);
   movePulls(dt);
   twistFrame(dt);
+  powerFrame(dt);
   moveBone(dt);
   if (cur.painted && !cur.fever && Math.random() < dt * 9) fx.trail(wx(lerp(cur.ledge.gold, cur.ledge.edge, Math.random())), cur.y + 0.25, (Math.random() - 0.5) * 1.6, '#ffe36b', 0.07, 0.6, 0.1);
   if (pace < 1 && !replay && !calm.matches && ['run', 'skid'].includes(state)) fx.trail(bird.root.position.x - 0.35, bird.root.position.y + 0.55, 0, '#bfe6ff', 0.15, 0.55, 0.22);
@@ -5803,7 +6275,8 @@ window.__cluck = {
   get recMarks() { return recMarks.list(); },
   fitBar() { barKey = ''; fitBar(); }, // the checks in tools/
   /** Spectating once you're out: whose run, which ledge, what their bird is doing; and the room's chat log. */
-  get spec() { return spec && { k: spec.k, on: specView.on, i: specView.i, phase: spec.r?.phase ?? null, x: spec.r?.x ?? null, watch: spec.pk.watch?.slice() ?? null, shown: document.body.classList.contains('spectating') }; },
+  set specBehind(s) { fastBehind = s; },
+  get spec() { return spec && { k: spec.k, on: specView.on, i: specView.i, phase: spec.r?.phase ?? null, x: spec.r?.x ?? null, watch: spec.pk.watch?.slice() ?? null, shown: document.body.classList.contains('spectating'), air: spec.r?.air ?? '', how: spec.r?.how ?? null, close: !!spec.r?.close, ride: specView.ride, slow: document.body.classList.contains('spec-slow'), behind: +((performance.now() - spec.td) / 1000).toFixed(2), cards: spec.cards, chip: document.getElementById('spec-live')?.textContent ?? '', ledge: specView.i >= 0 ? ledgeFor(specView.i) : null, cam: { eye: camera.position.toArray().map((q) => +q.toFixed(2)), focus: focus.toArray().map((q) => +q.toFixed(2)), bird: specView.root?.position.toArray().map((q) => +q.toFixed(2)), zoom: +zoom.toFixed(2), fov } }; },
   get chat() { return { log: chatLog.list.map((e) => [e.k, e.what, e.kind]), room: roomChat(), lane: chatLane(), you: lobbyYou }; },
   get plan() { return duoPlan; },
   openOnline,
@@ -5824,11 +6297,13 @@ window.__cluck = {
   get lunge() { return lunge && { t: lunge.t, hint: lunge.hint, shut: lunge.shut, clock }; },
   get onTarget() { return onTarget; },
   get flying() { return flying; },
+  /** Tricks: 'cannon' or 'rope' while you are in it, 'toss' while it throws you. */
+  get trick() { return inTrick; },
   get fever() { return !!cur?.fever; },
   get bonks() { return bonks; },
   /** Test helper: where the bird and the camera are on this frame, and at what time. */
   get film() { const b = bird.root.position; return { t: time, state, phase: voyage?.phase ?? '', u: voyage?.u ?? 0, bird: [b.x, b.y, b.z], eye: eye.toArray(), focus: focus.toArray(), fov, turn: bird.root.quaternion.toArray() }; },
-  get voyage() { return voyage && { kind: voyage.kind, phase: voyage.phase, u: voyage.u, got: voyage.got, want: voyage.want(), hazards: voyage.hazards }; },
+  get voyage() { return voyage && { kind: voyage.kind, phase: voyage.phase, u: voyage.u, got: voyage.got, want: voyage.want(), hazards: voyage.hazards, corn: voyage.corn.map((c) => ({ x: c.m.position.x, y: c.m.position.y, z: c.m.position.z, got: !!c.got, fly: !!c.fly, tied: !!c.tied })), bird: voyage.bird.p.toArray() }; },
   /** Test helper: can you see this point? */
   sees(x, y, z) { return !this.hides(x, y, z); },
   /** Test helper: what hides this point: the edge of the screen, the clouds, an island or a ride that is leaving? Null if you can see it. */
@@ -5853,6 +6328,9 @@ window.__cluck = {
   get nextPrize() { return next?.prize?.kind ?? null; },
   get prizeX() { return cur?.prize?.x; },
   get painted() { return !!cur?.painted; },
+  /** Test helper: power-ups. pw: planks left of each, egg: golds until it hatches, on: what works on this plank, orb: the bubble here. */
+  get power() { return run && { pw: { ...run.pw }, egg: run.egg, on: { ...cur?.pw }, orb: cur?.orb ? { kind: cur.orb.kind, s: cur.orb.s, taken: !!cur.orb.taken } : null, nextOrb: next?.orb?.kind ?? null, twin: cur?.twin ?? null, ring: pwRing.root.visible, gold: pwEyeGold, go: { ...pwGo }, s: birdS, v: speed, stop, verdict, got: run.pwGot, anchors: run.anchors, bumps: run.bumps, twins: run.twins, hatched: run.hatched }; },
+  dropAnchor: () => dropAnchor(),
   get pace() { return pace; },
   /** Milliseconds you have been holding, by the ledge's own clock. */
   get elapsed() { return bent(performance.now()) - holdStart; },
@@ -5896,11 +6374,14 @@ window.__cluck = {
     if (extra.bait !== false) setBait(cur, extra.bait);
     if (extra.painted) cur.paint();
     setPrize(cur, extra.prize);
+    run.pw = { eye: 0, anchor: 0, bumper: 0, twin: 0, ...extra.pw }; // power-ups: what you carry, and the bubble here
+    setOrb(cur, extra.power);
     setTwist(cur, extra.twist);
     scene.add(cur.group);
     addNext();
     setBiome(cur.biome, true);
     prepareLedge();
+    powerOn();
     screen('play');
     showScore();
     introduce();

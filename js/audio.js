@@ -584,6 +584,16 @@ export function setHeat(h) { heat = h; }
 let pace = 1;
 /** Slow motion slows the band down too. */
 export function setPace(k) { pace = k; }
+/** Plays what fn plays, quieter: what you hear of somebody else's run while you watch it (spectate.js). */
+let far = null, farOf = null;
+export function softly(fn, k = 0.4) {
+  if (!live()) return;
+  if (!far || farOf !== sfx) { far = ac.createGain(); far.connect(sfx); farOf = sfx; }
+  far.gain.value = k;
+  const was = sfx;
+  sfx = far;
+  try { fn(); } finally { sfx = was; }
+}
 export function duck(k) { ducking = k; if (ac) setAudio({}); }
 /** A friend's voice is playing: the music steps right back and the effects a little, then come back. */
 export function hushFor(on) { if (!on && hushed < 1) easeUntil = clock() + 1500; hushed = on ? 0.2 : 1; if (ac) setAudio({}); }

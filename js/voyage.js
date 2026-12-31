@@ -1424,7 +1424,8 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
           c.slow = Math.min(1, c.slow + dt * 3);
           p.x += (way.speed(s.u) / game.seconds) * dt * (game.still ? 0 : 1); // keep up while it flies in
           p.lerp(_to.set(s.x + 0.3, s.y + 0.9, s.z), 1 - Math.exp(-(kind === 'phoenix' ? 9 * c.slow : 13) * dt));
-          if (p.distanceTo(_to) > 1.1) continue;
+          c.flyT = (c.flyT ?? 0) + dt; // the ride's own drift can hold it just out of reach while you wait (the cannons): it always arrives
+          if (p.distanceTo(_to) > 1.1 && c.flyT < 0.8) continue;
         } else if (c.tied || Math.abs(dx) > 1.25 || Math.abs(dy) > 1.1 || Math.abs(dz) > 1.1) continue;
         c.got = true;
         c.m.visible = false;
@@ -1433,6 +1434,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
         events.push('corn');
       }
       const crossed = (k) => before < k && s.u >= k;
+      if (way.magnet && crossed(game.tally ?? 0.89)) for (const c of corn) if (!c.got) { c.got = true; c.m.visible = false; got++; events.push('corn'); } // the magnet promises every corn, even one still on its way
       if (crossed(game.tally ?? 0.89)) events.push('tally'); // some rides land their last corn late
       if (s.u >= 1) events.push('arrive');
       return events;

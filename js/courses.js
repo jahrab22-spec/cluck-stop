@@ -2,6 +2,7 @@
 // No graphics here, so the tests use it too.
 import { runPath, stopPoint, ticksToReach, targetSpeed, judge, TICKS_PER_MS, TICK, SPRING_TICKS, AIR_TICKS } from './physics.js';
 import { HOP_PAD } from './levels.js';
+import { cannonPlank, ropePlank } from './tricks.js';
 
 /** What a course can be built from. `w` is how much lane it takes. `once`: a course has room for one. */
 export const TILES = {
@@ -35,13 +36,14 @@ export const needsNew = (c) => /[rq]/.test(c.tiles) || c.plank === 'p' || c.plan
  * and needsStunts keeps them away from phones that can't.
  *
  * TO ADD ONE: one line in MAKER_PARTS. Nothing else in this file, the links, the maker or the tests needs to change.
- *   key     a letter that kind hasn't used. Tiles still free: e j l n s v x y. Planks still free: a b c d f g m o q r t u x z
+ *   key     a letter that kind hasn't used. Tiles still free: e j l n s v x y. Planks still free: a b d f g m o t u x z
  *   name    on its button (short: the buttons are small). color: its stripe. icon: one emoji on the button
  *   w, once (tiles) how much lane it takes, and only one a course
  *   piece   the pieces.js PIECES id whose banner and coach line it shows (or (course) => id)
  *   hint    said in the maker the first time someone picks it
  *   clash   { tiles, planks }: letters it can't share a course with
  *   check   (course) => '' or what is wrong, for anything clash can't say
+ *   can     the capability (main.js CAN) a phone needs to build it, if not just 'parts'. The tricks say 'tricks2'
  *   build   tiles: (ledge, x) with x where its stretch of lane starts; planks: (ledge, course) once the brink (ledge.cliff) is known.
  *           A plank sets edge and gold itself. Use a helper below (hopPlank, gapPlank) or set physics.js fields directly
  */
@@ -62,7 +64,13 @@ export const MAKER_PARTS = [
     hint: 'Bounce onto the island, then bounce again. When you let go sets the second jump', build: (L) => hopPlank(L, { island: true }) },
   { at: 'plank', key: 'w', name: 'Wide gap', color: '#5a3d2b', icon: '🕳️', piece: (c) => (c.tiles.includes('q') ? 'leap' : 'longjump'),
     hint: 'A huge hole. Gold is on the far side: a Net, a Boost or a Zipline gets you there', build: (L) => gapPlank(L, 1.7) },
+  { at: 'plank', key: 'c', name: 'Cannon', color: '#3d4a6b', icon: '💥', piece: (c) => (c.tiles.includes('q') ? 'netcannon' : 'cannon'), clash: { tiles: 'u' }, can: 'tricks2',
+    hint: 'Run into the cannon and hold still to charge it. Let go when the gauge is gold. After a Net: ride the throw in', build: (L) => cannonPlank(L, TRICK_MS) },
+  { at: 'plank', key: 'r', name: 'Rope swing', color: '#b5803f', icon: '🐒', piece: 'rope', clash: { tiles: 'qtu' }, can: 'tricks2',
+    hint: 'Run into the rope holding to grab it. It swings you down and up: let go at the top', build: (L) => ropePlank(L, TRICK_MS) },
 ];
+/** The windows of a built cannon or rope swing, in ticks: about a run's on ledge 20. */
+const TRICK_MS = { safe: Math.round(170 * TICKS_PER_MS), gold: Math.round(62 * TICKS_PER_MS), len: 1.3 };
 export const PART = Object.fromEntries(MAKER_PARTS.map((p) => [`${p.at}:${p.key}`, p]));
 for (const p of MAKER_PARTS) {
   if (p.at === 'tile') TILES[p.key] = { name: p.name, color: p.color, w: p.w, once: p.once, stunt: true, icon: p.icon };
@@ -71,6 +79,8 @@ for (const p of MAKER_PARTS) {
 const tilePart = (t) => PART[`tile:${t}`], plankPart = (k) => PART[`plank:${k}`];
 /** Has a stunt part: only a phone that says 'parts' can build it. */
 export const needsStunts = (c) => [...c.tiles].some(tilePart) || !!plankPart(c.plank);
+/** Has a trick (the cannon, the rope swing): only a phone that says 'tricks2' can build it. */
+export const needsTricks = (c) => partsOf(c).some((p) => p.can === 'tricks2');
 /** The stunt parts a course uses, lane first. */
 export const partsOf = (c) => [...new Set([...c.tiles].map(tilePart).filter(Boolean)), plankPart(c.plank)].filter(Boolean);
 
@@ -147,6 +157,9 @@ export const TRICK_STAGES = [
   { name: 'Mega leap', line: 'A huge hole', world: 1, tiles: 'gzg', plank: 'k', speed: 1, weather: 0 },
   { name: 'Net hop', line: 'Net, then net', world: 5, tiles: 'gq', plank: 'q', speed: 1, weather: 0 },
   { name: 'Net to board', line: 'Fly, land, skid', world: 4, tiles: 'gq', plank: 'j', speed: 1, weather: 0 },
+  { name: 'Cannon', line: 'Charge and fire', world: 6, tiles: 'gg', plank: 'c', speed: 1, weather: 0 },
+  { name: 'Rope swing', line: 'Swing and fly', world: 2, tiles: 'gg', plank: 'r', speed: 1, weather: 0 },
+  { name: 'Net cannon', line: 'Fly in, fire out', world: 5, tiles: 'gq', plank: 'c', speed: 1, weather: 0 },
 ];
 export const SPEEDS = ['Slow', 'Normal', 'Fast'];
 export const WEATHER = ['No wind', 'Wind behind', 'Wind ahead', 'Lights out'];

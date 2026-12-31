@@ -4,6 +4,7 @@ import { THREE, Builder, SHAPES, paint, paintInstanced } from './gfx.js';
 import { LOOP_R, LOOP_LENGTH, runPath, stopPoint } from './physics.js';
 import { makeTwistGear } from './twistgear.js';
 import { makeStuntGear, stuntNear } from './stuntgear.js';
+import { makeTrickGear, trickNear } from './trickgear.js';
 import { makeRng, hashString } from './rng.js';
 
 const LANE = 1.22;
@@ -47,7 +48,7 @@ export function gearLane(ledge, x, stripe) {
 /** Keeps scenery out of the way. */
 export function gearNear(ledge, x) {
   const near = (at, d) => at != null && Math.abs(x - at) < d;
-  return stuntNear(ledge, x) || near(ledge.elastic?.at, 0.5) || near(ledge.portal?.a, 0.6) || near(ledge.portal?.b, 0.6) || near(ledge.loop?.at, 2) || (ledge.crates && near(ledge.crates.at + 0.4, 0.8)) || near(ledge.barrel?.at, 0.8) || near(ledge.hay?.at, 0.8);
+  return stuntNear(ledge, x) || trickNear(ledge, x) || near(ledge.elastic?.at, 0.5) || near(ledge.portal?.a, 0.6) || near(ledge.portal?.b, 0.6) || near(ledge.loop?.at, 2) || (ledge.crates && near(ledge.crates.at + 0.4, 0.8)) || near(ledge.barrel?.at, 0.8) || near(ledge.hay?.at, 0.8);
 }
 
 const boxes = (n, material) => {
@@ -472,6 +473,7 @@ export function makeGear(ledge, group, b, y, biome) {
   if (ledge.chicks) all.chicks = chicks(ledge, y);
   Object.assign(all, makeTwistGear(ledge, b)); // the tide, the drawbridge, the gold cart and the slow-mo bubble
   Object.assign(all, makeStuntGear(ledge, b, y)); // a trampoline on the plank, the zipline
+  Object.assign(all, makeTrickGear(ledge, b, y)); // the cannon, the rope swing
   const list = Object.values(all);
   for (const g of list) group.add(...g.meshes);
   return {

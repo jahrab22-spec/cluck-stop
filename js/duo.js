@@ -441,7 +441,7 @@ export function makeDuo(g) {
       d.classList.toggle('down', held[k]);
       d.classList.toggle('away', out[k]);
       d.children[0].textContent = isKo ? (out[k] ? 'OUT' : 'IN') : stamp && out[k] ? 'OUT' : wins[k];
-      d.children[1].textContent = out[k] ? (koed(k) ? 'Out' : 'Away') : phase !== 'wait' ? (g.robot ? 'You' : far ? (k === me ? 'You' : n === 2 ? 'Them' : name(k)) : SIDES[k].name) : held[k] ? 'Ready!' : g.robot ? 'Hold to start' : mine(k) ? 'Hold' : n > 2 ? name(k) : 'Not ready';
+      d.children[1].textContent = out[k] ? (koed(k) ? (g.robot && !k ? 'You' : far ? (k === me ? 'You' : name(k)) : n > 2 ? name(k) : SIDES[k].name) : 'Away') : phase !== 'wait' ? (g.robot ? 'You' : far ? (k === me ? 'You' : n === 2 ? 'Them' : name(k)) : SIDES[k].name) : held[k] ? 'Ready!' : g.robot ? 'Hold to start' : mine(k) ? 'Hold' : n > 2 ? name(k) : 'Not ready';
       d.classList.toggle('them', !mine(k));
       let pips = d.querySelector('.pips');
       if (!pips) { pips = document.createElement('span'); pips.className = 'pips'; d.append(pips); }

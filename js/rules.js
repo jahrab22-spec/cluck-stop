@@ -177,6 +177,7 @@ export const POWERS = {
   lucky: { name: 'Lucky clover', line: 'Twice as many prizes', price: 20 },
   jet: { name: 'Jetpack', line: `Fly past the first ${START_JET} ledges`, price: 25 },
   fever: { name: 'Golden start', line: 'Begin in gold fever', price: 40 },
+  mystery: { name: 'Mystery egg', line: '3 golds hatch a power-up', price: 15 }, // powerups.js
 };
 
 /** Trick jumps after a perfect stop. They get sillier as the streak grows. */
@@ -193,17 +194,21 @@ export const GOALS = [
   { text: 'Stop on the gold tip twice in a row', of: 2, n: (r) => r.bestCombo, pay: 10 },
   { text: 'Dodge a fox bite', of: 1, n: (r) => r.dodges, pay: 15 },
   { text: 'Win a prize with a gold stop', of: 1, n: (r) => r.prizes, pay: 15 },
+  { text: 'Run through a power-up bubble', of: 1, n: (r) => r.pwGot ?? 0, pay: 10 },
   { text: 'Clear 7 ledges in one run', of: 7, n: (r) => r.cleared, pay: 15 },
   { text: 'Ride to a new world', of: 1, n: (r) => r.rides, pay: 20 },
   { text: 'Grab 6 corn on one ride', of: 6, n: (r) => r.corn, pay: 15 },
   { text: 'Slam onto a plank off a bouncy net', of: 1, n: (r) => r.slams, pay: 15 },
+  { text: 'Bounce off a bumper', of: 1, n: (r) => r.bumps ?? 0, pay: 15 },
   { text: 'Clear 4 ledges on Hard', of: 4, n: on('hard', (r) => r.cleared), pay: 20 },
   { text: 'Hold all three feathers', of: 1, n: (r) => r.winged, pay: 20 },
   { text: 'Get 3 golds in a row', of: 3, n: (r) => r.bestCombo, pay: 20 },
   { text: 'Make 15 jumps in Rush', was: 'Score 20 in Rush', of: 15, n: on('rush', (r) => r.score), pay: 20 },
   { text: 'Stop within 8 cm of the edge', of: 1, n: within(8), pay: 20 },
+  { text: 'Drop anchor right onto gold', of: 1, n: (r) => r.anchorGolds ?? 0, pay: 20 },
   { text: 'Dodge late, send the fox overboard', of: 1, n: (r) => r.overboards, pay: 25 },
   { text: 'Set off gold fever', of: 1, n: (r) => r.fevers, pay: 30 },
+  { text: 'Hatch a mystery egg', of: 1, n: (r) => r.hatched ?? 0, pay: 25 },
   { text: 'Dodge 2 bites in one run', of: 2, n: (r) => r.dodges, pay: 25 },
   { text: 'Snatch the fox’s bait', of: 1, n: (r) => r.baits, pay: 25 },
   { text: 'Win a golden egg on an edge dare', of: 1, n: (r) => r.eggs ?? 0, pay: 25 },
