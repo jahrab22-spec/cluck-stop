@@ -3,10 +3,19 @@
 // same ledge from the seed, so the run in between comes from physics.js. Computer birds send nothing: their goes are worked
 // out from the room's seed and the run botRun already decided, the same on every phone. A ghost is only drawn: it never
 // touches your ledge, your run, your score or the fox.
+//
+// A ghost moves as the full bird does: every jump, bounce, net throw, zipline, cannon shot, rope swing, skid, slam, totter,
+// fall and fox catch is filmed the same way as the spectator's feed (spectate.js filmAt), and drawn from the same poses.
+// Between goes it stands on its ledge, then hops on to the next one (a leap with a somersault off a gold), as the real
+// bird does; off to a ride it springs away, and comes gliding down onto the first ledge of the new world. It is drawn on
+// your ledge and the next one, so you see them jump across in front of you or come hopping in from behind.
 import { THREE } from './gfx.js';
-import { makeBird } from './birds.js';
-import { runPath, skidPath, ticksToReach, flightHeight, springHeight, CM_PER_UNIT, LOOP_R, TICKS_PER_MS } from './physics.js';
+import { makeBird, makeFox } from './birds.js';
+import { runPath, skidPath, ticksToReach, flightHeight, springHeight, CM_PER_UNIT, TICKS_PER_MS } from './physics.js';
 import { makeRng, hashString } from './rng.js';
+import { filmAt, poseOf, settleFor, placeBird } from './spectate.js';
+import { leapFor } from './rules.js';
+import { GAP, BACK } from './world.js';
 
 const TPS = 480; // ticks a second
 /** How a go ended. p: gold, s: on the plank, c: short (the fox), f: skidded off, h: held on over the edge. */
@@ -85,9 +94,43 @@ export function botGhost(plan, i, ledge, seed) {
 const ALPHA = 0.36; // see-through: your own bird and the plank are always clearer
 const SIZE = 0.82;
 const LANES = [-0.56, -0.76, -0.94]; // behind you, as the camera sees it, so a ghost is never in front of your bird
-const REST = 1.3, FADE = 0.45; // seconds a ghost stands where it stopped, then fades
+const WORLD = 10; // ledges in a world: a ride after each tenth (levels.js)
+const RISE = [0.5, -0.45, 0.25, -0.6, 0.7, 0, -0.3]; // each ledge's step up or down from the one before (main.js addNext)
+/** Seconds: a hop on to the next ledge, a leap off a gold, springing away to a ride, gliding down off one. */
+export const HOP = 0.6, LEAP = 0.86, LAUNCH = 0.8, GLIDE = 0.75;
+const CHOMP = 0.3;
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const clamp01 = (k) => Math.max(0, Math.min(1, k));
+const lerp = (a, b, k) => a + (b - a) * k;
 const damp = (a, b, r, dt) => a + (b - a) * (1 - Math.exp(-r * dt));
+/**
+ * After a go on ledge i that ended on the plank: still standing there (null), hopping on to the next ledge (k: 0 to 1 of
+ * the way), springing away to the ride after the last ledge of a world, away on it, or standing on the next ledge.
+ * t: seconds since it came to rest, settle: how long it stands first, d: how long the hop takes.
+ */
+export function afterGo(i, t, settle, d) {
+  if (!(t >= settle)) return null;
+  const u = t - settle;
+  if ((i + 1) % WORLD === 0) return u < LAUNCH ? { kind: 'launch', k: u / LAUNCH } : { kind: 'away' };
+  return u < d ? { kind: 'hop', k: u / d } : { kind: 'stand' };
+}
+/**
+ * The same for a computer bird, whose next ledge begins at T on the room's clock (its plan): the hop is fitted in before
+ * that, and after a ride it glides down onto the new ledge just as T comes. vt: the room's clock, rest: when it stopped.
+ */
+export function botAfter(i, vt, rest, T, settle) {
+  if (!(vt >= rest) || T == null) return null;
+  if ((i + 1) % WORLD === 0) {
+    const go = rest + Math.min(0.5, settle);
+    if (vt < go) return null;
+    if (vt >= T) return { kind: 'stand' };
+    if (vt >= T - GLIDE) return { kind: 'glide', k: (vt - (T - GLIDE)) / GLIDE };
+    return vt < go + LAUNCH ? { kind: 'launch', k: (vt - go) / LAUNCH } : { kind: 'away' };
+  }
+  const start = Math.max(rest + 0.15, Math.min(rest + settle, T - HOP));
+  if (vt < start) return null;
+  return vt < start + HOP ? { kind: 'hop', k: (vt - start) / HOP } : { kind: 'stand' };
+}
 
 function nameTag(name, color) {
   const c = document.createElement('canvas');
@@ -127,6 +170,21 @@ function ghostModel(id, name, color) {
   return { bird, mats, tag, id, name, alpha: 0, x: 0, y: 0, ox: 0, oy: 0, shown: false };
 }
 
+/** The fox, see-through, for the moment it gets one of them. One is enough: it is only ever on screen for a second. */
+function ghostFox() {
+  const fox = makeFox(), mats = [], seen = new Map();
+  fox.root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = o.receiveShadow = false;
+    o.renderOrder = 5;
+    o.material = seen.get(o.material) ?? seen.set(o.material, o.material.clone()).get(o.material);
+  });
+  for (const m of seen.values()) { m.userData.base = m.transparent ? m.opacity : 1; Object.assign(m, { transparent: true, depthWrite: false }); mats.push(m); }
+  fox.root.scale.multiplyScalar(SIZE);
+  fox.root.visible = false;
+  return { fox, mats };
+}
+
 /**
  * The ghosts on this phone. start: a new game. hear: a go from another phone (k: whose). frame: draw them, every frame
  * of your run. ledgeOf(i): a fresh copy of ledge i, never the one you are playing on.
@@ -135,40 +193,136 @@ export function makeGhosts({ scene, ledgeOf }) {
   let game = null; // { n, me, names, colors, birds, bots, plans, seed }
   const live = []; // people: their latest go, { i, seq, from, t0, n, end, how, cm, go, cancel }
   const past = []; // people: their last few goes, oldest first (the same objects as live), for watching a moment behind live (spectate.js)
-  const presses = new Map(); // computer birds: when they press on a ledge, for the spectator's feed
   const keep = (k) => { (past[k] ??= []).push(live[k]); if (past[k].length > 8) past[k].shift(); };
-  const botGo = []; // computer birds: their go on the ledge you are on
+  const bots = new Map(); // computer birds: their go on a ledge, worked out once (a go's run is a few thousand ticks)
+  const leaps = new Map(); // how far on a gold lands you on ledge i (rules.js leapFor)
   const models = [];
+  let foxM = null;
   const ledges = new Map();
   const log = []; // for tests: every time a ghost came to rest in view
-  const ledge = (i) => { if (!ledges.has(i)) { ledges.set(i, ledgeOf(i)); if (ledges.size > 6) ledges.delete(ledges.keys().next().value); } return ledges.get(i); };
+  const ledge = (i) => { if (!ledges.has(i)) { ledges.set(i, ledgeOf(i)); if (ledges.size > 8) ledges.delete(ledges.keys().next().value); } return ledges.get(i); };
+  const leapOf = (i) => { if (!leaps.has(i)) { leaps.set(i, leapFor(ledge(i))); if (leaps.size > 8) leaps.delete(leaps.keys().next().value); } return leaps.get(i); };
   const fresh = (a, b) => a.i > b.i || (a.i === b.i && a.seq > b.seq); // a is a newer go than b
-  function hide() { for (const m of models) if (m) { m.shown = false; m.alpha = 0; m.bird.root.visible = false; m.tag.visible = false; } }
+  function hide() {
+    for (const m of models) if (m) { m.shown = false; m.alpha = 0; m.bird.root.visible = false; m.tag.visible = false; }
+    if (foxM) foxM.fox.root.visible = false;
+  }
+  function drop(m) { m.bird.dispose(); m.tag.removeFromParent(); m.tag.material.map.dispose(); m.tag.material.dispose(); for (const q of m.mats) q.dispose(); }
   function dispose() {
-    for (const m of models.splice(0)) if (m) { m.bird.dispose(); m.tag.removeFromParent(); m.tag.material.map.dispose(); m.tag.material.dispose(); for (const q of m.mats) q.dispose(); }
+    for (const m of models.splice(0)) if (m) drop(m);
+    if (foxM) { foxM.fox.root.removeFromParent(); foxM.fox.root.traverse((o) => o.geometry?.dispose()); for (const q of foxM.mats) q.dispose(); foxM = null; }
   }
   function model(k) {
     const want = game.birds[k] ?? 'hen', name = game.names[k] ?? '';
-    if (models[k] && (models[k].id !== want || models[k].name !== name)) { const m = models[k]; m.bird.dispose(); m.tag.removeFromParent(); m.tag.material.map.dispose(); m.tag.material.dispose(); for (const q of m.mats) q.dispose(); models[k] = null; }
+    if (models[k] && (models[k].id !== want || models[k].name !== name)) { drop(models[k]); models[k] = null; }
     if (!models[k]) { const m = models[k] = ghostModel(want, name, game.colors[k]); scene.add(m.bird.root, m.tag); m.bird.root.visible = m.tag.visible = false; }
     return models[k];
   }
+  /** A computer bird's go on ledge i (botGhost), once per ledge; one it hasn't been dealt yet is asked again as it is. */
+  function botG(k, i) {
+    const plan = game.plans[k];
+    if (!plan) return null;
+    const key = i < plan.ledges.length ? `${k}/${i}` : `${k}/${i}/${plan.ledges.length}/${plan.out ? 1 : 0}`;
+    if (!bots.has(key)) { bots.set(key, botGhost(plan, i, ledge(i), game.seed)); if (bots.size > 48) bots.delete(bots.keys().next().value); }
+    return bots.get(key);
+  }
+  const built = (q) => (q.go ??= q.n == null ? makeGo(ledge(q.i), q.from) : letGoAt(makeGo(ledge(q.i), q.from), q.n, q.end, q.how, q.cm));
   /** The go to show for bird k on ledge i, and how far into it they are (ticks), or null. */
   function goOf(k, v) {
-    if (game.bots.has(k)) {
-      const b = botGo[k], plan = game.plans[k], dealt = plan ? plan.ledges.length + (plan.out ? 1 : 0) : 0; // the host deals its ledges as it goes
-      if (!b || b.i !== v.i || (!b.g && b.dealt !== dealt)) botGo[k] = { i: v.i, dealt, g: plan ? botGhost(plan, v.i, ledge(v.i), game.seed) : null };
-      const g = botGo[k].g;
-      return g && { go: g.go, e: (v.vt - g.at) * TPS, key: `b${v.i}` };
-    }
+    if (game.bots.has(k)) { const g = botG(k, v.i); return g && { go: g.go, e: (v.vt - g.at) * TPS, key: `b${v.i}` }; }
     const q = live[k];
     if (!q || q.i !== v.i) return null;
-    q.go ??= q.n == null ? makeGo(ledge(q.i), q.from) : letGoAt(makeGo(ledge(q.i), q.from), q.n, q.end, q.how, q.cm);
-    return { go: q.go, e: (v.now - q.t0) * TICKS_PER_MS, cancel: q.cancel, key: `${q.i}.${q.seq}` };
+    return { go: built(q), e: (v.now - q.t0) * TICKS_PER_MS, cancel: q.cancel, key: `${q.i}.${q.seq}` };
+  }
+  /** Where the edge of ledge j is now: yours as it moves, the next one's as drawn, or where it starts. */
+  const edgeOf = (v, j) => (j === v.i ? v.edge : j === v.i + 1 && v.next ? v.next.ledge.edge : ledge(j).edge0);
+  /**
+   * What bird k is doing now, wherever it is: { kind: 'go', j, film, how, key } on ledge j, 'stand' at s on ledge j,
+   * 'hop' from ledge j to the next (k of the way, gold: a leap, s0: where it stood, far: where it lands), 'launch' off j to a
+   * ride, 'glide' down onto ledge j off one, 'away' on a ride. null: nothing to show.
+   */
+  function stateOf(k, v) {
+    if (game.bots.has(k)) {
+      const plan = game.plans[k];
+      if (!plan) return null;
+      let j = 0;
+      while (j < plan.ledges.length && plan.ledges[j].t <= v.vt) j++;
+      const on = (i) => {
+        const g = botG(k, i);
+        if (!g) return { kind: 'stand', j: i, s: 0 };
+        const f = filmAt(g.go, (v.vt - g.at) * TPS, edgeOf(v, i)), film = { kind: 'go', j: i, film: f, how: g.how, key: `b${i}` };
+        if (f.phase !== 'rest' || (g.how !== 'p' && g.how !== 's')) return film;
+        const a = botAfter(i, v.vt, v.vt - f.since, plan.ledges[i]?.t, settleFor(g.how, g.cm));
+        return a ? then(a, i, f.s, false) : film;
+      };
+      if (j > 0) { const was = on(j - 1); if (was.kind !== 'stand' || was.j !== j) return was; } // still hopping over
+      return on(j);
+    }
+    const q = live[k];
+    if (!q) return { kind: 'stand', j: 0, s: 0 }; // lined up at the start
+    if (q.cancel) return { kind: 'stand', j: q.i, s: q.from }; // a tap or a bonk: back where it started
+    const f = filmAt(built(q), (v.now - q.t0) * TICKS_PER_MS, edgeOf(v, q.i)), how = q.go.how;
+    if (f.phase === 'rest' && (how === 'p' || how === 's')) {
+      const a = afterGo(q.i, f.since, settleFor(how, q.cm), how === 'p' ? LEAP : HOP);
+      if (a) return then(a, q.i, f.s, how === 'p');
+    }
+    if (v.retry && !v.out[k] && (f.phase === 'fall' || f.phase === 'caught') && f.since > 1.4) return { kind: 'stand', j: q.i, s: q.from, back: true }; // a Rush race: a miss, and another go
+    return { kind: 'go', j: q.i, film: f, how, key: `${q.i}.${q.seq}` };
+  }
+  function then(a, i, s0, gold) {
+    if (a.kind === 'stand') return { kind: 'stand', j: i + 1, s: gold ? leapOf(i + 1) : 0 };
+    if (a.kind === 'glide') return { kind: 'glide', j: i + 1, k: a.k };
+    return { ...a, j: i, s0, gold, far: a.kind === 'hop' && gold ? leapOf(i + 1) : 0 };
+  }
+  /** Ledge j as it is drawn on your screen: yours, or the next one if it is right there (not a world away). */
+  const drawn = (v, j) => (j === v.i ? v.cur : j === v.i + 1 && v.next && (v.i + 1) % WORLD !== 0 ? v.next : null);
+  const toes = (c, s) => ({ x: c.x + s - 0.2 * SIZE, y: c.y + c.height(s), rz: 0 });
+  /** Where to draw a state, how it looks, and how see-through: { x, y, rz, pose, speed, alpha } or null. */
+  function place(k, st, v) {
+    if (!st || st.kind === 'away') return null;
+    const fog = (c, s) => (c === v.cur ? v.fogged : c.fogged && !!c.ledge.fog) && s > c.ledge.cliff - 0.8; // fog keeps the plank to itself until you let go
+    if (st.kind === 'go') {
+      const c = drawn(v, st.j), f = st.film;
+      if (!c || f.phase === 'wait' && f.since > 30) return null;
+      const p = placeBird(f, c, SIZE);
+      let alpha = f.hide ? 0 : f.phase === 'fall' ? ALPHA * (1 - smooth(f.since / 0.8)) : f.phase === 'caught' ? ALPHA * (1 - smooth((f.since - 0.5) / 0.45)) : ALPHA;
+      if (v.out[k] && !['run', 'skid', 'fall', 'caught', 'midair', 'totter'].includes(f.phase)) alpha = Math.min(alpha, ALPHA * (1 - smooth(f.since / 0.4)));
+      if (fog(c, f.s)) alpha = 0;
+      return { ...p, pose: poseOf(f, st.how), speed: f.v, alpha, c };
+    }
+    if (st.kind === 'stand') {
+      const c = drawn(v, st.j);
+      return c && !v.out[k] ? { ...toes(c, st.s), pose: 'idle', speed: 0, alpha: ALPHA, c } : null;
+    }
+    if (st.kind === 'hop') {
+      const c0 = drawn(v, st.j), c1 = drawn(v, st.j + 1), k01 = st.k;
+      if (!c0 && !c1) return null;
+      const p0 = c0 ? toes(c0, st.s0) : { x: c1.x - GAP + BACK - 0.4 - 0.2 * SIZE, y: c1.y - RISE[(st.j + 1) % RISE.length] }; // in from the ledge behind yours
+      const p1 = c1 ? toes(c1, st.far) : { x: c0.x + c0.end + (c0.ledge.slide?.amp ?? 0) + GAP - BACK + st.far - 0.2 * SIZE, y: c0.y + RISE[(st.j + 1) % RISE.length] }; // on past yours
+      const h = st.gold ? 3.2 : 1.9;
+      return {
+        x: lerp(p0.x, p1.x, k01), y: lerp(p0.y, p1.y, k01) + Math.sin(k01 * Math.PI) * h,
+        rz: st.gold ? -Math.PI * 2 * smooth(clamp01((k01 - 0.15) / 0.7)) : (0.5 - k01) * 0.5,
+        pose: 'air', speed: 0, alpha: ALPHA * (c1 ? 1 : 1 - smooth((k01 - 0.35) / 0.5)) * (c0 ? 1 : smooth(k01 / 0.3)), c: c1 ?? c0,
+      };
+    }
+    if (st.kind === 'launch') { // up and away, to the ride
+      const c = drawn(v, st.j);
+      if (!c) return null;
+      const p = toes(c, st.s0), q = st.k;
+      return { x: p.x + 7 * q, y: p.y + Math.sin(q * Math.PI * 0.6) * 4.5, rz: -q * 3, pose: 'air', speed: 0, alpha: ALPHA * (1 - smooth((q - 0.3) / 0.7)), c };
+    }
+    if (st.kind === 'glide') { // down off the ride, onto the first ledge of the new world
+      const c = drawn(v, st.j);
+      if (!c) return null;
+      const p = toes(c, 0), q = smooth(st.k);
+      return { x: lerp(p.x - 4.5, p.x, q), y: lerp(p.y + 6, p.y, q) + Math.sin(q * Math.PI) * 0.8, rz: (1 - q) * 0.4, pose: 'air', speed: 0, alpha: ALPHA * smooth(st.k / 0.35), c };
+    }
+    return null;
   }
   return {
     log,
-    start(g) { game = g; live.length = past.length = botGo.length = log.length = 0; presses.clear(); ledges.clear(); hide(); },
+    start(g) { game = g; live.length = past.length = log.length = 0; bots.clear(); leaps.clear(); ledges.clear(); hide(); },
     stop() { game = null; hide(); },
     dispose,
     hide,
@@ -185,18 +339,12 @@ export function makeGhosts({ scene, ledgeOf }) {
       if (game.bots.has(k)) return goOf(k, v);
       const q = (past[k] ?? []).filter((p) => p.i === v.i && p.t0 <= v.now).at(-1);
       if (!q) return null;
-      q.go ??= q.n == null ? makeGo(ledge(q.i), q.from) : letGoAt(makeGo(ledge(q.i), q.from), q.n, q.end, q.how, q.cm);
-      return { go: q.go, e: (v.now - q.t0) * TICKS_PER_MS, cancel: q.cancel && q.cancel <= v.now ? q.cancel : 0, key: `${q.i}.${q.seq}` };
+      return { go: built(q), e: (v.now - q.t0) * TICKS_PER_MS, cancel: q.cancel && q.cancel <= v.now ? q.cancel : 0, key: `${q.i}.${q.seq}` };
     },
     /** Seconds from v.now (or v.vt) until bird k presses on ledge i, if that is known yet (negative: it already has). */
     pressIn(k, i, v) {
       if (!game || k === game.me) return null;
-      if (game.bots.has(k)) { // worked out once per ledge dealt: a go's run is a few thousand ticks
-        const plan = game.plans[k], key = `${k}/${i}/${plan?.ledges.length}/${plan?.out ? 1 : 0}`;
-        if (!presses.has(key)) { presses.set(key, plan ? botGhost(plan, i, ledge(i), game.seed)?.at ?? null : null); if (presses.size > 24) presses.delete(presses.keys().next().value); }
-        const at = presses.get(key);
-        return at == null ? null : at - v.vt;
-      }
+      if (game.bots.has(k)) { const at = botG(k, i)?.at; return at == null ? null : at - v.vt; }
       const q = (past[k] ?? []).find((p) => p.i === i);
       return q ? (q.t0 - v.now) / 1000 : null;
     },
@@ -232,57 +380,54 @@ export function makeGhosts({ scene, ledgeOf }) {
       return true;
     },
     /**
-     * Every frame of your run. v: { i: your ledge, cur: it as drawn, now: ms, vt: the room's clock for computer birds,
-     * edge: where your edge is now, fogged, dark (0..1), out: who is out, time, dt }.
+     * Every frame of your run. v: { i: your ledge, cur: it as drawn, next: the next one as drawn (or null), now: ms,
+     * vt: the room's clock for computer birds, edge: where your edge is now, fogged, dark (0..1), out: who is out,
+     * retry: a miss is another go (a Rush race), time, dt }.
      */
     frame(v) {
       if (!game) { hide(); return 0; }
-      let shown = 0, j = 0;
+      let shown = 0, j = 0, chomp = null;
       for (let k = 0; k < game.n; k++) {
         if (k === game.me) continue;
-        const lane = LANES[Math.min(LANES.length - 1, j++)], got = goOf(k, v);
-        if (!got && !models[k]) continue;
-        const m = model(k);
-        let want = 0, at = null;
-        if (got) {
-          at = goAt(got.go, got.e, v.edge);
-          const how = got.go.how;
-          want = at.phase === 'wait' ? (at.since < 0.6 ? ALPHA : 0)
-            : at.phase === 'rest' ? ALPHA * (1 - smooth((at.since - (how === 'c' ? 0.35 : REST)) / FADE))
-              : at.phase === 'fall' ? ALPHA * (1 - smooth(at.since / 0.8)) : ALPHA;
-          if (got.cancel) want *= 1 - smooth((v.now - got.cancel) / 300);
-          if (v.out[k] && at.phase !== 'run' && at.phase !== 'skid') want = Math.min(want, ALPHA * (1 - smooth(at.since / 0.4)));
-          if (v.fogged && at.s > got.go.ledge.cliff - 0.8) want = 0; // fog keeps the plank to itself until you let go
-          want *= 1 - v.dark; // lights out: you only see what is around you
-          if (at.phase === 'rest' && m.rested !== got.key && want > 0.05) { m.rested = got.key; log.push({ k, i: v.i, how, cm: +((v.edge - at.s) * CM_PER_UNIT).toFixed(3), s: at.s }); }
-        }
+        const lane = LANES[Math.min(LANES.length - 1, j++)], st = stateOf(k, v), at = place(k, st, v);
+        if (!at && !models[k]) continue;
+        const m = model(k), want = at ? at.alpha * (1 - v.dark) : 0; // lights out: you only see what is around you
+        m.kind = st?.kind ?? ''; m.air = st?.film?.air ?? ''; m.phase = st?.film?.phase ?? ''; m.k = st?.k ?? null; m.h = st?.film?.h ?? 0; m.j = st?.j ?? null;
+        if (st?.kind === 'go' && st.film.phase === 'rest' && m.rested !== st.key && want > 0.05) { m.rested = st.key; log.push({ k, i: st.j, how: st.how, cm: +((edgeOf(v, st.j) - st.film.s) * CM_PER_UNIT).toFixed(3), s: st.film.s }); }
         m.alpha = want > m.alpha ? damp(m.alpha, want, 9, v.dt) : want; // fades in, but goes as soon as it should
         if (m.alpha < 0.01 || !at) { m.bird.root.visible = m.tag.visible = false; m.shown = false; continue; }
-        // Where: the same toes-at-s as your own bird. Falling: on over the edge and down.
-        const L = got.go.ledge, c = v.cur, loop = at.arc > 0 && L.loop, a = loop ? at.arc / LOOP_R : 0;
-        let x = c.x + at.s - 0.2 * SIZE, y = c.y + c.height(at.s) + at.h;
-        if (loop) { x = c.x + L.loop.at + LOOP_R * Math.sin(a) - 0.2 * SIZE * Math.cos(a); y = c.y + LOOP_R * (1 - Math.cos(a)); }
-        if (at.phase === 'fall') { const t = Math.min(at.since, 1); x += t * 1.6; y -= 12 * t * t; }
+        const falling = st.kind === 'go' && (st.film.phase === 'fall' || st.film.phase === 'midair');
         if (!m.shown) { m.ox = m.oy = 0; m.jolt = false; } // it fades in where it is
-        else if (m.jolt) { m.ox = m.x - x; m.oy = m.y - y; m.jolt = false; }
+        else if (m.jolt || (!falling && Math.hypot(m.x - m.ox - at.x, m.y - m.oy - at.y) > Math.max(1.2, 30 * v.dt))) { m.ox = m.x - at.x; m.oy = m.y - at.y; m.jolt = false; } // a new word moved it: ease there, never jump
         const e = Math.exp(-8 * v.dt);
         m.ox *= e; m.oy *= e;
-        m.x = x + m.ox; m.y = y + m.oy; m.shown = true;
+        m.x = at.x + m.ox; m.y = at.y + m.oy; m.shown = true;
         const b = m.bird;
         b.root.visible = m.tag.visible = true;
         b.root.position.set(m.x, m.y, lane);
-        b.root.rotation.set(0, 0, loop ? a : at.phase === 'fall' ? -Math.min(1.2, at.since * 3) : 0);
-        b.update(v.dt, v.time, at.phase === 'run' ? (at.h > 0.05 ? 'air' : 'run') : at.phase === 'skid' ? 'skid' : at.phase === 'fall' || (at.phase === 'rest' && got.go.how === 'c') ? 'panic' : at.phase === 'rest' && got.go.how === 'p' ? 'cheer' : 'idle', at.v);
+        b.root.rotation.set(0, 0, at.rz);
+        b.update(v.dt, v.time, at.pose, at.speed);
         for (const q of m.mats) q.opacity = q.userData.base * m.alpha;
         m.tag.material.opacity = Math.min(1, m.alpha * 2.2);
-        m.tag.position.set(m.x + 0.25, m.y + 1.85 + j * 0.2, lane); // above your own bird's head, so it can't hide the name
+        m.tag.position.set(m.x + 0.25, Math.max(m.y, at.c.y) + 1.85 + j * 0.2, lane); // above your own bird's head, so it can't hide the name
+        if (st.kind === 'go' && st.film.phase === 'caught' && !chomp) chomp = { f: st.film, c: at.c, lane, alpha: m.alpha };
         shown++;
       }
+      // The fox that got one of them: a pounce from behind, then pleased with itself, as see-through as they are.
+      if (chomp) {
+        foxM ??= (() => { const q = ghostFox(); scene.add(q.fox.root); return q; })();
+        const { f, c, lane, alpha } = chomp, t = f.since, r = foxM.fox.root, k = clamp01(t / CHOMP), s = lerp(f.s - 2.2, f.s - 0.4, smooth(k));
+        r.visible = true;
+        r.position.set(c.x + s - 0.35, c.y + c.height(Math.max(BACK, s)) + Math.sin(k * Math.PI) * 0.9, lane - 0.05);
+        r.rotation.set(0, 0, 0);
+        foxM.fox.update(v.dt, v.time, t < CHOMP ? 'leap' : 'smug', 6);
+        for (const q of foxM.mats) q.opacity = q.userData.base * alpha;
+      } else if (foxM) foxM.fox.root.visible = false;
       return shown;
     },
     /** Bird k's ghost, if it is in view now (for a reaction over its head). */
     rootOf: (k) => (models[k]?.shown ? models[k].bird.root : null),
     /** For tests: what each ghost is doing now. */
-    peek() { return models.map((m, k) => (m ? { k, shown: m.shown, alpha: m.alpha, x: m.x, live: live[k] ? { i: live[k].i, seq: live[k].seq, n: live[k].n, how: live[k].how, cm: live[k].cm } : null } : null)); },
+    peek() { return models.map((m, k) => (m ? { k, shown: m.shown, alpha: m.alpha, x: m.x, y: m.y, kind: m.kind, air: m.air, phase: m.phase, p: m.k, j: m.j, h: +(m.h ?? 0).toFixed(2), scale: +m.bird.root.scale.y.toFixed(3), live: live[k] ? { i: live[k].i, seq: live[k].seq, n: live[k].n, how: live[k].how, cm: live[k].cm } : null } : null)); },
   };
 }

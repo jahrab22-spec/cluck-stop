@@ -86,8 +86,20 @@ h1 b::after{content:"";grid-area:1/1;width:84%;aspect-ratio:1;background:var(--r
 h1 i{grid-area:1/1;z-index:1;font-style:normal;font-weight:400;color:#fff;font-size:min(11vw,45px)}
 #dare{margin-top:14px;padding:8px 18px;border-radius:14px;background:var(--ink);color:#fff;text-align:center}
 #dare:empty{display:none}
-#hint{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:21px;color:#fff;text-shadow:var(--line)}
-#hint svg{width:46px;height:56px;animation:press 1.7s infinite}
+#hint{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:7px;width:100%;max-width:430px;font-size:21px;color:#fff;text-shadow:var(--line)}
+#hint p{margin:0;text-align:center}
+#how{display:flex;gap:9px;width:100%;margin:0;padding:0 2px;list-style:none}
+#how li{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;padding:6px 3px 7px;border:3px solid var(--ink);border-radius:16px;background:rgb(255 255 255/.93);box-shadow:0 4px 0 var(--ink);color:var(--ink);text-shadow:none;animation:howstep 3.6s infinite}
+#how li:nth-child(2){animation-delay:-2.4s}#how li:nth-child(3){animation-delay:-1.2s}
+#how li::before{content:attr(data-n);position:absolute;left:-7px;top:-9px;width:22px;height:22px;border-radius:50%;background:var(--ink);color:#fff;font:400 13px/22px "Titan One",sans-serif;text-align:center}
+#how svg{width:44px;height:36px}#how li:first-child svg{animation:press 1.2s infinite}
+#how b{font:400 18px/1.05 "Titan One",sans-serif;margin-top:2px}#how span{font:700 14px/1.1 "Baloo 2",system-ui,sans-serif}
+@keyframes howstep{0%,28%{background:#fff3b0;transform:translateY(-3px)}34%,100%{background:rgb(255 255 255/.93);transform:none}}
+#how-line{font-size:16px;line-height:1.22}#how-line b{color:var(--corn)}
+#how-short{display:none}#b-how{display:none;pointer-events:auto;min-height:0;padding:3px 13px 4px;border:2.5px solid var(--ink);border-radius:13px;background:#fff;color:var(--ink);font:700 14px/1.2 "Baloo 2",system-ui,sans-serif;box-shadow:0 3px 0 var(--ink);text-shadow:none}
+#home>*{flex-shrink:0}
+@media (max-height:700px){#home.teach #goal{display:none}#home.teach h1 span{font-size:52px}#home.teach h1 b{width:92px;margin-top:-6px}#home.teach h1 i{font-size:28px}#home.teach #dare{margin-top:8px;padding:5px 14px;font-size:15px}}
+#hint.brief #how,#hint.brief #how-line{display:none}#hint.brief #how-short{display:block}#hint.brief #b-how,#hint.open #b-how{display:block}
 #goal{margin-top:16px;padding:6px 16px 7px;border-radius:14px;background:rgb(42 26 58/.82);color:#fff;font-size:16px;text-align:center}
 #goal:empty{display:none}#goal b{color:var(--corn)}
 #modes{pointer-events:auto;display:flex;margin-top:16px;width:100%;max-width:430px;background:#fff;border:3px solid var(--ink);border-radius:20px;box-shadow:0 6px 0 var(--ink);overflow:hidden}
@@ -196,6 +208,7 @@ h1 i{grid-area:1/1;z-index:1;font-style:normal;font-weight:400;color:#fff;font-s
 #m-tiles.plank{grid-template-columns:repeat(4,1fr)}@media (max-width:375px){#m-tiles .tile{font-size:12px;letter-spacing:-.5px}}#m-tiles.tricks{grid-template-columns:repeat(3,1fr)}
 .tile.stunt{position:relative;border-color:#b3780a;box-shadow:inset 0 0 0 2px var(--corn)}.tile.stunt::after{content:"★";position:absolute;right:2px;top:0;font-size:11px;line-height:1;color:#e0a100}
 #m-tiles .trick{border:3px solid var(--ink);border-radius:12px;background:linear-gradient(#fff 70%,var(--c) 0);padding:3px 3px 11px;min-height:52px;line-height:1.02;display:grid;align-content:center;gap:2px}#m-tiles .trick b{font-size:14.5px}#m-tiles .trick small{font-size:12px;opacity:.75}#m-tiles .trick:active{transform:scale(.96)}
+@media (max-height:700px){#m-tiles.tricks{grid-template-columns:repeat(4,1fr);gap:4px}#m-tiles .trick{padding:2px 2px 10px;min-height:48px}#m-tiles .trick b{font-size:12.5px;letter-spacing:-.3px}#m-tiles .trick small{font-size:10.5px}} /* a short phone: fourteen trick stages in four rows */
 #m-tabs{display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:5px}#m-tabs button{border:3px solid var(--ink);border-radius:11px;background:#eef3fb;padding:3px 2px 4px;line-height:1.05;min-height:42px;min-width:0}#m-tabs b{display:block;font-size:14px;white-space:nowrap}#m-tabs small{display:block;font-size:11.5px;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#m-tabs button.on{background:var(--corn)}#m-tabs .star:not(.on){background:#fff6d6}
 #m-teach{position:absolute;left:12px;right:12px;bottom:calc(100% + 12px);margin:0;background:#fff;border:3px solid var(--ink);border-radius:16px;box-shadow:0 4px 0 var(--ink);padding:8px 12px 9px;font-size:15px;line-height:1.2;animation:teachin .25s ease-out}#m-teach b{display:block;font:400 18px/1.1 "Titan One",sans-serif;margin-bottom:2px}#m-teach::after{content:"";position:absolute;left:50%;top:100%;margin-left:-9px;border:9px solid transparent;border-top-color:var(--ink)}#m-teach[hidden]{display:none}@keyframes teachin{from{transform:translateY(8px);opacity:0}}
 #m-opts{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}#m-opts button{border:3px solid var(--ink);border-radius:11px;padding:4px 2px 5px;line-height:1.05;background:#eef3fb}#m-opts small{display:block;font-size:12px;opacity:.7}#m-opts b{font-size:14px}
@@ -238,8 +251,8 @@ body[data-play=duo] #banner small{color:#fff}
 @media (max-width:380px){#home nav{gap:6px}#home nav .btn{gap:6px;padding-inline:5px}#home nav .btn:not(.icon){font-size:16px}#home nav .btn:not(.icon) svg{width:21px;height:21px}#home nav .btn.icon{width:48px}}
 @media (max-height:760px){h1 span{font-size:min(17vw,66px)}h1 b{width:min(30vw,112px)}h1 i{font-size:min(9vw,34px)}#goal{margin-top:10px}}
 @media (max-height:720px){#hud{top:calc(var(--top) + 10px)}#left{top:calc(var(--top) + 13px)}#score{font-size:54px}#under{height:20px;margin-top:6px;font-size:15px}#trip{height:10px;margin-top:3px;gap:4px}#trip i{width:7px;height:7px}#trip i:last-child{width:11px;height:11px;border-radius:3px}#feathers svg{width:26px;height:26px}#purse{font-size:23px}#purse svg{width:24px;height:24px}#clock{font-size:33px}}
-@media (max-height:640px){#hint{font-size:18px}#hint svg{width:34px;height:42px}#modes{margin-top:10px}#mode-line{margin-top:9px;font-size:15px}#home{padding-top:calc(var(--top) + 14px)}h1 span{font-size:58px}h1 b{width:104px}h1 i{font-size:31px}#o-nums .num{font-size:60px}#o-pic{max-width:120px}.card{padding:14px}}
-@media (prefers-reduced-motion:reduce){h1,.card,#hint svg,#o-next .bar i,body.fever::after,#clock.low,#coach.tap svg,#feathers.full svg{animation:none}}
+@media (max-height:640px){#hint{font-size:18px;gap:5px}#how li{padding:4px 3px 5px}#how svg{width:36px;height:29px}#how b{font-size:16px}#how span{font-size:13px}#how-line{font-size:14px}#modes{margin-top:10px}#mode-line{margin-top:9px;font-size:15px}#home{padding-top:calc(var(--top) + 14px)}h1 span{font-size:58px}h1 b{width:104px}h1 i{font-size:31px}#o-nums .num{font-size:60px}#o-pic{max-width:120px}.card{padding:14px}}
+@media (prefers-reduced-motion:reduce){h1,.card,#how li,#how svg,#o-next .bar i,body.fever::after,#clock.low,#coach.tap svg,#feathers.full svg{animation:none}}
 
 /* Rush: time flying onto the clock, the fuse, and the frozen clock */
 #timer{position:relative;display:flex;align-items:center;gap:8px}#timer:has(#clock:empty){display:none}
@@ -468,36 +481,35 @@ body.spectating #score,body.spectating #under,body.spectating #trip,body.spectat
 #pack em{font-style:normal;font-size:12px}
 /* Big text (Android's font size setting or page zoom): the hints wrap inside the screen instead of running off it, and a
    card taller than the screen scrolls, so its top is never cut off. */
-#coach{max-width:calc(100vw - 14px);flex-wrap:wrap;justify-content:center;row-gap:4px;font-size:min(20px,5.3vw)}
+#coach{width:max-content;max-width:calc(100vw - 14px);flex-wrap:wrap;justify-content:center;row-gap:4px;font-size:min(20px,5.3vw)}
 #coach svg{flex:none}
 #coach b{white-space:normal;text-align:center;max-width:calc(100vw - 70px)}
 #talk-hint,#reacts .rx-hint{white-space:normal;max-width:min(230px,calc(100vw - 100px));text-align:center}
 #over .card{max-height:100%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}
 #o-nums .num{font-size:clamp(54px,19vw,82px)}
 
-/* Your pocket (bag.js): the shop's power-ups, a button each, fired when you tap. A column up from the bottom corner, where
-   the thumb already is while you hold to run: the first one you carry sits lowest. Right-handed by default; the shop's
-   "Pocket on the left" puts it in the other corner (body.lefty). Clear of the bird, the fox and the plank, and the coach
-   and toasts go narrower to make room. Taps here never reach the game: they are not a run, and a finger already holding
-   to run keeps running. */
-#bag{position:fixed;right:max(6px,env(safe-area-inset-right,0px));bottom:calc(var(--bot) + 12px);max-height:50vh;scroll-snap-type:y mandatory;scroll-padding:9px 0 7px;display:none;flex-direction:column-reverse;gap:9px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:9px 7px 7px 9px;z-index:3;touch-action:pan-y}#bag::-webkit-scrollbar{display:none}
-body.lefty #bag{right:auto;left:max(6px,env(safe-area-inset-left,0px))}
+/* Your pocket (bag.js): the shop's power-ups, a slim rail of round buttons high on the outside edge, just under the
+   feathers (right-handed) or the chips (body.lefty, the shop's "Pocket on the left"). Not in the bottom corner: that is
+   where a thumb comes down to run, and run presses kept landing on buttons. The rail stops above the middle of the
+   screen, and main.js (bagTouch) fires a button only on a quick tap: a touch that stays down is a run press and goes to
+   the game, as does a touch hard on the heels of a tap on the game. main.js sets --bag-top and the height. */
+#bag{position:fixed;right:max(4px,env(safe-area-inset-right,0px));top:var(--bag-top,calc(var(--top) + 130px));max-height:40vh;scroll-snap-type:y mandatory;scroll-padding:8px 0;display:none;flex-direction:column;gap:9px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:8px 6px 8px 8px;z-index:3;touch-action:none}#bag::-webkit-scrollbar{display:none}
+body.lefty #bag{right:auto;left:max(4px,env(safe-area-inset-left,0px));padding:8px 8px 8px 6px}
 body[data-screen=play].bagged #bag{display:flex}
 body.paused #bag,body.film #bag,body.spectating #bag,body.paused #bag-hint,body.film #bag-hint{visibility:hidden}
-#bag button{position:relative;flex:none;scroll-snap-align:end;width:58px;height:58px;min-height:0;padding:0;margin:0;border:3px solid var(--ink);border-radius:50%;background:#fff;box-shadow:0 4px 0 var(--ink);display:grid;place-items:center;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:filter .2s,opacity .2s}
-#bag button svg{width:35px;height:35px;pointer-events:none}
-#bag button b{position:absolute;right:-6px;bottom:-5px;min-width:21px;height:21px;padding:0 5px;border-radius:11px;background:var(--ink);color:#fff;font:400 13px/21px "Titan One",sans-serif;pointer-events:none}
+#bag button{position:relative;flex:none;scroll-snap-align:start;width:50px;height:50px;min-height:0;padding:0;margin:0;border:3px solid var(--ink);border-radius:50%;background:#fff;box-shadow:0 4px 0 var(--ink);display:grid;place-items:center;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:filter .2s,opacity .2s,transform .08s}
+#bag button svg{width:30px;height:30px;pointer-events:none}
+#bag button b{position:absolute;right:-6px;bottom:-5px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--ink);color:#fff;font:400 12px/20px "Titan One",sans-serif;pointer-events:none}
 #bag button i{display:none;position:absolute;left:50%;top:-8px;transform:translateX(-50%);padding:1px 5px 0;border-radius:7px;background:var(--corn);color:var(--ink);border:2px solid var(--ink);font:400 10px/1.2 "Titan One",sans-serif;font-style:normal;letter-spacing:.04em;pointer-events:none}#bag.new button i{display:block}
-#bag button:active:not(.no){transform:translateY(4px);box-shadow:0 0 0 var(--ink)}
+#bag button.down:not(.no){transform:translateY(4px);box-shadow:0 0 0 var(--ink);background:#fff3c4}
 #bag button.no{filter:grayscale(1);opacity:.5;box-shadow:0 1px 0 var(--ink)}
 #bag button.fired{animation:bagpop .45s cubic-bezier(.3,1.7,.5,1)}#bag button.nope{animation:rattle .3s}
 @keyframes bagpop{0%{transform:scale(1)}35%{transform:scale(1.32);background:var(--corn)}100%{transform:scale(1)}}
-#bag-hint{position:fixed;right:10px;bottom:calc(var(--bot) + 90px);max-width:min(200px,calc(100vw - 30px));margin:0;padding:7px 10px 6px;border-radius:11px;background:var(--ink);color:#fff;font:700 14px/1.15 "Baloo 2",system-ui,sans-serif;pointer-events:none;z-index:3;animation:hintup 1.6s ease-in-out infinite}
-#bag-hint::before{content:"";position:absolute;top:100%;right:26px;border:8px solid transparent;border-top-color:var(--ink)}#bag-hint[hidden],body:not(.bagged) #bag-hint,body:not([data-screen=play]) #bag-hint{display:none}
-body.lefty #bag-hint{right:auto;left:10px}body.lefty #bag-hint::before{right:auto;left:26px}
-@keyframes hintside{50%{transform:translateX(4px)}}@keyframes hintup{50%{transform:translateY(-4px)}}
-body.bagged[data-screen=play] :is(#coach,#toast){left:calc(50% - 39px);width:max-content;max-width:calc(100vw - 94px)}body.bagged.lefty[data-screen=play] :is(#coach,#toast){left:calc(50% + 39px)}body.bagged[data-screen=play] #coach b{max-width:calc(100vw - 150px)}
-@media (max-height:720px){#bag{gap:8px;max-height:46vh}#bag button{width:52px;height:52px}#bag button svg{width:31px;height:31px}body.bagged[data-screen=play] :is(#coach,#toast){left:calc(50% - 36px);max-width:calc(100vw - 88px)}body.bagged.lefty[data-screen=play] :is(#coach,#toast){left:calc(50% + 36px)}}
+#bag-hint{position:fixed;right:70px;top:var(--bag-top,130px);max-width:min(176px,calc(100vw - 100px));margin:0;padding:7px 10px 6px;border-radius:11px;background:var(--ink);color:#fff;font:700 14px/1.15 "Baloo 2",system-ui,sans-serif;pointer-events:none;z-index:3;animation:hintside 1.6s ease-in-out infinite}
+#bag-hint::before{content:"";position:absolute;left:100%;top:16px;border:8px solid transparent;border-left-color:var(--ink)}#bag-hint[hidden],body:not(.bagged) #bag-hint,body:not([data-screen=play]) #bag-hint{display:none}
+body.lefty #bag-hint{right:auto;left:70px;animation-name:hintsidel}body.lefty #bag-hint::before{left:auto;right:100%;border-left-color:transparent;border-right-color:var(--ink)}
+@keyframes hintside{50%{transform:translateX(4px)}}@keyframes hintsidel{50%{transform:translateX(-4px)}}@keyframes hintup{50%{transform:translateY(-4px)}}
+@media (max-height:720px){#bag{gap:8px}#bag button{width:46px;height:46px}#bag button svg{width:28px;height:28px}#bag-hint{right:64px}body.lefty #bag-hint{left:64px}}
 /* Double jumps: the +2 that flies up by the big number, the ×2 chip, and the end card's "(6 doubled)". */
 #hud{--twice:#ff8fd0}
 #twice{position:absolute;left:calc(50% + 46px);top:6px;font:400 34px/1 "Titan One",sans-serif;color:var(--twice);text-shadow:var(--line);opacity:0;pointer-events:none}
@@ -525,7 +537,7 @@ body.bagged[data-screen=play] :is(#coach,#toast){left:calc(50% - 39px);width:max
 @keyframes rc-done{40%{transform:scale(1.25)}}
 #ride-count small{max-width:128px;font:700 14px/1.2 "Baloo 2",system-ui,sans-serif;color:#fff;text-shadow:var(--line)}#ride-count small:empty{display:none}
 #banner.perfect{color:var(--corn);top:27%}#banner.perfect.show{animation-duration:2.4s}
-#bag-more{position:fixed;right:max(6px,env(safe-area-inset-right,0px));width:58px;min-height:0;height:30px;padding:0;margin:0;border:3px solid var(--ink);border-radius:15px;background:var(--corn);color:var(--ink);font:400 14px/1 "Titan One",sans-serif;box-shadow:0 3px 0 var(--ink);z-index:6;touch-action:none}
+#bag-more{position:fixed;right:max(4px,env(safe-area-inset-right,0px));width:62px;min-height:0;height:28px;padding:0;margin:0;border:3px solid var(--ink);border-radius:14px;background:var(--corn);color:var(--ink);font:400 14px/1 "Titan One",sans-serif;box-shadow:0 3px 0 var(--ink);z-index:6;touch-action:none}
 #bag-more[hidden],body:not([data-screen=play]) #bag-more,body:not(.bagged) #bag-more,body.paused #bag-more,body.film #bag-more,body.spectating #bag-more{display:none}
-body.lefty #bag-more{right:auto;left:max(6px,env(safe-area-inset-left,0px))}
-@media (max-height:720px){#bag-more{width:52px}}
+body.lefty #bag-more{right:auto;left:max(4px,env(safe-area-inset-left,0px))}
+@media (max-height:720px){#bag-more{width:58px}}

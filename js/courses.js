@@ -2,7 +2,7 @@
 // No graphics here, so the tests use it too.
 import { runPath, stopPoint, ticksToReach, targetSpeed, judge, TICKS_PER_MS, TICK, SPRING_TICKS, AIR_TICKS } from './physics.js';
 import { HOP_PAD } from './levels.js';
-import { cannonPlank, ropePlank } from './tricks.js';
+import { cannonPlank, ropePlank, fanPlank, flipperPlank, castlePlank } from './tricks.js';
 
 /** What a course can be built from. `w` is how much lane it takes. `once`: a course has room for one. */
 export const TILES = {
@@ -36,14 +36,14 @@ export const needsNew = (c) => /[rq]/.test(c.tiles) || c.plank === 'p' || c.plan
  * and needsStunts keeps them away from phones that can't.
  *
  * TO ADD ONE: one line in MAKER_PARTS. Nothing else in this file, the links, the maker or the tests needs to change.
- *   key     a letter that kind hasn't used. Tiles still free: e j l n s v x y. Planks still free: a b d f g m o t u x z
+ *   key     a letter that kind hasn't used. Tiles still free: e j l n s v x y. Planks still free: a d g m t u x z
  *   name    on its button (short: the buttons are small). color: its stripe. icon: one emoji on the button
  *   w, once (tiles) how much lane it takes, and only one a course
  *   piece   the pieces.js PIECES id whose banner and coach line it shows (or (course) => id)
  *   hint    said in the maker the first time someone picks it
  *   clash   { tiles, planks }: letters it can't share a course with
  *   check   (course) => '' or what is wrong, for anything clash can't say
- *   can     the capability (main.js CAN) a phone needs to build it, if not just 'parts'. The tricks say 'tricks2'
+ *   can     the capability (main.js CAN) a phone needs to build it, if not just 'parts'. The tricks say 'tricks2', the jumps 'jumps3'
  *   build   tiles: (ledge, x) with x where its stretch of lane starts; planks: (ledge, course) once the brink (ledge.cliff) is known.
  *           A plank sets edge and gold itself. Use a helper below (hopPlank, gapPlank) or set physics.js fields directly
  */
@@ -68,6 +68,13 @@ export const MAKER_PARTS = [
     hint: 'Run into the cannon and hold still to charge it. Let go when the gauge is gold. After a Net: ride the throw in', build: (L) => cannonPlank(L, TRICK_MS) },
   { at: 'plank', key: 'r', name: 'Rope swing', color: '#b5803f', icon: '🐒', piece: 'rope', clash: { tiles: 'qtu' }, can: 'tricks2',
     hint: 'Run into the rope holding to grab it. It swings you down and up: let go at the top', build: (L) => ropePlank(L, TRICK_MS) },
+  // The jumps (v seeds): each a plank of its own, with nothing from a Net before it
+  { at: 'plank', key: 'f', name: 'Fan lift', color: '#4fb8e8', icon: '🌀', piece: 'fan', clash: { tiles: 'qtu' }, can: 'jumps3',
+    hint: 'Run over the fan holding and it lifts you. Let go to glide on: the higher, the further', build: (L) => fanPlank(L, TRICK_MS) },
+  { at: 'plank', key: 'o', name: 'Flipper', color: '#e84f9a', icon: '🕹️', piece: 'flipper', clash: { tiles: 'qtu' }, can: 'jumps3',
+    hint: 'Run onto the flipper holding to roll down it, faster and faster. Let go and it flips you', build: (L) => flipperPlank(L, TRICK_MS) },
+  { at: 'plank', key: 'b', name: 'Bouncy', color: '#ff8a3d', icon: '🏰', piece: 'castle', clash: { tiles: 'qtu' }, can: 'jumps3',
+    hint: 'A bounce castle. Hold to bounce cushion to cushion; let go to flop down. Over the plank for gold', build: (L) => castlePlank(L, { ...TRICK_MS, n: 2 }) },
 ];
 /** The windows of a built cannon or rope swing, in ticks: about a run's on ledge 20. */
 const TRICK_MS = { safe: Math.round(170 * TICKS_PER_MS), gold: Math.round(62 * TICKS_PER_MS), len: 1.3 };
@@ -81,6 +88,8 @@ const tilePart = (t) => PART[`tile:${t}`], plankPart = (k) => PART[`plank:${k}`]
 export const needsStunts = (c) => [...c.tiles].some(tilePart) || !!plankPart(c.plank);
 /** Has a trick (the cannon, the rope swing): only a phone that says 'tricks2' can build it. */
 export const needsTricks = (c) => partsOf(c).some((p) => p.can === 'tricks2');
+/** Has a jump (the fan lift, the flipper, the bounce castle): only a phone that says 'jumps3' can build it. */
+export const needsJumps = (c) => partsOf(c).some((p) => p.can === 'jumps3');
 /** The stunt parts a course uses, lane first. */
 export const partsOf = (c) => [...new Set([...c.tiles].map(tilePart).filter(Boolean)), plankPart(c.plank)].filter(Boolean);
 
@@ -160,6 +169,9 @@ export const TRICK_STAGES = [
   { name: 'Cannon', line: 'Charge and fire', world: 6, tiles: 'gg', plank: 'c', speed: 1, weather: 0 },
   { name: 'Rope swing', line: 'Swing and fly', world: 2, tiles: 'gg', plank: 'r', speed: 1, weather: 0 },
   { name: 'Net cannon', line: 'Fly in, fire out', world: 5, tiles: 'gq', plank: 'c', speed: 1, weather: 0 },
+  { name: 'Fan lift', line: 'Float and glide', world: 3, tiles: 'gg', plank: 'f', speed: 1, weather: 0 },
+  { name: 'Flipper', line: 'Roll and flip', world: 5, tiles: 'gg', plank: 'o', speed: 1, weather: 0 },
+  { name: 'Bounce castle', line: 'Boing, then drop', world: 0, tiles: 'gg', plank: 'b', speed: 1, weather: 0 },
 ];
 export const SPEEDS = ['Slow', 'Normal', 'Fast'];
 export const WEATHER = ['No wind', 'Wind behind', 'Wind ahead', 'Lights out'];

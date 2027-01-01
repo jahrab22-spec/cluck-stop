@@ -7,17 +7,21 @@ import { hashString, makeRng } from './rng.js';
  * Seeds made since set pieces: an x and ten letters or digits. Older games made six, so an old seed is never one of these.
  * Since the Hard blend, new runs and rooms got a z instead, and since the net stunts a y (runSeed). An x seed still deals
  * exactly what it always did, and so does a z seed: only a y seed deals the net stunts (NET_STUNTS). Since the tricks, a w:
- * it deals everything a y seed does, and the tricks too (TRICK_STUNTS).
+ * it deals everything a y seed does, and the tricks too (TRICK_STUNTS). Since the jumps, a v: everything a w seed does, and the
+ * jumps too (JUMP_STUNTS).
  */
-export const isFresh = (seed) => typeof seed === 'string' && /^[wxyz][a-z0-9]{10}$/.test(seed);
+export const isFresh = (seed) => typeof seed === 'string' && /^[vwxyz][a-z0-9]{10}$/.test(seed);
 /** A seed made since the Hard blend: on Hard it deals set pieces, Crazy and Chaos ledges in a mix of its own. */
-export const isBlend = (seed) => typeof seed === 'string' && /^[wyz][a-z0-9]{10}$/.test(seed);
+export const isBlend = (seed) => typeof seed === 'string' && /^[vwyz][a-z0-9]{10}$/.test(seed);
 /** A seed made since the net stunts: its blend deals them too. A phone from before them builds a y seed's ledges as an old one. */
-export const isNetSeed = (seed) => typeof seed === 'string' && /^[wy][a-z0-9]{10}$/.test(seed);
+export const isNetSeed = (seed) => typeof seed === 'string' && /^[vwy][a-z0-9]{10}$/.test(seed);
 /** A seed made since the tricks (the cannon, the rope swing): its blend deals them too. Older phones can't build one at all. */
-export const isTrickSeed = (seed) => typeof seed === 'string' && /^w[a-z0-9]{10}$/.test(seed);
-/** The letter new run seeds start with. 'y' makes one a phone from before the tricks builds the same, 'z' one from before the net stunts. */
-export const RUN_LEAD = 'w';
+export const isTrickSeed = (seed) => typeof seed === 'string' && /^[vw][a-z0-9]{10}$/.test(seed);
+/** A seed made since the jumps (the fan lift, the flipper, the bounce castle): its blend deals them too. */
+export const isJumpSeed = (seed) => typeof seed === 'string' && /^v[a-z0-9]{10}$/.test(seed);
+/** The letter new run seeds start with. 'w' makes one a phone from before the jumps builds the same, 'y' one from before the
+ * tricks, 'z' one from before the net stunts. */
+export const RUN_LEAD = 'v';
 export const runSeed = (random = Math.random, lead = RUN_LEAD) => freshSeed(random, lead);
 export function freshSeed(random = Math.random, lead = 'x') {
   const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -85,6 +89,13 @@ export const PIECES = {
     intro: ['Rope swing!', 'Grab it running. Let go at the top'], coach: ['Hold to grab on', 'Let go at the top'] },
   netcannon: { name: 'Net to cannon', min: 9, parts: ['net', 'cannon'], extra: [[], [], ['wind'], ['hill']],
     intro: ['Net to cannon!', 'Ride the throw into the cannon, then charge it'], coach: ['Keep holding!', 'Charge, then fire'] },
+  // Jumps (v seeds only, see isJumpSeed; tricks.js builds them). Each wants something new of your finger once more.
+  fan: { name: 'Fan lift', min: 6, parts: ['fan'], extra: [[], [], ['wind'], ['hill'], ['ice'], ['chili']],
+    intro: ['Fan lift!', 'Hold to float up. Let go to glide on'], coach: ['Hold to rise', 'Let go to glide'] },
+  flipper: { name: 'Flipper', min: 7, parts: ['flipper'], extra: [[], [], ['wind'], ['hill'], ['water'], ['chili']],
+    intro: ['Flipper!', 'Roll down it holding. Let go to flip'], coach: ['Hold to roll', 'Let go to flip'] },
+  castle: { name: 'Bounce castle', min: 8, parts: ['castle'], extra: [[], ['long'], ['long'], ['wind'], ['hill'], ['ice']],
+    intro: ['Bounce castle!', 'Hold to bounce on. Let go to drop down'], coach: ['Hold to bounce', 'Drop over gold'] },
 };
 export const PIECE_IDS = Object.keys(PIECES);
 /** The set pieces an x seed deals, in the order they came: those seeds must always deal what they always did. */
@@ -93,14 +104,18 @@ export const FIRST_PIECES = ['wormhole', 'leap', 'island', 'longjump', 'haystack
 export const STUNTS = ['islandhop', 'springboard', 'zipline', 'zipdrop', 'nethop', 'netboard', 'bullseye'];
 /** The stunts only a y seed deals. Every other seed deals the set pieces it always did (BLEND_PIECES). */
 export const NET_STUNTS = ['nethop', 'netboard', 'bullseye'];
-/** The stunts only a w seed deals: the tricks. */
+/** The stunts only a w seed deals (and a v seed): the tricks. */
 export const TRICK_STUNTS = ['cannon', 'rope', 'netcannon'];
+/** The stunts only a v seed deals: the jumps. */
+export const JUMP_STUNTS = ['fan', 'flipper', 'castle'];
 /** The set pieces a z seed's blend deals, in the order they came: those seeds must always deal what they always did. */
-export const BLEND_PIECES = PIECE_IDS.filter((id) => !NET_STUNTS.includes(id) && !TRICK_STUNTS.includes(id));
+export const BLEND_PIECES = PIECE_IDS.filter((id) => !NET_STUNTS.includes(id) && !TRICK_STUNTS.includes(id) && !JUMP_STUNTS.includes(id));
 /** The set pieces a y seed's blend deals, in the order they came: everything before the tricks. */
-export const NET_PIECES = PIECE_IDS.filter((id) => !TRICK_STUNTS.includes(id));
+export const NET_PIECES = PIECE_IDS.filter((id) => !TRICK_STUNTS.includes(id) && !JUMP_STUNTS.includes(id));
+/** The set pieces a w seed's blend deals, in the order they came: everything before the jumps. */
+export const TRICK_PIECES = PIECE_IDS.filter((id) => !JUMP_STUNTS.includes(id));
 /** The set pieces the blend may deal on this seed. */
-export const piecesFor = (seed) => (isTrickSeed(seed) ? PIECE_IDS : isNetSeed(seed) ? NET_PIECES : BLEND_PIECES);
+export const piecesFor = (seed) => (isJumpSeed(seed) ? PIECE_IDS : isTrickSeed(seed) ? TRICK_PIECES : isNetSeed(seed) ? NET_PIECES : BLEND_PIECES);
 
 /**
  * Every stunt, as parts a course maker can offer as tiles: makeLedge(seed, i, { features }) builds one. `line` is what the
@@ -118,6 +133,9 @@ export const STUNT_PARTS = [
   { id: 'cannon', name: 'Cannon', features: ['cannon'], line: 'Run in and hold still to charge it. Let go when the gauge is gold' },
   { id: 'rope', name: 'Rope swing', features: ['rope'], line: 'Hold to grab the rope, then let go at the top of the swing' },
   { id: 'netcannon', name: 'Net to cannon', features: ['net', 'cannon'], line: 'Ride the net into the cannon, keep holding to charge, let go to fire' },
+  { id: 'fan', name: 'Fan lift', features: ['fan'], line: 'Hold over the fan to float up, let go to glide on to the plank' },
+  { id: 'flipper', name: 'Flipper', features: ['flipper'], line: 'Hold to roll down the flipper, faster and faster. Let go to flip' },
+  { id: 'castle', name: 'Bounce castle', features: ['castle'], line: 'Hold to bounce cushion to cushion, let go to drop onto the plank' },
 ];
 
 /** What to build piece `id` from on ledge i of a seed. `k` counts retries, each its own deal. */

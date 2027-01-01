@@ -280,5 +280,56 @@ export const BUILD = {
       burn() { burn = 1; },
     };
   },
+  /** A round rubber raft with a paddle. stroke(on): paddling (the blade dips and pulls), or resting across the raft. */
+  raft() {
+    const b = new Builder();
+    for (let k = 0; k < 16; k++) { const a = (k / 16) * TAU; b.add('bead', k % 4 < 2 ? '#ffcf1f' : '#ff7a1c', [Math.cos(a) * 1.2, 0.12, Math.sin(a) * 1.0], [0.46, 0.36, 0.46], [0, -a, 0]); }
+    b.add('tube', '#2b5fa8', [0, -0.02, 0], [1.08, 0.1, 0.9]).add('tube', '#3a75c4', [0, 0.04, 0], [0.8, 0.04, 0.66]);
+    for (const a of [0.9, 2.2, 4.1, 5.3]) b.add('tube', '#39405e', [Math.cos(a) * 1.2, 0.46, Math.sin(a) * 1.0], [0.05, 0.08, 0.05]); // rope loops
+    const blade = new Builder().add('tube', '#8b5a33', [0, 0, 0], [0.05, 1.9, 0.05]).add('box', '#e2392f', [0, -0.98, 0], [0.07, 0.56, 0.3]).add('box', '#ffcf1f', [0, 0.98, 0], [0.09, 0.14, 0.2]).mesh();
+    const paddle = group(blade);
+    paddle.position.set(0.25, 0.75, 0);
+    let on = 0, was = false;
+    return {
+      root: group(b.mesh(), paddle), seat: [-0.05, 0.16, 0], tail: [-1.15, 0.62, -0.65], dock: [3.5, -0.6], // the fox on the back, to one side, so it doesn't hide you
+      stroke(now) { was = now; },
+      update(t, go, dt = 0) {
+        on += ((was ? 1 : 0) - on) * (1 - Math.exp(-10 * dt));
+        // paddling: the blade digs in on the left and sweeps back; resting: it lies across, rocking
+        paddle.rotation.set(-0.95 * on + 0.25 * (1 - on) + Math.sin(t * 11) * 0.3 * on, 0, (Math.sin(t * 11) * 0.7 - 0.2) * on + 1.35 * (1 - on) + Math.sin(t * 2) * 0.05);
+      },
+    };
+  },
+  /** A giant bubble wand stuck in a rock by the plank. The first bubble is blown from it, round the bird. */
+  bubble() {
+    const b = new Builder();
+    b.add('blob', '#c9523c', [0, -2.1, 0], [1.4, 1.2, 1.3]).add('blob', '#ac4034', [0.2, -3.2, 0.1], [0.9, 1.3, 0.85]).add('tube', '#ffcf6b', [0, -1.0, 0], [1.3, 0.2, 1.2]);
+    b.add('tube', '#ff9ec4', [0, -0.5, -0.9], [0.13, 1.2, 0.13]);
+    for (let k = 0; k < 20; k++) { const a = (k / 20) * TAU; b.add('bead', k % 2 ? '#ff9ec4' : '#ffffff', [0, 0.75 + Math.sin(a) * 1.25, Math.cos(a) * 1.25], [0.13, 0.13, 0.13]); }
+    const film = new THREE.Mesh(new THREE.CircleGeometry(1.2, 28).rotateY(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#d8f4ff', transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }));
+    film.position.set(0, 0.75, 0);
+    let pop = 0;
+    return {
+      root: group(b.mesh(), film), seat: [0, 0.4, 0], tail: [-1, 0.75, 0], dock: [3.3, -0.6], stays: true, open: true,
+      update(t, go, dt = 0) { pop = Math.max(0, pop - dt * 2.5); film.scale.set(1, 1 + Math.sin(t * 3) * 0.03, 1 + Math.sin(t * 3) * 0.03); film.material.opacity = 0.3 * (1 - pop); film.position.x = pop * 0.9; },
+      fire() { pop = 1; },
+    };
+  },
+  /** A pogo stick. Its middle is where the bird's feet go; squash(d) pushes the spring up into it by d, the foot staying put. */
+  pogo() {
+    const b = new Builder(), F = 0.85;
+    b.add('tube', '#e2392f', [0.3, 0.55, 0], [0.09, 1.3, 0.09]).add('tube', '#39405e', [0.3, 1.2, 0], [0.07, 0.07, 0.95], [Math.PI / 2, 0, 0]);
+    for (const z of [-1, 1]) { b.add('tube', '#ffcf1f', [0.3, 1.2, z * 0.42], [0.1, 0.2, 0.1], [Math.PI / 2, 0, 0]); b.add('box', '#39405e', [0.12, 0, z * 0.2], [0.42, 0.06, 0.16]); }
+    b.add('tube', '#ffffff', [0.3, -0.08, 0], [0.13, 0.16, 0.13]);
+    const foot = new Builder().add('tube', '#c9d3e6', [0.3, -F + 0.28, 0], [0.05, 0.56, 0.05]).add('ball', '#2a1a3a', [0.3, -F + 0.02, 0], [0.11, 0.06, 0.11]).mesh();
+    const coils = Array.from({ length: 6 }, (_, k) => { const m = new Builder().add('tube', k % 2 ? '#c9d3e6' : '#8f9bb8', [0, 0, 0], [0.13, 0.04, 0.13]).mesh(); m.position.set(0.3, -0.18 - k * 0.09, 0); return m; });
+    const self = {
+      root: group(b.mesh(), foot, ...coils), seat: [0, 0.03, 0], tail: [-0.35, 0.1, -0.45], dock: [3.4, F - 0.85],
+      squash(d) { foot.position.y = d; coils.forEach((m, k) => { m.position.y = -0.18 - k * 0.09 * (1 - d * 1.6) + d * 0.1; }); },
+      update() {},
+    };
+    self.squash(0);
+    return self;
+  },
 };
 const springMetal = new THREE.MeshLambertMaterial({ color: '#c9d3e6' });

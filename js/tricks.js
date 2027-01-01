@@ -6,7 +6,7 @@
 //   Cannon         hold STILL. You are in the cannon and nothing moves but its gauge: let go when it is on the gold.
 //   Rope swing     hold to grab the rope, then wait: it swings you down and up, slowing at the top. Let go up there.
 //   Net to cannon  ride the net's throw without letting go, keep holding as you land and run into the cannon, then charge it.
-import { runPath, stopPoint, skidPath, ticksToReach, CANNON, ROPE, THROW_TICKS } from './physics.js';
+import { runPath, stopPoint, skidPath, ticksToReach, CANNON, ROPE, THROW_TICKS, FAN, FLIPPER, TICK, FLOP_K, FLOP_TICKS } from './physics.js';
 
 const MIN_PLANK = 0.75, MIN_GOLD = 0.22;
 /** Where a run first comes down from a throw, still running (as levels.js). */
@@ -76,3 +76,70 @@ export function ropePlank(L, { safe, gold, len = 1.3 } = {}) {
   return L;
 }
 
+
+/* ---------- jumps (v seeds): the fan lift, the flipper and the bounce castle ---------- */
+// Each wants something new of your finger again:
+//   Fan lift       hold to rise: the fan lifts you, fast and then slower. Let go and you glide on, so let go a little early.
+//   Flipper        hold to roll down it, faster and faster. Let go and it flips you: wait, but not until it is too late.
+//   Bounce castle  hold to keep bouncing, cushion to cushion, to a beat. Let go and you flop straight down: over the plank.
+
+/**
+ * A big fan down in a hole at the end of a little lip of plank. Skid off the lip and you are in the hole. Run over it holding
+ * and it lifts you; let go soon and you glide into the hole, higher up onto the plank, and at the very top it blows you off.
+ */
+export function fanPlank(L, { safe, gold, len = 1.3 } = {}) {
+  const a = L.cliff + 0.55, f = { a, drift: 1.2, top: 2.3, fill: 430, lo: 2.2, hi: 7.4 };
+  L.fan = f;
+  L.gap = { a: a + 0.02, b: a + 3 };
+  for (let k = 0; k < 4; k++) {
+    const p = runPath(L, a + 30), n0 = p.air.indexOf(FAN);
+    const got = farPlank(L, p, n0, n0 + f.fill, safe, gold);
+    if (k === 3 || Math.abs(got - len) < 0.08) break;
+    f.fill = Math.round(clamp((f.fill * got) / len, Math.max(320, safe / 0.5), 900)); // a slower rise spreads the glides out
+  }
+  return L;
+}
+
+/**
+ * A pinball flipper at the end of a little lip, sloping down over a hole to the plank. Skid onto it and you roll off it into
+ * the hole (a drain). Run onto it holding and you roll down it, faster and faster: let go and it flips you, harder the nearer
+ * the tip. Reach the tip and it kicks you far too hard.
+ */
+export function flipperPlank(L, { safe, gold, len = 1.3 } = {}) {
+  const a = L.cliff + 0.5, f = { a, len: 1.15, fill: 420, lo: 2.4, hi: 8.2 };
+  L.flipper = f;
+  L.gap = { a: a + 0.02, b: a + 3 };
+  for (let k = 0; k < 4; k++) {
+    const p = runPath(L, a + 30), n0 = p.air.indexOf(FLIPPER);
+    const got = farPlank(L, p, n0, n0 + f.fill, safe, gold);
+    if (k === 3 || Math.abs(got - len) < 0.08) break;
+    f.fill = Math.round(clamp((f.fill * got) / len, Math.max(340, safe / 0.4), 1000)); // it speeds up, so the gold is late: a slower roll keeps it fair
+  }
+  return L;
+}
+
+export const PAD = 0.35, CUSHION = 0.62, HOLE = 0.34; // the first cushion (at the lip), one on a post, and the hole before the plank
+/**
+ * A bounce castle: a big cushion at the end of a little lip, more cushions on posts over a hole, then the plank. Skid onto the
+ * first and it holds you. Hold and you bounce from one to the next at the castle's own pace; let go and you flop down where you
+ * are: on a cushion, safe; between, down the hole; over the plank, onto it. Ride the last bounce out and you are past the end.
+ * The plank is as long as the safe window wants (at least MIN_PLANK), and the last bounce just long enough for it.
+ * opts: safe, gold (ticks), n (cushions, 2 or 3).
+ */
+export function castlePlank(L, { safe, gold, n = 3 } = {}) {
+  const u = 3.6, step = u * TICK, flop = u * FLOP_K * FLOP_TICKS * TICK;
+  safe = Math.min(Math.max(safe, Math.ceil(MIN_PLANK / step)), 150); // the plank has to be big enough to land on, and no bigger than the castle has room for
+  const onCushion = Math.floor((CUSHION / 2 - flop) / step), hole = Math.ceil(HOLE / step), spare = 34; // ticks of the last bounce
+  const fly = Math.max(150, onCushion + hole + safe + spare), D = fly * step, q1 = L.cliff + 0.5;
+  const q = Array.from({ length: n }, (_, k) => q1 + k * D);
+  L.castle = { q, pads: q.map((x, k) => (k ? [x - CUSHION / 2, x + CUSHION / 2] : [x, x + PAD])), u, fly };
+  const last = q.at(-1), b = last + CUSHION / 2 + HOLE;
+  L.gap = { a: q1 + PAD, b };
+  const p = runPath(L, last + D + 6), n0 = p.air.findIndex((a, m) => a < 0 && p.s[m] >= last), nb = ticksToReach(L, p, b + 1e-6);
+  const edgeN = Math.min(nb + safe, n0 + fly - spare);
+  L.edge = stopPoint(L, p, edgeN);
+  L.gold = Math.max(b + 0.3, Math.min(stopPoint(L, p, edgeN - gold), L.edge - MIN_GOLD));
+  L.safeTicks = [ticksToReach(L, p, L.cliff), edgeN];
+  L.goldTicks = [ticksToReach(L, p, L.gold), edgeN];
+  return L;
+}

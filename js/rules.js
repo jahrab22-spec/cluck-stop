@@ -4,10 +4,10 @@ import { runPath, ticksToReach } from './physics.js';
 import { hashString, makeRng } from './rng.js';
 
 export const MODES = {
-  easy: { name: 'Easy', line: 'The fox waits, and you get a free dodge.', tag: '' },
-  hard: { name: 'Hard', line: 'The fox charges at once. Only feathers dodge it.', tag: 'h' },
-  rush: { name: 'Rush', line: '60 seconds. Golds in a row add more and more time.', tag: 'r' },
-  nest: { name: 'Nest', line: 'Ledges are worth more and more. Bank it or lose it.', tag: 'n' },
+  easy: { name: 'Easy', line: 'Relaxed: the fox waits, and a dodge is free.', tag: '' },
+  hard: { name: 'Hard', line: 'The fox charges the moment you land.', tag: 'h' },
+  rush: { name: 'Rush', line: 'Beat the clock: every gold adds time.', tag: 'r' },
+  nest: { name: 'Nest', line: 'Each ledge adds corn. Bank it or lose it.', tag: 'n' },
 };
 export const modeByTag = (tag) => Object.keys(MODES).find((m) => MODES[m].tag === (tag ?? '')) ?? 'easy';
 
@@ -183,6 +183,8 @@ export const POWERS = {
   fever: { name: 'Golden start', line: 'Gold fever for 4 planks', use: 'Before you let go, even running', price: 40 },
   mystery: { name: 'Mystery egg', line: '3 golds hatch a power-up', use: 'A second one hatches it at once', price: 15 }, // powerups.js
   double: { name: 'Double jumps', line: `Next ${DOUBLE_JUMPS} jumps count twice`, use: 'Any time in a run', price: 25 },
+  hawk: { name: 'Hawk eye', line: 'Time slows at a gold strip', use: 'Works on your next 2 planks', price: 15 }, // powerups.js eye
+  socks: { name: 'Springy socks', line: 'Too far? Spring back to gold', use: 'Works on your next 2 planks', price: 20 }, // powerups.js
 };
 
 /** Trick jumps after a perfect stop. They get sillier as the streak grows. */
@@ -212,6 +214,9 @@ export const GOALS = [
   { text: 'Make 15 jumps in Rush', was: 'Score 20 in Rush', of: 15, n: on('rush', (r) => r.score), pay: 20 },
   { text: 'Stop within 8 cm of the edge', of: 1, n: within(8), pay: 20 },
   { text: 'Drop anchor right onto gold', of: 1, n: (r) => r.anchorGolds ?? 0, pay: 20 },
+  { text: 'Spring back onto gold in Springy socks', of: 1, n: (r) => r.socked ?? 0, pay: 20 },
+  { text: 'Slide on ice in Sticky boots', of: 1, n: (r) => r.booted ?? 0, pay: 15 },
+  { text: 'Catch 20 corn from Corn rain in one run', of: 20, n: (r) => r.rained ?? 0, pay: 20 },
   { text: 'Make a doubled jump', of: 1, n: (r) => r.doubled ?? 0, pay: 15 },
   { text: 'Dodge late, send the fox overboard', of: 1, n: (r) => r.overboards, pay: 25 },
   { text: 'Set off gold fever', of: 1, n: (r) => r.fevers, pay: 30 },

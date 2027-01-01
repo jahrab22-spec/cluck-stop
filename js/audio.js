@@ -235,9 +235,17 @@ export const sound = {
     if (kind === 'trampoline') sound.sproing(1);
     if (kind === 'hotair') { hiss({ f: 260, f2: 480, q: 0.6, a: 0.12, d: 1.3, v: 0.3, type: 'lowpass' }); [0, 2, 4].forEach((s, i) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.3 + i * 0.16, 0.2, sfx)); }
     if (kind === 'swing') { hiss({ f: 300, f2: 700, q: 0.6, a: 0.5, d: 4.5, v: 0.24, type: 'lowpass' }); [0, 2, 4].forEach((s, i) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.1 + i * 0.12, 0.22, sfx)); }
+    // The river's rush under the raft, a bubble blown, and the pogo's first boing: all low and soft.
+    if (kind === 'raft') { hiss({ f: 340, f2: 520, q: 0.5, a: 0.4, d: 5.5, v: 0.34, type: 'lowpass' }); tone({ type: 'triangle', f: 72, f2: 64, a: 0.4, d: 5, v: 0.12, filter: ['lowpass', 300, 0.7] }); }
+    if (kind === 'bubble') { sound.blow(); [0, 2, 4].forEach((s, i) => note('keys', STEPS[s] + tune.key, ac.currentTime + 0.25 + i * 0.14, 0.2, sfx)); }
+    if (kind === 'pogo') sound.sproing(1);
   }),
   /** A trampoline bed throwing you up: a soft, round boing that climbs a little with each good bounce. Low and muffled. */
   sproing: run((n = 1) => { const p = 1 + Math.min(5, n) * 0.12; tone({ type: 'triangle', f: 90 * p, f2: 250 * p, a: 0.01, d: 0.24, v: 0.34, filter: ['lowpass', 760, 0.7] }); tone({ f: 60 * p, f2: 120 * p, a: 0.01, d: 0.18, v: 0.2 }); }),
+  /** A soap bubble popping: a small soft low plop, no click. A bigger one for the last. */
+  bloop: run((big = 0) => { tone({ type: 'triangle', f: big ? 150 : 210, f2: big ? 70 : 95, a: 0.006, d: big ? 0.16 : 0.09, v: 0.34, filter: ['lowpass', 900, 0.7] }); hiss({ f: 700, f2: 300, q: 0.7, a: 0.004, d: 0.08, v: 0.14, type: 'lowpass' }); }),
+  /** Blowing a new bubble round you: a soft breath rising, with a low round note under it. */
+  blow: run(() => { hiss({ f: 260, f2: 620, q: 0.6, a: 0.1, d: 0.35, v: 0.24, type: 'lowpass' }); tone({ type: 'triangle', f: 110, f2: 180, a: 0.08, d: 0.3, v: 0.16, filter: ['lowpass', 600, 0.7] }); }),
   /** Coaster brakes: a low, soft rub. */
   brake: run(() => { hiss({ f: 520, f2: 300, q: 0.8, a: 0.03, d: 0.45, v: 0.22, type: 'lowpass' }); tone({ type: 'triangle', f: 92, f2: 70, a: 0.03, d: 0.35, v: 0.2 }); }),
   bonk: run(() => { tone({ type: 'triangle', f: 330, f2: 110, d: 0.11, v: 0.55 }); tone({ f: 620, f2: 590, d: 0.3, v: 0.2 }); hiss({ f: 800, q: 1.5, d: 0.04, v: 0.3 }); cluck(0.75, 0.1, 0.14, 0.45); }),

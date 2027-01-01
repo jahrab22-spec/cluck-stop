@@ -32,8 +32,26 @@ export const RIDES = {
   snowboard: { name: 'snowboard', verb: 'Board to', tip: 'Hold in the air to flip. Let go to land flat' },
   trampoline: { name: 'trampolines', verb: 'Bounce to', tip: 'Tap as you land on each one. Never in the air' },
   hotair: { name: 'hot-air balloon', verb: 'Float to', tip: 'Tap to drop a sandbag on each basket. Drop early!' },
+  raft: { name: 'river raft', verb: 'Raft to', tip: 'Hold to paddle right. Let go and the river pulls you left' },
+  bubble: { name: 'bubble', verb: 'Bubble to', tip: 'Tap to pop your bubble and drop. Tap again to blow a new one' },
+  pogo: { name: 'pogo stick', verb: 'Pogo to', tip: 'Hold to squash the spring. Let go on the gold' },
 };
 export const KINDS = Object.keys(RIDES);
+/** The rides since the river raft. Only a seed with the rides mark (rideSeed) deals them, so every older seed keeps its rides. */
+export const NEW_RIDES = ['raft', 'bubble', 'pogo'];
+const OLD_KINDS = KINDS.filter((k) => !NEW_RIDES.includes(k));
+const ABC = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const shaped = (seed) => typeof seed === 'string' && /^[a-z][a-z0-9]{10}$/.test(seed);
+// Three letters in the middle of a run seed, worked out from the five before them. They come before the power-ups' own three
+// letters at the end (powerups.js), which are worked out from everything before those, so the two marks never get in each
+// other's way. One older seed in 46656 looks like one by chance.
+const rideTag = (seed) => { const h = hashString(`rides3/${seed.slice(0, 5)}`); let t = ''; for (let k = 0; k < 3; k++) t += ABC[Math.floor(h / 36 ** k) % 36]; return t; };
+/** A run seed made since the new rides (see rideSeed). */
+export const isRideSeed = (seed) => shaped(seed) && seed.slice(5, 8) === rideTag(seed);
+/** Marks a fresh run seed as one that deals the new rides too. Mark it before the power-ups do. Anything else comes back as it was. */
+export const rideSeed = (seed) => (shaped(seed) ? seed.slice(0, 5) + rideTag(seed) + seed.slice(8) : seed);
+/** Which rides this seed deals. */
+export const kindsFor = (seed) => (isRideSeed(seed) ? KINDS : OLD_KINDS);
 /** What the newer rides' moments sound and look like: a sound from audio.js (and what to pass it), a buzz, a shake, a pop. */
 export const CUES = {
   brake: { sound: 'brake' },
@@ -64,14 +82,34 @@ export const CUES = {
   hit: { sound: 'hay', arg: true, buzz: 'heavy', shake: 0.12, pop: 'Got it!', cls: 'gold' },
   bullseye: { sound: 'trick', arg: 2, buzz: 'win', shake: 0.15, pop: 'Bullseye!', cls: 'gold' },
   miss: { sound: 'splat' },
+  // The river raft (its splashes and rocks are main.js's 'plunge', 'breach' and 'bump').
+  gate: { buzz: 'light' },
+  gatemiss: { sound: 'splat', pop: 'Missed a gate', cls: 'bad' },
+  over: { sound: 'whoosh', buzz: 'heavy', pop: 'Over the falls!', cls: 'gold' },
+  geyser: { sound: 'trick', arg: 2, buzz: 'heavy', shake: 0.25, pop: 'Geyser!', cls: 'gold' },
+  // The bubble.
+  bpop: { sound: 'bloop', buzz: 'light' },
+  blow: { sound: 'blow' },
+  cloudbounce: { sound: 'hay', buzz: 'lose', pop: 'Blow a bubble sooner', cls: 'bad' },
+  burst: { sound: 'bloop', arg: 1, buzz: 'light' },
+  // The pogo stick.
+  squash: { sound: 'stretch' },
+  spring: { sound: 'sproing', arg: 2 },
+  pbull: { sound: 'trick', arg: 1, buzz: 'heavy', pop: 'Bullseye!', cls: 'gold' },
+  pland: { sound: 'land', buzz: 'light', pop: 'Land on the gold' },
+  pshort: { sound: 'flop', buzz: 'lose', pop: 'Too short! Hold longer', cls: 'bad' },
+  plong: { sound: 'flop', buzz: 'lose', pop: 'Too far! Let go sooner', cls: 'bad' },
+  rescue: { sound: 'hay' },
+  mega: { sound: 'trick', arg: 4, buzz: 'win', shake: 0.3, pop: 'Mega bounce! Triple flip!', cls: 'gold' },
+  launch: { sound: 'sproing', arg: 4, buzz: 'heavy' },
 };
 
 /** Which ride waits before ledge i. All of them come round before any repeats, in an order set by the seed. */
 export function rideFor(seed, i) {
-  const n = Math.floor(i / WORLD) - 1, r = makeRng(hashString(`rides/${seed}/${Math.floor(n / KINDS.length)}`));
-  const left = [...KINDS], order = [];
+  const kinds = kindsFor(seed), n = Math.floor(i / WORLD) - 1, r = makeRng(hashString(`rides/${seed}/${Math.floor(n / kinds.length)}`));
+  const left = [...kinds], order = [];
   while (left.length) order.push(...left.splice(r.int(0, left.length - 1), 1));
-  return order[n % KINDS.length];
+  return order[n % kinds.length];
 }
 
 export const cloudStuff = new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.16 });
@@ -1141,6 +1179,364 @@ const GAMES = {
       view: { from: [-8.5, 6.2, 6.5], ahead: 5.5, z: 1.05, lens: 42 }, // up and back, looking down: the baskets ahead stay on a phone screen however high you go
     };
   },
+  /**
+   * A river in the sky. Hold to paddle right; let go and the current sweeps you back left. Steer through five slalom gates
+   * and keep off the rocks along the banks. Halfway it pours over a waterfall, down through the clouds and under a rainbow,
+   * and at the end a geyser throws you up onto the new world.
+   */
+  raft(way, s) {
+    const { r, end } = way, T = 6.5, W = 3, V = 5.4, GATE = 0.95, LIP = 0.41, FOOT = 0.49, RISE = 3.5, DROP = 4.4, JET = 0.87, BANK = 4.3;
+    // A sky river can run uphill. The bottom of the falls stays above the High Seas' water.
+    const hi = way.dock.y, lo = hi + RISE - DROP;
+    /** The water: a long gentle run up to the lip, over the falls, along the bottom, and up the geyser. */
+    const y = (u) => {
+      if (u < LIP) return hi + RISE * smooth(u / LIP);
+      if (u < FOOT) { const q = (u - LIP) / (FOOT - LIP); return hi + RISE - DROP * smooth(q); } // over the lip, and down into the pool below
+      if (u < JET) return lo + 0.5 * ((u - FOOT) / (JET - FOOT));
+      const q = Math.min(1, (u - JET) / (1 - JET));
+      return lerp(lo + 0.5, end.y, q * (2 - q)) + 2.6 * Math.sin(Math.PI * q) * (1 - q);
+    };
+    // The gates swap from side to side, never out by the banks: you have to steer to every one.
+    let side = r.pick([-1, 1]);
+    const gates = [0.13, 0.25, 0.36, 0.63, 0.76].map((u, k) => {
+      side = -side;
+      const z = k === 2 ? r.range(-0.4, 0.4) : side * r.range(1.1, 1.6), x = way.x(u), yy = y(u);
+      for (const d of [-0.011, 0.011]) way.corn_(way.x(u + d), y(u + d), z, u + d);
+      const b = new Builder();
+      for (const q of [-1, 1]) for (let n = 0; n < 4; n++) b.add('tube', n % 2 ? '#ffffff' : '#e2392f', [x, yy + 0.05 + n * 0.55, z + q * 1.2], [0.11, 0.55, 0.11]);
+      for (const q of [-1, 1]) b.add('ball', '#ffcf1f', [x, yy + 0.05, z + q * 1.2], [0.3, 0.2, 0.3]);
+      way.all.add(b.mesh());
+      const banner = new THREE.Mesh(SHAPES.box, glow('#ffffff'));
+      banner.position.set(x, yy + 2.35, z); banner.scale.set(0.08, 0.42, 2.5);
+      way.all.add(banner);
+      way.mind('gate', x, yy + 1.2, z);
+      return { u, x, z, banner, done: false, ok: false };
+    });
+    // Rocks out by the banks, where the current (or paddling too long) takes you.
+    side = r.pick([-1, 1]);
+    const rocks = [0.19, 0.305, 0.565, 0.695, 0.825].map((u) => {
+      side = -side;
+      const z = side * (W + r.range(-0.05, 0.15)), x = way.x(u), yy = y(u), b = new Builder();
+      b.add('blob', '#8d8fa6', [0, 0.1, 0], [0.95, 0.75, 0.9]).add('blob', '#6f7190', [0.35, 0.35, -0.25], [0.55, 0.5, 0.55]).add('blob', '#ffffff', [-0.2, -0.15, 0], [1.25, 0.18, 1.15]);
+      const m = b.mesh(); m.position.set(x, yy, z); way.all.add(m);
+      way.mind('rock', x, yy + 0.3, z);
+      return { x, z, hit: false };
+    });
+    // The river itself, and foam along both banks.
+    const river = new Builder(), N = 90;
+    for (let k = 0; k < N; k++) {
+      const a = -0.02 + (k / N) * (JET + 0.03), b = a + (JET + 0.03) / N, ya = y(Math.max(0, a)) - 0.08, yb = y(b) - 0.08, fall = a >= LIP && a < FOOT;
+      const c = fall ? (k % 2 ? '#d9f3ff' : '#bfe8ff') : k % 2 ? '#5fc4f0' : '#7fd2f5';
+      river.quad([way.x(a), ya, BANK], [way.x(b), yb, BANK], [way.x(b), yb, -BANK], [way.x(a), ya, -BANK], c);
+    }
+    const water = river.mesh({ cast: false, receive: false, material: new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide }) });
+    water.renderOrder = 2;
+    way.all.add(water);
+    way.puffs(96, (k, o) => { const u = (k / 96) * JET, q = k % 2 ? 1 : -1; o.position.set(way.x(u) + r.range(-0.6, 0.6), y(u) - 0.2, q * r.range(BANK + 0.1, BANK + 0.8)); o.scale.set(r.range(0.9, 1.5), r.range(0.3, 0.5), r.range(0.5, 0.8)); });
+    way.puffs(18, (k, o) => { o.position.set(way.x(FOOT) + r.range(-1.5, 3), lo + r.range(-0.3, 0.6), r.range(-BANK, BANK)); o.scale.set(r.range(1.2, 2), r.range(0.5, 0.9), r.range(1, 1.6)); }); // spray at the foot of the falls
+    // A rainbow over the foot of the falls, to ride out under.
+    ['#ff5a5a', '#ff9d2e', '#ffe14a', '#6fd16f', '#3fa9ff', '#9a6cff'].forEach((c, n) => {
+      const bow = new THREE.Mesh(way.own(new THREE.TorusGeometry(9.2 - n * 0.32, 0.17, 5, 40, Math.PI).rotateY(Math.PI / 2)), glow(c, 0.55));
+      bow.position.set(way.x(FOOT) + 7, lo - 1.5, 0);
+      way.all.add(bow);
+    });
+    // The geyser: a column of water under you, once you get there.
+    const jet = new THREE.Mesh(SHAPES.tube, glow('#cdefff', 0.75));
+    jet.visible = false;
+    way.all.add(jet);
+
+    let z = 0, vz = 0, stun = 0, spin = 0, bumps = 0, over = false, down = false, spout = false;
+    return {
+      seconds: T, y, wall: 0.47, middle: { y: (hi + lo) / 2, z: 0 }, room: 7, early: 1.35, tally: 0.9,
+      feat: { word: 'Gates', of: gates.length, have: () => gates.filter((g) => g.ok).length },
+      spoiled: () => bumps > 0 || gates.some((g) => g.done && !g.ok), // a perfect ride goes through every gate and touches no rock
+      step(dt, held, t) {
+        stun = Math.max(0, stun - dt);
+        s.u = Math.min(1, s.u + (way.pace(dt) / T) * (stun ? 0.7 : 1));
+        const ease = way.ease(s.u);
+        vz += ((held ? V : -V) - vz) * (1 - Math.exp(-9 * dt)); // the paddle takes a stroke or two to bite, and so does the current
+        z += vz * dt * ease;
+        if (z > W) { z = W; vz = Math.min(vz, 0); }
+        if (z < -W) { z = -W; vz = Math.max(vz, 0); }
+        const home = smooth(clamp01((s.u - JET) / (1 - JET))); // up the geyser, into the middle, onto the new ledge
+        s.x = way.x(s.u); s.y = y(s.u) + (s.u < LIP || (s.u > FOOT && s.u < JET) ? Math.sin(t * 5 + s.x * 0.4) * 0.07 * ease : 0); s.z = z * (1 - home);
+        s.tilt = clamp(Math.atan(way.slope(y, s.u)), 0.8) * 0.9;
+        s.roll = (clamp(vz * 0.05, 0.3) + Math.sin(t * 3.1) * 0.05) * ease;
+        s.yaw = -clamp(vz * 0.05, 0.3) * ease;
+        spin *= Math.exp(-3 * dt);
+        s.twirl = spin;
+        s.air = s.u > LIP + 0.01 && s.u < FOOT;
+        way.mount.stroke?.(held && ease > 0.5);
+        if (!over && s.u > LIP) { over = true; way.emit('over'); }
+        if (!down && s.u > FOOT) { down = true; way.dip(-3.5); way.emit('plunge'); }
+        if (!spout && s.u > JET) { spout = true; way.dip(2); way.emit('geyser'); way.emit('breach'); }
+        jet.visible = spout && s.u < 0.985;
+        if (jet.visible) { const top = s.y - 0.15, foot = lo - 7; jet.position.set(s.x - 0.2, (top + foot) / 2, s.z); jet.scale.set(1.05 + Math.sin(t * 30) * 0.06, top - foot, 1.05); }
+        for (const g of gates) {
+          if (g.done || s.x < g.x) continue;
+          g.done = true; g.ok = Math.abs(s.z - g.z) < GATE;
+          g.banner.material.color.set(g.ok ? GOLD : '#8a90b8');
+          way.emit(g.ok ? 'gate' : 'gatemiss');
+        }
+        for (const q of rocks) {
+          if (q.hit || Math.abs(q.x - s.x) > 1.3 || Math.abs(q.z - s.z) > 1) continue;
+          q.hit = true; bumps++; stun = 0.45; spin += (q.z > 0 ? 1 : -1) * 2.4;
+          vz = -Math.sign(q.z) * 4;
+          way.fx?.puff(q.x, s.y + 0.4, q.z, 10, '#ffffff', 1.4);
+          way.emit('bump');
+        }
+      },
+      coach: (held) => ['Hold: paddle right', 'Let go: drift left', held ? 0 : 1, held ? 'down' : ''],
+      // Steers for the next gate, a moment ahead of where it drifts to.
+      want() { const g = gates.find((q) => !q.done), to = g ? g.z : 0; return z + vz * 0.12 < to ? 'down' : 'up'; },
+      view: { from: [-11, 6.4, 0.4], ahead: 5, z: 1, side: 0.2 }, // from behind and well back, so both banks and their rocks are on a phone screen
+    };
+  },
+
+  /**
+   * Floating in a soap bubble. Tap to pop it and drop like a stone; tap again to blow a new one, which catches you and
+   * floats you back up. The corn hangs low, in dips: pop to dive down to it, and blow a bubble in time to sweep through.
+   */
+  bubble(way, s) {
+    const { r, dock, end } = way, T = 6.4, G = 26, UP = 2.6, CATCH = 5.5, TOP = 3, FLOOR = -4.4, TERM = -15, HOME = 0.88;
+    const base = (u) => way.y(u) + 0.4 + Math.sin(Math.PI * u) * 1.2;
+    /** One small step of floating or falling. p: { h, v, on } (on: in a bubble). */
+    const fly = (p, dt) => {
+      if (p.on) p.v += (UP * clamp((TOP - p.h) / 1.3, 1) - p.v) * (1 - Math.exp(-CATCH * dt)); // the bubble catches you, then floats up to the top
+      else p.v = Math.max(TERM, p.v - G * dt);
+      p.h += p.v * dt;
+      if (p.h < FLOOR) { p.h = FLOOR; p.v = 6; p.on = true; p.bounced = true; } // a cloud bounces you back up, in a new bubble
+    };
+    // Four dives, worked out by floating the ride through once: pop here, blow a new bubble then.
+    const dives = [0.16, 0.3, 0.61, 0.77].map((u) => ({ u: u + r.range(-0.012, 0.012), fall: r.range(0.3, 0.46), back: 0, low: null, path: [] }));
+    {
+      const p = { h: 0, v: 0, on: true }, H = 1 / 120;
+      let u = 0, c = 0, d = null, tt = 0;
+      while (u < HOME) {
+        c += H; u += (H * smooth(clamp01(c / 0.5))) / T; tt += H;
+        const next = dives.find((q) => q.pop == null && u >= q.u);
+        if (next && p.on) { // never so deep that the clouds below would have to bounce you
+          d = next; d.pop = u; d.t0 = tt; p.on = false;
+          const room = p.h - (FLOOR + 1.5);
+          d.fall = Math.max(0.16, Math.min(d.fall, (-4.73 + Math.sqrt(4.73 ** 2 + 52 * Math.max(0, room))) / 26));
+        }
+        if (d && !p.on && tt - d.t0 >= d.fall) { p.on = true; d.back = u; }
+        fly(p, H);
+        if (d && tt - d.t0 < d.fall + 0.7) { d.path.push({ u, h: p.h, t: tt }); if (!d.low || p.h < d.low.h) d.low = { u, h: p.h, t: tt }; }
+      }
+    }
+    // The corn: at the bottom of each dive, and either side of it.
+    [[-0.13, 0.08, 0.36], [-0.1, 0.28], [-0.1, 0.28], [-0.13, 0.08, 0.36]].forEach((ts, k) => {
+      const d = dives[k];
+      for (const dt of ts) { const q = d.path.reduce((a, b) => (Math.abs(b.t - d.low.t - dt) < Math.abs(a.t - d.low.t - dt) ? b : a)); way.corn_(way.x(q.u), base(q.u) + q.h, 0, q.u); }
+    });
+    // Your bubble: see-through, with a shine and a rainbow rim.
+    const ball = new THREE.Group(), skin = new THREE.Mesh(SHAPES.ball, glow('#d8f4ff', 0.26)), shine = new THREE.Mesh(SHAPES.bead, glow('#ffffff', 0.85));
+    const rims = ['#ff9ec4', '#9fe6ff', '#fff3a0'].map((c, n) => { const m = new THREE.Mesh(way.own(new THREE.TorusGeometry(1, 0.025, 4, 32)), glow(c, 0.5)); m.rotation.set(n * 1.1, n * 0.7, 0); return m; });
+    skin.renderOrder = 3;
+    shine.position.set(-0.42, 0.5, 0.55); shine.scale.set(0.2, 0.13, 0.1);
+    ball.add(skin, shine, ...rims);
+    ball.scale.setScalar(0.001);
+    way.all.add(ball);
+    // Bubbles everywhere, drifting up past you, thickest where the clouds part.
+    const SUDS = 46, suds = way.puffs(SUDS, () => {}, SHAPES.bead, glow('#e6f7ff', 0.35)), o = new THREE.Object3D();
+    const blobs = Array.from({ length: SUDS }, (_, k) => { const u = k < 16 ? r.range(0.42, 0.62) : r.range(0.05, 0.95); return { x: way.x(u) + r.range(-2, 2), y: base(u) + r.range(-6, 4), z: r.range(3, 9) * r.pick([-1, 1]), s: r.range(0.25, 0.8), w: r.range(0.8, 1.6) }; });
+
+    const p = { h: 0, v: 0, on: true }, foxAt = new THREE.Vector3(dock.x - 1, dock.y, 0), lead = new THREE.Vector3();
+    let size = 0, gone = 0, burst = false, bounced = 0, clock = 0;
+    const planned = (u) => !dives.some((d) => u >= d.pop && u < d.back); // in a bubble, if you play it perfectly
+    s.x = dock.x; s.y = base(0); s.z = 0; s.pose = 'ride'; s.fox = foxAt;
+    return {
+      seconds: T, tally: 0.9, wall: 0.56, middle: { y: base(0.56) + 0.5, z: 0 }, room: 7.5, y: (u) => base(u) - 4,
+      press() {
+        if (s.u > HOME || s.u < 0.02 || burst) return;
+        p.on = !p.on;
+        if (p.on) { size = 0.35; way.emit('blow'); }
+        else { gone = 1; way.fx?.puff(s.x + 0.3, s.y + 0.6, 0, 10, '#e6f7ff', 1.3); way.emit('bpop'); }
+      },
+      step(dt, held, t) {
+        clock += dt;
+        s.u = Math.min(1, s.u + way.pace(dt) / T);
+        if (s.u > HOME && !p.on) { p.on = true; size = 0.35; way.emit('blow'); } // a new bubble, to float you in to land
+        if (!burst) for (let n = 0; n < 2; n++) fly(p, dt / 2); // once it bursts you are stepping off
+        if (p.bounced) { p.bounced = false; bounced++; size = 0.35; way.fx?.puff(s.x, s.y - 0.4, 0, 14, '#ffffff', 1.6); way.emit('cloudbounce'); }
+        const k = smooth(clamp01((s.u - HOME) / (1 - HOME)));
+        s.x = way.x(s.u); s.y = lerp(base(s.u) + p.h, end.y, k); s.z = 0;
+        s.pose = p.on ? 'ride' : 'air';
+        s.tilt = p.on ? Math.sin(t * 2.2) * 0.08 : clamp(p.v * -0.03, 0.4);
+        s.spin = 0; s.yaw = 0;
+        s.squash = p.on ? 1 + Math.sin(t * 7) * 0.04 : 1;
+        if (!burst && s.u > 0.985) { burst = true; p.on = false; gone = 1; way.fx?.confetti(s.x, s.y + 0.6, 0, 12); way.emit('burst'); }
+        // The bubble grows when blown, wobbles, and splits when popped.
+        if (p.on) { size += (1 - size) * (1 - Math.exp(-11 * dt)); gone = 0; } else gone = Math.max(0, gone - dt * 7);
+        const sz = p.on ? size : 1 + (1 - gone) * 0.5, wob = 1 + Math.sin(t * 9) * 0.04 + (p.on ? clamp(-p.v * 0.02, 0.15) : 0);
+        ball.visible = p.on || gone > 0;
+        ball.position.set(s.x + 0.1, s.y + 0.62, 0);
+        ball.scale.set(1.25 * sz * wob, (1.25 * sz) / wob, 1.25 * sz * wob);
+        skin.material.opacity = p.on ? 0.26 : 0.26 * gone;
+        rims.forEach((m, n) => { m.rotation.y += dt * (0.8 + n * 0.5); m.material.opacity = p.on ? 0.5 : 0.5 * gone; });
+        blobs.forEach((b, n) => { const yy = b.y + ((clock * b.w + n) % 10); o.position.set(b.x, yy, b.z); o.scale.setScalar(b.s); o.updateMatrix(); suds.setMatrixAt(n, o.matrix); });
+        suds.instanceMatrix.needsUpdate = true;
+        lead.set(s.x - 0.3, s.y - (p.on ? 0.75 : 0.25), -0.5); // the fox hangs on under your bubble, and falls with you
+        foxAt.lerp(lead, 1 - Math.exp(-9 * dt));
+        foxAt.x += (lead.x - foxAt.x) * (1 - Math.exp(-40 * dt)); // keeping up: it only swings up and down
+        s.foxSpin = 0.4 + Math.sin(t * 5) * 0.35;
+      },
+      coach: () => (s.u > HOME ? [] : p.on ? ['Tap: pop!', 'Dive to the corn', 0, 'tap'] : ['Tap: new bubble', '', 0, 'tap big']),
+      want: () => (s.u > 0.02 && s.u < HOME && planned(s.u) !== p.on ? 'tap' : 'up'),
+      get bounced() { return bounced; },
+      view: { from: [-10.5, 3.6, 6.2], ahead: 4.2, z: 0.95 },
+    };
+  },
+
+  /**
+   * A pogo stick, from drum to drum. Hold to squash the spring: a ring slides out over the next drum, to show where you will
+   * come down. Let go with it on the gold, and the corn on the way is yours. The last drum is a giant spring: come down on its
+   * gold and it fires you up and over in a triple flip, onto the new world.
+   */
+  pogo(way, s) {
+    const { r, dock, end } = way, D0 = 7, CH = 11, HOLD = 0.95, BULL = 0.8, PAD = 2.1, IDLE = 1.15, AIM = 0.3, F = 0.85, SET = 0.09;
+    const reach = (th) => D0 + CH * th; // how far a bounce goes, for how long you held
+    const pads = [];
+    let px = dock.x;
+    for (let k = -1; k < 4; k++) { // the first stands on its own rock, just past the plank; the rest float on clouds
+      if (k >= 0) px += r.range(10.5, 14);
+      const f = (px - dock.x) / (end.x - dock.x), big = k === 3, yy = k < 0 ? dock.y : way.y(f) + r.range(-0.6, 1.1) + (big ? 0.5 : 0);
+      const b = new Builder();
+      if (k < 0) b.add('blob', '#c9523c', [0, -1.7, 0], [1.8, 1.2, 1.6]).add('blob', '#ac4034', [0.2, -2.8, 0.1], [1.1, 1.3, 1]);
+      else for (const [x, y0, z, q] of [[-1, -1.5, -0.7, 1.1], [0.9, -1.55, 0.7, 1.15], [0.1, -1.8, -1.1, 0.9], [-0.5, -1.7, 1.1, 0.95], [1.2, -1.6, -0.5, 0.85]]) b.add('blob', '#ffffff', [x, y0 - (big ? 1.2 : 0), z], [q, q * 0.7, q]);
+      const top = new Builder();
+      if (big) {
+        top.add('tube', '#ffffff', [0, 0, 0], [PAD, 0.12, PAD]).add('tube', '#e2392f', [0, 0.01, 0], [1.35, 0.12, 1.35]).add('tube', GOLD, [0, 0.02, 0], [BULL, 0.12, BULL]);
+        for (let n = 0; n < 5; n++) b.add('tube', n % 2 ? '#c9d3e6' : '#8f9bb8', [0, -0.35 - n * 0.42, 0], [1.6 - n * 0.05, 0.2, 1.6 - n * 0.05]);
+      } else {
+        b.add('tube', '#e2392f', [0, -0.38, 0], [PAD, 0.7, PAD]).add('tube', '#ffffff', [0, -0.38, 0], [PAD + 0.02, 0.16, PAD + 0.02]).add('tube', '#ffcf1f', [0, -0.75, 0], [PAD + 0.04, 0.08, PAD + 0.04]);
+        top.add('tube', '#ffffff', [0, 0, 0], [PAD - 0.06, 0.08, PAD - 0.06]).add('tube', '#e2392f', [0, 0.01, 0], [1.35, 0.08, 1.35]).add('tube', GOLD, [0, 0.02, 0], [BULL, 0.08, BULL]);
+      }
+      const g = new THREE.Group(), face = top.mesh({ cast: false });
+      face.position.y = -0.04;
+      g.add(b.mesh(), face);
+      g.position.set(px, yy, 0);
+      way.all.add(g);
+      if (k >= 0) way.mind(big ? 'spring' : 'drum', px, yy, 0);
+      pads.push({ x: px, y: yy, g, big, sink: 0 });
+    }
+    const jump = (ax, ay, D, by, h, tf) => ({ ax, ay, D, by, h, tf });
+    const arc = (j, q) => (j.soft // up, over, and down soft onto the new world
+      ? [j.ax + j.D * (q * 0.45 + q * (2 - q) * 0.55), j.ay + (j.by - j.ay) * q * (2 - q) + 6.75 * j.h * q * (1 - q) ** 2]
+      : [j.ax + j.D * q, j.ay + (j.by - j.ay) * q + 4 * j.h * q * (1 - q)]);
+    const hop = (ax, ay, D, by) => jump(ax, ay, D, by, 0.022 * D * D, 0.42 + 0.02 * D); // the farther, the higher: a long one sails over the corn
+    // The corn hangs on the bounce from the middle of each drum to the middle of the next.
+    for (let k = 0; k < 4; k++) { const a = pads[k], b = pads[k + 1], j = hop(a.x, a.y, b.x - a.x, b.y); for (const q of [0.38, 0.64]) { const [x, yy] = arc(j, q); way.corn_(x, yy + F, 0, (x - dock.x) / (end.x - dock.x)); } }
+    const mega = (x, yy, bull) => ({ ...jump(x, yy, end.x - x, end.y - F, bull ? 6.5 : 3.6, bull ? 1.22 : 1.05), soft: true });
+    const last = pads[4], prize = [0.3, 0.52].map((q) => { const [x, yy] = arc(mega(last.x, last.y, true), q); return way.corn_(x, yy + F, 0, (x - dock.x) / (end.x - dock.x), true, false); }); // the giant spring's: they fly to you for its gold
+    // Where you would come down if you let go now: a ring on the next drum.
+    const ring = new THREE.Mesh(way.own(new THREE.TorusGeometry(0.55, 0.13, 6, 24).rotateX(Math.PI / 2)), glow('#ffffff'));
+    ring.visible = false;
+    way.all.add(ring);
+
+    let k = 0, mode = 'pad', clock = 0, th = 0, charging = false, tapped = false, j = null, bulls = 0, missed = 0, flips = 0, done = false, lastU = 0, from = null;
+    s.x = dock.x; s.y = dock.y + F; s.z = 0;
+    const land = (x) => { // on a drum: how near the gold?
+      const pad = pads[k + 1], dx = x - pad.x;
+      if (Math.abs(dx) > PAD) return false;
+      k++; mode = 'pad'; clock = 0; th = 0; charging = tapped = false;
+      pad.sink = 1; way.dip(-2.2);
+      const bull = Math.abs(dx) < BULL;
+      if (bull) bulls++; else missed++;
+      way.fx?.puff(x, pad.y + 0.1, 0, bull ? 10 : 5, bull ? GOLD : '#ffffff', 1.2);
+      if (bull) way.fx?.confetti(x, pad.y + 0.8, 0, 8);
+      way.emit(bull ? 'pbull' : 'pland');
+      if (pad.big) { mode = 'spring'; s.bull = bull; }
+      return true;
+    };
+    const go = (D, quiet = false) => {
+      const a = pads[k], b = pads[k + 1];
+      j = hop(s.x, a.y, D, b.y); mode = 'air'; clock = 0; charging = false; ring.visible = false;
+      flips = D > 12.2 ? 1 : 0;
+      a.sink = 0.6;
+      if (!quiet) way.emit('spring');
+    };
+    return {
+      seconds: 7, x: (u) => lerp(dock.x, end.x, u), y: (u) => way.y(u) - 1, wall: 0.53, middle: { y: lerp(dock.y, end.y, 0.55) + 2, z: 0 }, room: 7.5, early: 1.6, tally: 0.93,
+      feat: { word: 'Bullseyes', of: 4, have: () => bulls },
+      spoiled: () => missed > 0, // a perfect ride comes down on every gold
+      press() { if (mode === 'pad' && !charging) tapped = true; },
+      get still() { return mode === 'pad' || mode === 'spring'; },
+      step(dt, held, t) {
+        clock += dt;
+        for (const q of pads) { q.sink = Math.max(0, q.sink - dt * 4); q.g.scale.y = 1 - Math.sin(q.sink * Math.PI) * (q.big ? 0.3 : 0.12); q.g.position.y = q.y - Math.sin(q.sink * Math.PI) * 0.1; }
+        if (mode === 'pad') {
+          const pad = pads[k];
+          if (held && clock > SET) { if (!charging) way.emit('squash'); charging = true; th = Math.min(HOLD, th + dt); }
+          if (charging && (!held || th >= HOLD)) go(reach(th));
+          else if (tapped && !held && clock > SET) go(reach(0)); // just a tap: a little hop
+          else if (!charging && clock > IDLE) go(3.5, true); // standing about: it topples off
+          else {
+            const sq = charging ? smooth(th / HOLD) * 0.45 : Math.abs(Math.sin(clock * 7)) * 0.06;
+            s.y = pad.y + F - sq; s.squash = 1 - sq * 0.3;
+            s.tilt = charging ? -0.12 * (th / HOLD) : 0; s.flip = 0;
+            way.mount.squash?.(sq);
+            if (charging) {
+              const xl = s.x + reach(th), off = Math.abs(xl - pads[k + 1].x);
+              ring.visible = true; ring.position.set(xl, pads[k + 1].y + 0.22, 0);
+              ring.material.color.set(off < BULL ? '#ffffff' : off < PAD ? '#2a2f55' : '#ff5a5a'); // white on the gold, dark on the drum, red off it
+              ring.scale.setScalar(off < BULL ? 1.25 + Math.sin(t * 20) * 0.08 : 1);
+            }
+          }
+        }
+        if (mode === 'air' || mode === 'fall') {
+          const q = clock / j.tf, [x, yy] = arc(j, q);
+          s.x = x; s.y = yy + F; s.squash = 1;
+          s.tilt = -0.25; s.flip = -TAU * flips * smooth(clamp01((q - 0.1) / 0.75)) * (way.calm ? 0 : 1); // a long one turns a front flip
+          way.mount.squash?.(0);
+          if (mode === 'air' && q >= 1) { s.y = j.by + F; if (!land(x)) { mode = 'fall'; missed++; way.emit(j.D < pads[k + 1].x - j.ax ? 'pshort' : 'plong'); } }
+          else if (mode === 'fall' && yy < j.by - 2.2) { mode = 'save'; clock = 0; from = [s.x, s.y]; way.fx?.puff(s.x, s.y - 0.5, 0, 14, '#ffffff', 1.6); way.emit('rescue'); }
+        }
+        if (mode === 'save') { // a cloud bounces you up onto the drum you missed
+          const q = clamp01(clock / 0.6), pad = pads[k + 1];
+          s.x = lerp(from[0], pad.x, smooth(q)); s.y = from[1] + (pad.y + F - from[1]) * (1 - (1 - q) ** 2) + 1.4 * Math.sin(Math.PI * q);
+          s.tilt = -0.25 * (1 - q); s.flip = 0;
+          if (q >= 1) { k++; mode = pad.big ? 'spring' : 'pad'; clock = 0; th = 0; charging = tapped = false; s.bull = false; pad.sink = 1; }
+        }
+        if (mode === 'spring') { // the giant spring winds down under you, and lets go
+          const pad = pads[k], q = clamp01(clock / 0.32);
+          s.y = pad.y + F - Math.sin(q * Math.PI) * 0.5; s.tilt = 0; s.flip = 0;
+          pad.sink = Math.max(pad.sink, 0.5);
+          if (q >= 1) {
+            j = mega(s.x, pad.y, s.bull); mode = 'mega'; clock = 0; flips = s.bull ? 3 : 1;
+            for (const c of prize) { if (s.bull) c.fly = true; else if (!way.magnet) c.m.visible = false; }
+            way.dip(3);
+            way.emit(s.bull ? 'mega' : 'launch');
+          }
+        }
+        if (mode === 'mega') {
+          const q = clamp01(clock / j.tf), [x, yy] = arc(j, q);
+          s.x = x; s.y = yy + F;
+          const turn = smooth(clamp01((q - 0.08) / 0.78)) * (way.calm ? 0 : 1);
+          s.tilt = 0; s.flip = -TAU * flips * turn; s.spin = s.bull ? TAU * turn : 0; // three flips and a twist
+          if (q >= 1) { done = true; s.flip = 0; s.spin = 0; }
+        }
+        s.air = mode !== 'pad' && mode !== 'spring';
+        lastU = Math.max(lastU, done ? 1 : Math.min(0.999, clamp01((s.x - dock.x) / (end.x - dock.x))));
+        s.u = lastU;
+        way.mount.update?.(t, 0, 0);
+      },
+      coach() {
+        if (done || mode === 'mega' || mode === 'spring') return [];
+        if (mode !== 'pad') return ['Hold to squash the spring', 'Let go on the gold', 0, ''];
+        if (!charging) return ['Hold to squash the spring', 'Let go on the gold', 0, 'down'];
+        const off = Math.abs(s.x + reach(th) - pads[k + 1].x);
+        return off < BULL ? ['', 'Let go!', 1, 'big'] : ['Keep holding…', 'Let go on the gold', 0, 'down'];
+      },
+      // Holds from the moment it lands, and lets go a touch short of the middle of the gold.
+      want() {
+        if (mode !== 'pad' || clock < SET + 0.02) return 'up';
+        return !charging || s.x + reach(th) < pads[k + 1].x - AIM ? 'down' : 'up';
+      },
+      view: { from: [-11, 3.6, 6.4], ahead: 5.2, z: 1.02 },
+    };
+  },
 };
 const clamp = (k, m) => Math.max(-m, Math.min(m, k));
 
@@ -1189,7 +1585,7 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
     mind: (kind, x, y, z = 0) => hazards.push({ kind, x, y, z }),
     own: (g) => { owned.push(g); return g; },
     /** Hangs up a corn. A tied one can't be flown into: the game lets it go. */
-    corn_(x, y, z = 0, u = 0, tied = false) {
+    corn_(x, y, z = 0, u = 0, tied = false, seen = true) { // seen: false for one that only ever comes to you (nothing to aim at)
       const m = new THREE.Mesh(geo, paint);
       m.position.set(x, y + 0.6, z);
       m.scale.setScalar(2);
@@ -1198,11 +1594,11 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
       // earned: won by your own play (flown into, or let go by the ride for something you did). The magnet's pull doesn't count.
       const c = { m, u, tied, slow: 0, got: false, earned: false, home: m.position.clone(), get fly() { return flying; }, set fly(on) { if (on && !way.pulling) c.earned = true; flying = on; } };
       corn.push(c);
-      way.mind('corn', x, y + 0.6, z);
+      if (seen) way.mind('corn', x, y + 0.6, z);
       return c;
     },
-    puffs(n, put) {
-      const bank = new THREE.InstancedMesh(SHAPES.blob, cloudStuff, n);
+    puffs(n, put, shape = SHAPES.blob, stuff = cloudStuff) {
+      const bank = new THREE.InstancedMesh(shape, stuff, n);
       bank.frustumCulled = false;
       for (let k = 0; k < n; k++) { o.rotation.set(0, r.range(0, 3), 0); put(k, o); o.updateMatrix(); bank.setMatrixAt(k, o.matrix); }
       all.add(bank);
@@ -1499,6 +1895,9 @@ export function makeVoyage({ scene, from, to, x0, y0, rise = 0, seed, kind, calm
       if (kind === 'snowboard' && phaseName === 'ride') { if (!s.air) fx.trail(x - 1.1, y + 0.1, z + (Math.random() - 0.5) * 0.8, Math.random() < 0.6 ? '#ffffff' : '#dcecff', 0.2, 0.5, 0.45); else if (Math.random() < 0.4) fx.trail(x, y + 0.4, z, '#ffffff', 0.1, 0.4, 0.3); }
       if (kind === 'trampoline' && phaseName === 'ride' && (game.high ?? 0) >= 3 && bird.pose === 'air') fx.trail(x - 0.3, y + 0.5, z, Math.random() < 0.5 ? GOLD : '#ffffff', 0.12, 0.5, 0.25);
       if (kind === 'hotair' && phaseName === 'ride' && Math.random() < 0.25) fx.trail(x, y + 4.6, z, '#ffffff', 0.12, 0.8, 0.3);
+      if (kind === 'raft' && phaseName === 'ride') fx.trail(x - 1.2, y + 0.05, z + (Math.random() - 0.5) * 1.6, '#ffffff', 0.16, 0.5, 0.3); // a wake
+      if (kind === 'bubble' && phaseName === 'ride' && Math.random() < 0.3) fx.trail(x + (Math.random() - 0.5) * 1.5, y + 0.6, z, '#e6f7ff', 0.08, 0.9, 0.8);
+      if (kind === 'pogo' && phaseName === 'ride' && bird.pose === 'air' && Math.random() < 0.5) fx.trail(x, y, z, Math.random() < 0.5 ? GOLD : '#ffffff', 0.1, 0.4, 0.2);
       if (kind === 'phoenix') { fx.flame(x - 1.8, y - 0.5, z); fx.trail(x - 0.3, y, z + (Math.random() < 0.5 ? -2 : 2), Math.random() < 0.5 ? '#ff4a1c' : '#ffb01f', 0.15, 0.6, 0.3); }
     },
 

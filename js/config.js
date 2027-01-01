@@ -3,7 +3,7 @@
 // tools/publish-site.mjs updates what is there.
 // The build number shown small on the home screen, so friends can see they are on the same one. It goes up with every
 // publish, in step with the offline copy's name in sw.js (tests/version.test.js checks they match).
-export const VERSION = 38;
+export const VERSION = 39;
 
 export const SHARE_URL = 'https://jahrab22-spec.github.io/cluck-stop/';
 

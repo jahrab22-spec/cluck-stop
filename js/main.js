@@ -6,7 +6,7 @@ import { runPath, skidPath, flapPath, stopPoint, ticksToReach, flightHeight, set
 import { makeLedge, dailyLedge, todayKey, dailyNumber, DAILY_LEDGES, debutsFor } from './levels.js';
 import { buildLedge, biomeFor, makeClouds, cornShape, BACK, GAP, WORLD, BIOMES } from './world.js';
 import { warmGear } from './gear.js';
-import { makeVoyage, rideFor, cloudStuff, CORN, RIDES, CUES } from './voyage.js';
+import { makeVoyage, rideFor, rideSeed, cloudStuff, CORN, RIDES, CUES } from './voyage.js';
 import { makeBird, makeFox, FLOCK, birdById } from './birds.js';
 import { makePrize, makeTrap, makePack } from './prizes.js';
 import { makeFx } from './fx.js';
@@ -16,13 +16,14 @@ import { store, save } from './store.js';
 import { isEmote, mine, addMine, dropMine, openPicker, closePicker } from './emotes.js';
 import { unitOf, scoreText } from './dares.js';
 import { parseDare, dareHash, gameUrl, shareText, saveFile, buzz } from './share.js';
-import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STARS, needsTricks } from './courses.js';
+import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STARS, needsTricks, needsJumps } from './courses.js';
 import { fillCourses, openMaker, keepCourse, markCourse, courseStars, showNext } from './menus.js';
 import { runSeed, PIECES } from './pieces.js'; // set pieces: fresh Hard seeds only
 import { STUNT_TIPS, dealLine } from './blend.js'; // the Hard blend: Crazy bursts, Chaos finales, stunts
 import { hangY } from './stuntgear.js';
 import { ZIP } from './physics.js';
 import { CANNON, ROPE, THROWN, THROW_TICKS, thrownLeft, autoToss, tossHeight, ropeY, ropeAt } from './physics.js'; // tricks (w seeds)
+import { FAN, FLIPPER, bounceLeft, fanY, flipY, bounceY, onCushion } from './physics.js'; // jumps (v seeds)
 import { makeDuo, makeFlag, laneZ, SIDES, DUO_FLOORS, DUO_WINS, floorName, floorColors, isDecider, floorCards, firstFloor, duoLedge as duoLedgeOf, roundLine, championOf, knownFloor, MATCH_LENGTHS, FLOOR_MIXES, MAX_PLAYERS } from './duo.js';
 import { setupOf, bindSetup, describe, podiumHtml, lobbyHtml } from './lobby.js';
 import { gameOf, knownKo, koStandings, lastStanding, stampedeChampion, stampedeStandings, knownHearts, AIR_TIPS, AIRBORNE, HEARTS, HERD_WORLD } from './duo.js';
@@ -44,9 +45,9 @@ import { tickTwists, lockTwists, resetTwists, landCart, rollCart, lockBridge, tw
 import { makeTwistSign } from './twistgear.js';
 import { makeFinish, verdictOf, chase as chaseMark, fmtGap, stampsFor } from './finish.js';
 import { makeBest, paintCard, placeOf } from './highlight.js';
-import { POWERUPS, powerFor, orbAt, powerWorks, eyeRing, eyeLead, EYE_READY, anchorSkid, bumpSkid, twinSpot, twinJudge, inTwin, hatchFor, powerSeed, plainSeed, doubleSeed, MAX_DOUBLE, countJump, doubledNote } from './powerups.js'; // power-ups: bubbles on the run-up
+import { POWERUPS, powerFor, orbAt, powerWorks, eyeWindow, eyeCue, eyeSlowAt, EYE_SLOW, anchorSkid, anchorTap, bumpSkid, twinSpot, twinJudge, inTwin, hatchFor, powerSeed, plainSeed, doubleSeed, pw3Seed, MAX_DOUBLE, countJump, doubledNote, sockCatch, sockSkid, SOCK_REACH, grippy, rainCorn } from './powerups.js'; // power-ups: bubbles on the run-up
 import { whyNot as bagWhy, take as bagTake, carried as bagCarried, buy as bagBuy, giveBack as bagGiveBack, count as bagCount, MAX_BAG } from './bag.js'; // your pocket: shop power-ups you fire when you like
-import { makeOrb, makeEyeRing, makeRail, makeTwinPatch, makeAnchor, makePowerItem } from './prizes.js';
+import { makeOrb, makeEyeStrip, makeSockPad, makeRail, makeTwinPatch, makeAnchor, makePowerItem } from './prizes.js';
 
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -196,12 +197,12 @@ let dark = 0; // how far the lights have gone down
 let thudded = false, bubbled = false; // stopped against a raised drawbridge; gone into a slow-mo bubble
 
 /** A fresh set of ledges, picked so the first ride is one you've been on least, and the early ledges show you something new. */
-function newSeed(lead, powers = true, double = powers) {
+function newSeed(lead, powers = true, double = powers, pw3 = double, rides = true) {
   const times = (s) => store.rode[rideFor(s, WORLD)] ?? 0;
   const news = (s) => Object.entries(debutsFor(s)).filter(([at, f]) => at < 16 && !store.seen[f]).length;
   let best = null;
   for (let k = 0; k < 30; k++) {
-    const s = (powers ? (double ? doubleSeed : powerSeed) : plainSeed)(runSeed(Math.random, lead)); // marked, so only these deal the Hard blend. Older seeds build what they always did. Power seeds deal power-ups
+    const s = (powers ? (pw3 && double ? pw3Seed : double ? doubleSeed : powerSeed) : plainSeed)((rides ? rideSeed : String)(runSeed(Math.random, lead))); // rides: the raft, bubble and pogo stick too (voyage.js isRideSeed), marked before the power-ups mark theirs; // marked, so only these deal the Hard blend. Older seeds build what they always did. Power seeds deal power-ups
     if (best === null || times(s) < times(best) || (times(s) === times(best) && news(s) > news(best))) best = s;
     if (k > 9 && !times(best)) break;
   }
@@ -337,6 +338,7 @@ function prepareLedge() {
   cur.gear.reset();
   cur.gear.loop?.paint(path);
   cur.gear.cannon?.paint(path); // its gauge, for this run-up
+  cur.gear.fan?.paint(path); cur.gear.flipper?.paint(path); // jumps: the pole's bands, the flipper's lights
   trickReset();
   smashed = ported = false;
   bumped = hayed = false; // set pieces: the barrel and the haystack
@@ -558,7 +560,7 @@ function twistPay(gold, cm) {
   const L = cur.ledge;
   if (L.piece) { store.pieces ??= {}; store.pieces[L.piece] = (store.pieces[L.piece] ?? 0) + 1; } // set pieces: lessons left
   if (netStunt(L)) store.netStunts = (store.netStunts ?? 0) + 1; // net stunts: the finger at the bottom, the first few times
-  if (L.cannon || L.rope) { store.tricks ??= {}; const k = L.cannon ? 'cannon' : 'rope'; store.tricks[k] = (store.tricks[k] ?? 0) + 1; } // tricks: the same
+  if (trickKind(L)) { store.tricks ??= {}; const k = trickKind(L); store.tricks[k] = (store.tricks[k] ?? 0) + 1; } // tricks and jumps: the same
   store.twists ??= {};
   for (const f of TWISTS) if (L[f]) store.twists[f] = (store.twists[f] ?? 0) + 1;
   if (gold && L.cart) { cur.gear.cart.win(); run.carts = (run.carts ?? 0) + 1; checkGoal(); }
@@ -743,17 +745,17 @@ function runOut() {
 /* ---------- power-ups: bubbles on the run-up (powerups.js). Run through one and it changes how you play the next planks ---------- */
 
 const PW_LESSONS = 3; // planks each one is explained on, at the bottom
-let pwGo = { anchored: false, bump: null, bumpHit: false, twin: false }; // this go: what the power-ups did
-let pwEyeGold = false, pwEyeSoon = false; // the Hawk eye's ring is on gold right now (let go!), or about to be (get ready)
+let pwGo = { anchored: false, armed: false, told: false, bump: null, bumpHit: false, twin: false, sock: null, sockHit: false }; // this go: what the power-ups did. armed: tapped in the air, the anchor drops on landing
+let pwEye = null; // the Hawk eye on this go: { path, w } (powerups.js eyeWindow), and whether time is slowed right now
 let pwAnchor = null; // the anchor you dropped: { mesh, t }
-const pwRing = makeEyeRing();
-pwRing.root.visible = false;
-scene.add(pwRing.root);
+const pwStrip = makeEyeStrip();
+pwStrip.root.visible = false;
+scene.add(pwStrip.root);
 /** A run starts with none going, or with a mystery egg from the shop. */
 function powerStart() {
-  run.pw = { eye: 0, anchor: 0, bumper: 0, twin: 0, double: 0 }; // double: jumps, not planks
+  run.pw = { eye: 0, anchor: 0, bumper: 0, twin: 0, double: 0, socks: 0, boots: 0, rain: 0 }; // double: jumps, not planks
   run.egg = 0;
-  Object.assign(run, { pwGot: 0, anchors: 0, anchorGolds: 0, bumps: 0, twins: 0, hatched: 0 });
+  Object.assign(run, { pwGot: 0, anchors: 0, anchorGolds: 0, bumps: 0, twins: 0, hatched: 0, socked: 0, booted: 0, rained: 0, eyed: 0 });
 }
 /** The bubble over this ledge's run-up, dealt from the seed. Never in the daily or a Close Call. */
 function setOrb(l, kind = null) {
@@ -784,6 +786,11 @@ function powerOn() {
     cur.group.add(cur.rail.root);
     cur.extras.push(cur.rail);
   }
+  if (on.socks) {
+    cur.sockPad = makeSockPad(SOCK_REACH);
+    cur.group.add(cur.sockPad.root);
+    cur.extras.push(cur.sockPad);
+  }
   const first = Object.keys(on).find((k) => !store.seen[`pw-${k}`]);
   if (first) { // explained where it is used, after anything else this plank has to say. Flown over by jetpack, it waits for a plank you land on
     const was = $('banner').textContent, l = cur;
@@ -796,7 +803,7 @@ function powerOn() {
   showKit();
 }
 /** Every go on a plank starts with the anchor up and the bumper ready. */
-function powerReset() { pwGo = { anchored: false, bump: null, bumpHit: false, twin: false }; pwEyeGold = false; pwEyeSoon = false; }
+function powerReset() { pwGo = { anchored: false, armed: false, told: false, bump: null, bumpHit: false, twin: false, sock: null, sockHit: false }; pwEye = null; }
 /** Ran through the bubble. */
 function grabOrb(o) {
   o.taken = true;
@@ -848,11 +855,23 @@ function hatch() {
 /** Twin gold: a stop on the second spot is gold too. */
 const judged = (s) => (cur?.pw?.twin && cur.twin ? twinJudge(cur.ledge, s, cur.twin) : judge(cur.ledge, s));
 const bumperReady = () => !!cur?.pw?.bumper && run.pw.bumper > 0 && pwGo.bump == null && !replay;
+/** Sticky boots on this plank: ice and puddles grip like grass. Replays too, so they slide as you did. */
+const booted = () => !!cur?.pw?.boots;
 /** From letGo, once the slide is known: Twin gold's second spot, and the bumper waiting past the edge. */
 function powerLet() {
   if (!cur?.pw || replay) return;
   const L = cur.ledge;
   if (cur.pw.twin && verdict === 'safe' && inTwin(cur.twin, stop)) { verdict = 'perfect'; pwGo.twin = true; slides.let(null); } // the film of your best slide can't show it
+  if (booted()) slides.let(null); // nor a slide in Sticky boots
+  if (cur.pw.socks && run.pw.socks > 0 && verdict === 'fall' && pwGo.sock == null && sockCatch(L, stop) && !skid.slam && !(skid.flap && skidAt < skid.flap)) { // a little too far: spring back onto the gold
+    skid = sockSkid(L, skid);
+    stop = skid.s[skid.s.length - 1];
+    verdict = judged(stop);
+    pwGo.sock = skid.socked;
+    if (gateTick >= skid.s.length) gateTick = -1;
+    slides.let(null);
+    return;
+  }
   if (bumperReady() && verdict === 'fall' && stop > L.edge && !skid.slam) {
     skid = bumpSkid(L, skid);
     stop = skid.s[skid.s.length - 1];
@@ -883,19 +902,40 @@ function bumpHeld(v, n = null) {
   go('skid');
   return true;
 }
-/** Can the anchor go down now? Only on the ground, sliding, once a go. */
-const anchorable = () => !!cur?.pw?.anchor && run.pw.anchor > 0 && !pwGo.anchored && state === 'skid' && !replay && !!skid && pwGo.bump == null
-  && !(skid.flap && skidAt < skid.flap) && !flying && !loopA && !(skid.slam && skidAt < skid.slam) && skid.s.length - 1 - skidAt > 6;
+/** Feet on the plank in a slide, so an anchor can dig in: not in the air, mid-flap, slamming down, round a loop or bouncing off the bumper. */
+function grounded() {
+  if (state !== 'skid' || !skid || (skid.flap && skidAt < skid.flap) || flying || loopA || (skid.slam && skidAt < skid.slam) || pwGo.bumpHit) return false;
+  const k = Math.max(0, Math.min(skid.s.length - 1, Math.floor(skidAt)));
+  return !skid.air[k] && !skid.arc[k];
+}
+/** Can the anchor go down now? Only on the ground, sliding, once a go. Right up to the end of the slide, and before the bumper (it needn't bounce you then). */
+const anchorable = () => !!cur?.pw?.anchor && run.pw.anchor > 0 && !pwGo.anchored && !replay && grounded();
+/**
+ * A tap in a slide with an anchor in hand is the anchor's, never a feather's hop forward (powerups.js anchorTap). From
+ * press, before the feather. True when the tap was the anchor's, whatever it did.
+ */
+function anchorPress() {
+  if (state !== 'skid' || replay || !run?.pw || !skid || !cur) return false;
+  const k = anchorTap({ carried: run.pw.anchor, here: !!cur.pw?.anchor, used: pwGo.anchored || pwGo.armed, ground: grounded(), back: pwGo.bumpHit, short: verdict === 'short', feathers: run.feathers, fits: powerWorks('anchor', cur.ledge) });
+  if (k === 'pass') return false;
+  if (k === 'drop') { dropAnchor(); return true; }
+  if (k === 'arm') { pwGo.armed = true; buzz('light'); pop('Anchor ready!', 'It drops as you land'); return true; }
+  if (!cur.pw?.anchor && !pwGo.told) { pwGo.told = true; sound.clunk(); toast('Your anchor works from the next ledge'); } // 'eat'
+  return true;
+}
 /** Anchor: a tap in mid-slide and you stop dead. From press. */
 function dropAnchor() {
   if (!anchorable()) return false;
   const sk = anchorSkid(skid, skidAt);
   if (!sk) return false;
   pwGo.anchored = true;
+  pwGo.armed = false;
   run.anchors++;
   skid = sk;
   stop = sk.s[sk.s.length - 1];
   verdict = judged(stop);
+  pwGo.bump = null; // dropped before the bumper: it needn't bounce you, unless you are still going over
+  if (verdict === 'fall' && stop > cur.ledge.edge && bumperReady()) { skid = bumpSkid(cur.ledge, skid); stop = skid.s[skid.s.length - 1]; verdict = judged(stop); pwGo.bump = skid.bumped; }
   if (gateTick >= skid.s.length) gateTick = -1;
   slides.let(null);
   sound.brake();
@@ -913,6 +953,8 @@ function dropAnchor() {
 function powerLanded(gold) {
   if (!run?.pw || !cur || cur.pwSpent) return;
   cur.pwSpent = true;
+  if (cur.pw?.boots) run.booted++;
+  if (cur.pw?.rain) rainPay(gold);
   store.pwTaught ??= {};
   for (const k of Object.keys(cur.pw ?? {})) {
     if (!cur.pw[k]) continue;
@@ -923,6 +965,17 @@ function powerLanded(gold) {
   if (pwGo.anchored && gold) run.anchorGolds++;
   if (gold && run.egg > 0 && --run.egg === 0) setTimeout(() => { if (run?.pw && document.body.dataset.screen === 'play') hatch(); }, 650);
   showKit();
+}
+/** Corn rain: every stop pays corn, the closer to the edge the more. Corn only: the jump counts as it always does. */
+function rainPay(gold) {
+  const cm = Math.max(0, (cur.ledge.edge - stop) * CM_PER_UNIT), got = earn(rainCorn(cm, gold), 'rain');
+  if (!got) return;
+  run.rained += got;
+  const b = bird.root.position;
+  for (let k = 0; k < 3; k++) fx.puff(b.x + (k - 1) * 0.3, b.y + 1.6, 0, 4 + Math.round(got / 3), '#ffcf1f', 0.6); // it rains on you
+  sound.corn(Math.min(9, 2 + Math.round(got / 2)));
+  setTimeout(() => { if (document.body.dataset.screen === 'play') toast(`Corn rain  +${got}${cm <= 15 ? '  so close!' : ''}`); }, 480);
+  checkGoal();
 }
 /** The HUD: what you carry and how long it lasts. Lit up when it is working on this plank. */
 function powerChips() {
@@ -935,15 +988,41 @@ function powerHint() {
   if (!cur?.pw || !run || run.alone || replay || document.body.dataset.screen !== 'play') return null;
   const p = cur.pw, fresh = (k) => (store.pwTaught?.[k] ?? 0) < PW_LESSONS, early = state === 'ready' || state === 'run';
   if (p.anchor && run.pw.anchor > 0 && !pwGo.anchored && fresh('anchor')) {
-    if (anchorable()) return ['', 'Tap to drop anchor!', 1, 'tap big'];
+    if (anchorable() && !(verdict === 'short' && run.feathers > 0)) return ['', 'Tap to drop anchor!', 1, 'tap big']; // stopping short with a feather, the tap is a flap
     if (early) return ['Let go, then', 'tap to stop dead', state === 'run' ? 0 : -1, state === 'run' ? 'down' : ''];
   }
-  if (p.eye && fresh('eye') && early) return pwEyeGold ? ['', 'Let go now!', 1, 'big'] : pwEyeSoon ? ['Get ready…', 'let go on gold', 0, 'down'] : ['Watch the ring:', 'let go on gold', 0, state === 'run' ? 'down' : ''];
+  if (p.eye && run.pw.eye > 0 && early && pwEye?.slow) return ['', 'Let go now!', 1, 'big']; // always: time only slows to say so
+  if (p.eye && run.pw.eye > 0 && fresh('eye') && early) return state === 'run' ? ['Time slows at the strip:', 'let go on it', 0, 'down'] : ['Hawk eye:', 'let go on the gold strip', 0, ''];
+  if (p.socks && run.pw.socks > 0 && fresh('socks') && early) return ['Springy socks:', 'a bit too far is gold', -1, ''];
+  if (p.boots && run.pw.boots > 0 && fresh('boots') && early) return ['Sticky boots:', 'the ice grips like grass', -1, ''];
+  if (p.rain && run.pw.rain > 0 && fresh('rain') && early) return ['Corn rain:', 'closer stops pay more', -1, ''];
   if (p.twin && fresh('twin') && early) return ['Two gold spots:', 'stop on either', -1, ''];
   if (p.bumper && run.pw.bumper > 0 && fresh('bumper') && early) return ['Bumper on the edge:', 'go for it!', -1, ''];
   return null;
 }
-/** Every frame: bubbles bob and get grabbed, the eye's ring follows your stop, the bumper bounces, the anchor digs in. */
+/**
+ * Hawk eye on this go: the strip (powerups.js eyeWindow), worked out once a go from the path you run. null: not working
+ * here, or no hold stops on gold. Sticky boots count too.
+ */
+function eyeNow() {
+  if (!cur?.pw?.eye || !(run.pw.eye > 0) || !path || replay || run.pass?.net?.ghost) return null;
+  if (pwEye?.path !== path || pwEye.l !== cur) {
+    const L = booted() ? grippy(cur.ledge) : cur.ledge;
+    pwEye = { path, l: cur, w: eyeWindow(L, path, { twin: cur.pw.twin ? cur.twin : null, fever: !!cur.fever }), slow: false };
+  }
+  return pwEye.w;
+}
+/** Every frame of a run: how fast the ledge's clock runs for the Hawk eye. 1, or EYE_SLOW as you reach the strip. */
+function eyeClock() {
+  const w = state === 'run' ? eyeNow() : null, on = !!w && eyeSlowAt(w, ticks);
+  if (pwEye && on !== pwEye.slow) {
+    pwEye.slow = on;
+    if (on) { run.eyed++; sound.tape(false); buzz('light'); fx.ring(wx(path.s[w.c]), cur.y + 0.1, 10, '#ffcf1f', 0.6); }
+    else if (state === 'run') sound.tape(true); // held on past it: full speed again (letting go says enough by itself)
+  }
+  return on ? EYE_SLOW : 1;
+}
+/** Every frame: bubbles bob and get grabbed, the eye's strip waits on the run-up, the bumper bounces, the anchor digs in. */
 function powerFrame(dt) {
   if (!run || !cur) return;
   const L = cur.ledge;
@@ -957,19 +1036,27 @@ function powerFrame(dt) {
   if (o && !o.taken && !replay && ['run', 'skid'].includes(state) && birdS >= o.s - 0.2) grabOrb(o);
   if (cur.twinPatch) { const c = (cur.twin.a + cur.twin.b) / 2; cur.twinPatch.root.position.set(c, cur.top(c) + 0.012, 0); cur.twinPatch.update(time); if (!calm.matches && Math.random() < dt * 8) fx.trail(wx(lerp(cur.twin.a, cur.twin.b, Math.random())), cur.y + 0.22, (Math.random() - 0.5) * 1.4, '#fff3b0', 0.07, 0.6, 0.1); } // it sparkles, like gold paint
   if (cur.rail) { cur.rail.root.position.set(L.edge + 0.1, cur.top(L.edge - 0.03), 0); cur.rail.root.visible = run.pw.bumper > 0 || pwGo.bumpHit; cur.rail.update(dt, time); }
-  // Hawk eye: where you would stop if you let go now.
-  const eyeOn = !!cur.pw?.eye && run.pw.eye > 0 && state === 'run' && !replay && !!path;
-  pwRing.root.visible = eyeOn;
-  if (eyeOn) {
-    const rate = pace * slow; // a reaction time ahead of you, the same in seconds in slow motion (powerups.js eyeLead)
-    const r = eyeRing(L, path, Math.min(ticks, path.s.length - 1), { twin: cur.pw.twin ? cur.twin : null, fever: !!cur.fever, lead: eyeLead(rate), ready: eyeLead(rate, EYE_READY) });
-    const gold = r.end === 'perfect';
-    if (gold && !pwEyeGold) { sound.ding(); buzz('light'); } // felt as well as seen: let go now
-    pwEyeGold = gold;
-    pwEyeSoon = r.soon;
-    pwRing.root.position.set(wx(r.s), cur.y + (r.s <= L.edge ? cur.top(r.s) : 0) + 0.03, 0);
-    pwRing.show(r.soon ? 'soon' : r.end, time);
-  } else { pwEyeGold = false; pwEyeSoon = false; }
+  // Hawk eye: the gold strip on the run-up, where letting go stops on gold.
+  const w = eyeNow();
+  pwStrip.root.visible = !!w && ['ready', 'run'].includes(state) && !replay;
+  if (pwStrip.root.visible) {
+    const a = path.s[w.a], b = Math.max(path.s[w.b], a + 0.06), h = (s) => cur.y + (s < L.cliff ? cur.height(s) : cur.top(s));
+    pwStrip.root.position.set(wx((a + b) / 2), (h(a) + h(b)) / 2 + 0.02, 0);
+    pwStrip.place(b - a, Math.atan2(h(b) - h(a), b - a));
+    pwStrip.update(time, !!pwEye?.slow);
+  }
+  if (cur.sockPad) { cur.sockPad.root.position.set(L.edge, cur.top(L.edge - 0.03) - 0.02, 0); cur.sockPad.root.visible = run.pw.socks > 0 || pwGo.sockHit; cur.sockPad.update(dt, time); }
+  if (pwGo.sock != null && !pwGo.sockHit && state === 'skid' && skidAt >= pwGo.sock) { // the socks: as you reach the edge
+    pwGo.sockHit = true;
+    run.socked++;
+    cur.sockPad?.hit();
+    sound.sproing();
+    buzz('heavy');
+    fx.ring(wx(L.edge), cur.y + 0.3, 12, '#35c46a', 0.8);
+    fx.confetti(wx(L.edge), cur.y + 0.6, 0, 12);
+    toast('Sproing! Springy socks: back onto gold'); // the landing says how close, as ever
+    checkGoal();
+  }
   // The bumper: as you reach it on the way out.
   if (pwGo.bump != null && !pwGo.bumpHit && state === 'skid' && skidAt >= pwGo.bump) {
     pwGo.bumpHit = true;
@@ -1068,14 +1155,27 @@ const FIRE = {
     banner('Gold fever!', 'go', 'All-gold planks, double corn');
   },
   mystery() { gotPower('mystery'); },
+  hawk() { gotPower('eye'); }, // powerups.js: from the next plank, as a bubble's would
+  socks() { gotPower('socks'); },
   double() {
     run.pw.double = Math.min(MAX_DOUBLE, (run.pw.double ?? 0) + DOUBLE_JUMPS);
     pop('Double jumps!', `Your next ${run.pw.double} jumps count twice`, 'gold');
     if (!store.seen['pw-double']) { store.seen['pw-double'] = true; save(); setTimeout(() => { if (document.body.dataset.screen === 'play') toast('Every jump adds 2 while the ×2 lasts'); }, 900); }
   },
 };
-/** The buttons, up from the bottom corner (right, or left for left hands): one for each kind you carry, with how many. Greyed out when it can't be used right now. */
-let bagKey = '', bagHintAt = 0;
+/** The buttons, a rail high on the outside edge (right, or left for left hands): one for each kind you carry, with how many. Greyed out when it can't be used right now. */
+let bagKey = '', bagHintAt = 0, bagPlaced = 0;
+/** Where the rail goes: under whatever sits in that top corner (the feathers and the free dodge, or the chips), and never below BAG_FLOOR of the screen, where thumbs come down to run. */
+const BAG_FLOOR = 0.56;
+function bagPlace() {
+  const box = $('bag'), lefty = store.pocketSide === 'left';
+  const under = (lefty ? ['left'] : ['feathers', 'freebie', 'b-pause']).map((id) => $(id)?.getBoundingClientRect()).filter((q) => q && q.height > 0).map((q) => q.bottom);
+  const top = Math.round(Math.max(56, ...under) + 8), b = box.children[0];
+  const gap = parseFloat(getComputedStyle(box).rowGap) || 9, step = b ? b.offsetHeight + gap : 59; // only whole buttons show; the rest are a tap on the tab away
+  const fit = Math.max(2, Math.floor((innerHeight * BAG_FLOOR - top - 16 + gap) / step));
+  document.body.style.setProperty('--bag-top', `${top}px`);
+  box.style.maxHeight = `${fit * step + 16 - gap}px`; // 8px padding above and below: whole buttons only
+}
 function bagFrame(force = false) {
   const s = bagNow(), list = s.solo ? bagCarried(store.bag) : [];
   const key = list.map(([id, n]) => `${id}${n}${bagWhy(id, s) ? '-' : '+'}`).join(' ');
@@ -1087,7 +1187,7 @@ function bagFrame(force = false) {
   if (show && !bagHintAt) { bagHintAt = performance.now(); store.bagHints = (store.bagHints ?? 0) + 1; save(); }
   const up = show && !busy && performance.now() - bagHintAt < 7000;
   if (hint.hidden === up) hint.hidden = !up;
-  if (up) { const top = $('bag').getBoundingClientRect().top; hint.style.bottom = `${Math.round(Math.max(innerHeight - top + 8 + ($('bag-more').hidden ? 0 : 38), innerHeight * 0.09 + 150))}px`; } // above the column, clear of the coach
+  if (list.length && performance.now() - bagPlaced > 400) { bagPlaced = performance.now(); bagPlace(); bagMore(); } // the chips over a lefty rail come and go
   if (key === bagKey && !force) return;
   bagKey = key;
   const box = $('bag'), have = new Map([...box.children].map((b) => [b.dataset.id, b]));
@@ -1099,7 +1199,9 @@ function bagFrame(force = false) {
       b.tabIndex = -1; // never takes the space bar away from running
       b.dataset.id = id;
       b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${id === 'double' ? 'pw-double' : id}"/></svg><i aria-hidden="true">TAP</i><b></b>`;
-      b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); wakeAudio(); fireItem(id); });
+      b.addEventListener('pointerdown', (e) => bagDown(e, id, b));
+      b.addEventListener('pointerup', (e) => bagUp(e, true));
+      b.addEventListener('pointercancel', (e) => bagUp(e, false));
       b.addEventListener('click', (e) => { if (e.detail === 0) fireItem(id); }); // a keyboard or a screen reader: a pointer has fired it already
     }
     const why = bagWhy(id, s);
@@ -1110,30 +1212,75 @@ function bagFrame(force = false) {
   });
   box.replaceChildren(...keep);
   box.classList.toggle('new', (store.bagFired ?? 0) < 3); // TAP on each button, until you have fired a few
-  const gap = parseFloat(getComputedStyle(box).rowGap) || 9, step = box.children[0] ? box.children[0].offsetHeight + gap : 67; // only whole buttons show; the rest are a scroll away
-  box.style.maxHeight = `${Math.max(2, Math.floor((innerHeight * (innerHeight > 720 ? 0.5 : 0.46)) / step)) * step + 16 - gap}px`; // 9px padding above, 7 below: whole buttons only
+  bagPlace();
+  const gap = parseFloat(getComputedStyle(box).rowGap) || 9, step = box.children[0] ? box.children[0].offsetHeight + gap : 59;
   box.scrollTop = Math.min(box.scrollHeight - box.clientHeight, Math.round(box.scrollTop / step) * step); // one used up never leaves half a button showing
+  bagPlaced = performance.now();
   bagMore();
 }
 
-/** More kinds than fit: a tab above the column shows how many are out of sight, and a tap brings the next ones in. A swipe
- *  can't do it, since a button fires the moment it's touched. */
+/*
+ * A button fires on a tap: down and up on it, quickly. Run presses used to land on the buttons and fire them, so:
+ *  - a touch that stays down longer than BAG_TAP is a run press that happened to land there. Nothing fires, and it goes
+ *    to the game from the moment it touched, so the run is none the shorter for it;
+ *  - a touch within BAG_RHYTHM of a tap on the game (tapping away on a ride, a dodge, the anchor, a flap) is the game's too,
+ *    unless a finger is still holding to run: then it is another finger, and meant;
+ *  - a finger that slides off the button before it lifts fires nothing.
+ * A deliberate tap is as quick as ever, and a finger already holding to run keeps running.
+ */
+const BAG_TAP = 260, BAG_RHYTHM = 250; // ms
+let gameTouchAt = -1e9; // the last touch on the game: a press or a let-go
+const bagTouch = new Map(); // pointerId: { id, t, x, y, b, game, timer }
+function bagDown(e, id, b) {
+  e.preventDefault();
+  e.stopPropagation();
+  wakeAudio();
+  if (e.button > 0) return;
+  const t = stamp(e), touch = { id, t, x: e.clientX, y: e.clientY, b, game: false, timer: 0 };
+  try { b.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
+  bagTouch.set(e.pointerId, touch);
+  touch.toGame = () => { // it was never meant for the pocket
+    if (touch.game) return;
+    touch.game = true;
+    clearTimeout(touch.timer);
+    b.classList.remove('down');
+    if (pointer === null && !duo) { pointer = e.pointerId; press(t); }
+  };
+  if (pointer === null && t - gameTouchAt < BAG_RHYTHM) { touch.toGame(); return; } // a finger still holding to run is not the one tapping here: that tap is meant
+  b.classList.add('down');
+  touch.timer = setTimeout(touch.toGame, BAG_TAP);
+}
+function bagUp(e, lifted) {
+  const touch = bagTouch.get(e.pointerId);
+  if (!touch) return;
+  e.preventDefault();
+  e.stopPropagation();
+  bagTouch.delete(e.pointerId);
+  clearTimeout(touch.timer);
+  touch.b.classList.remove('down');
+  if (touch.game) { lift(e); return; } // a run press: this is its let-go
+  const r = touch.b.getBoundingClientRect(), pad = 14;
+  const on = e.clientX >= r.left - pad && e.clientX <= r.right + pad && e.clientY >= r.top - pad && e.clientY <= r.bottom + pad;
+  if (lifted && on) fireItem(touch.id);
+}
+
+/** More kinds than fit: a tab under the rail shows how many are out of sight, and a tap brings the next ones in. A swipe
+ *  can't do it: the rail takes no swipes, so a thumb can't scroll it by accident either. */
 function bagMore() {
   const box = $('bag'), tab = $('bag-more'), r = box.getBoundingClientRect();
   const out = [...box.children].filter((b) => { const q = b.getBoundingClientRect(); return q.top < r.top - 2 || q.bottom > r.bottom + 2; });
   tab.hidden = !out.length || getComputedStyle(box).display === 'none';
   if (tab.hidden) return;
-  const above = out.filter((b) => b.getBoundingClientRect().bottom < r.top + 2).length; // none above: the tab takes you back down
-  tab.textContent = above ? `▲ +${above}` : `▼ +${out.length}`;
-  tab.setAttribute('aria-label', `${above || out.length} more power-ups`);
-  tab.style.bottom = `${Math.round(innerHeight - r.top + 6)}px`;
+  const below = out.filter((b) => b.getBoundingClientRect().top > r.bottom - 2).length; // none below: the tab takes you back up
+  tab.textContent = below ? `▼ +${below}` : `▲ +${out.length}`;
+  tab.setAttribute('aria-label', `${below || out.length} more power-ups`);
+  tab.style.top = `${Math.round(r.bottom - 7)}px`; // over the padding, where the next button's TAP would peek in
 }
 function bagPage() {
-  const box = $('bag'), r = box.getBoundingClientRect(), kids = [...box.children]; // the first kind sits lowest
-  const next = kids.find((b) => b.getBoundingClientRect().bottom < r.top + 2) ?? kids[0]; // the lowest one above the window, or round to the start
-  if (!next) return;
+  const box = $('bag'), r = box.getBoundingClientRect(), kids = [...box.children]; // the first kind sits at the top
+  const next = kids.find((b) => b.getBoundingClientRect().top > r.bottom - 2); // the first one under the window, or round to the start
   box.style.scrollSnapType = 'none';
-  box.scrollTop += next.getBoundingClientRect().bottom - (r.bottom - 7); // it lands where the lowest button sits
+  box.scrollTop = next ? box.scrollTop + next.getBoundingClientRect().top - (r.top + 8) : 0; // it lands where the top button sits
   box.style.scrollSnapType = '';
   bagMore();
 }
@@ -1464,6 +1611,7 @@ const stamp = (e) => (Math.abs(e.timeStamp - performance.now()) < 1000 ? e.timeS
 
 function press(ts) {
   wakeAudio();
+  gameTouchAt = ts; // the pocket leaves taps in the game's rhythm to the game
   const s = document.body.dataset.screen;
   if (s === 'over') { if (state === 'over' && clock > 0.55) again(); return; }
   if (s === 'play' && replay) { skipReplay(); return; }
@@ -1472,7 +1620,7 @@ function press(ts) {
   if (s === 'home') { screen('play'); showScore(); }
   if (state === 'lunge') { held = true; dodge(); return; }
   if (state === 'voyage') { held = true; voyage.press(); return; }
-  if (dropAnchor()) return; // power-ups: a tap in mid-slide drops the anchor
+  if (anchorPress()) return; // power-ups: a tap in mid-slide is the anchor's, with one in hand
   if (run.feathers > 0 && useFeather()) return;
   if (notMyGo()) return;
   held = true;
@@ -1496,6 +1644,7 @@ function startHold(ts) {
 }
 
 function release(ts) {
+  gameTouchAt = ts;
   held = stale = false;
   if (state !== 'run' || replay || notMyGo(false)) return;
   letGo(bent(ts));
@@ -1524,7 +1673,7 @@ function letGo(ts) {
   if (cur.ledge.slide || cur.ledge.bridge) sound.clunk();
   if (path.s[n] > cur.ledge.edge && !(cur.ledge.net != null && path.air[n])) { if (!bumpHeld(path.v[n])) beginFall(path.v[n], 'held'); return; }
   birdS = path.s[n];
-  skid = skidPath(cur.ledge, path.s[n], path.v[n], path.air[n], path.arc[n]);
+  skid = skidPath(booted() ? grippy(cur.ledge) : cur.ledge, path.s[n], path.v[n], path.air[n], path.arc[n]); // power-ups: Sticky boots grip on ice
   gateTick = gateHit(cur.ledge, skid, (ts - plankFrom) / 1000);
   stop = skid.s[skid.s.length - 1];
   landCart(cur.ledge, (ts - plankFrom) / 1000, (skid.s.length - 1) / 480);
@@ -1856,7 +2005,7 @@ const lip = () => { const L = cur.ledge; return L.gap && stop < L.gap.b ? L.gap.
 /** Follows a flight off a trampoline or a net. `air` is how many ticks of it are left. */
 function flight(air, bounce = false) {
   const L = cur.ledge;
-  if (air === ZIP || air === CANNON || air === ROPE || air <= THROWN) return; // hanging from the zipline: see hang(). In the cannon, on the rope, thrown: see trick()
+  if (air === ZIP || air === CANNON || air === ROPE || air <= THROWN || air === FAN || air === FLIPPER || bounceLeft(air) > 0) return; // hanging from the zipline: see hang(). In the cannon, on the rope, in a jump, thrown: see trickStep()
   // Net stunts: a trampoline on a ledge with a net is a trampoline's flight (bounce: one off a skid, which is always one).
   const a = airOf(L, air), net = a.kind === 'net' && !bounce;
   air = a.kind === 'spring' ? a.left : air;
@@ -1905,15 +2054,20 @@ function hang(air, s) {
 
 /* ---------- tricks (w seeds): the cannon and the rope swing ---------- */
 
-let inTrick = '', tossed = false; // 'cannon' or 'rope' while you are in it, 'toss' while it throws you; the throw has begun
+let inTrick = '', tossed = false, bounces = 0; // 'cannon' or 'rope' while you are in it ('fan', 'flipper', 'bounce' for the jumps), 'toss' while it throws you; the throw has begun
 const TRICK_LESSONS = 3;
-function trickReset() { inTrick = ''; tossed = false; bird.root.visible = true; }
+function trickReset() { inTrick = ''; tossed = false; bounces = 0; bird.root.visible = true; }
+/** Which trick or jump a ledge has, as store.tricks counts them, or ''. */
+const trickKind = (L) => (L.cannon ? 'cannon' : L.rope ? 'rope' : L.fan ? 'fan' : L.flipper ? 'flipper' : L.castle ? 'castle' : '');
+/** The hop poseBird adds over a hole in the plank: none on a jump (that hole is the jump's). */
+const holeHop = (L, s) => (L.gap && !L.fan && !L.flipper && !L.castle && s > L.gap.a && s < L.gap.b ? Math.sin((Math.PI * (s - L.gap.a)) / (L.gap.b - L.gap.a)) * 0.32 : 0);
 /** Every frame of a run on a ledge with a trick: in the cannon (charging), hanging from the rope, or thrown for holding on too long. */
 function trickStep(air, s, dt) {
   const L = cur.ledge;
-  if (!L.cannon && !L.rope) return;
+  if (!trickKind(L)) return;
   const was = inTrick;
-  inTrick = air === CANNON ? 'cannon' : air === ROPE ? 'rope' : air <= THROWN ? 'toss' : '';
+  inTrick = air === CANNON ? 'cannon' : air === ROPE ? 'rope' : air === FAN ? 'fan' : air === FLIPPER ? 'flipper' : bounceLeft(air) > 0 ? 'bounce' : air <= THROWN ? 'toss' : '';
+  if (jumpStep(L, was, air, s, dt)) return;
   if (inTrick === 'cannon') {
     const c = L.cannon, k = clamp01((speed - c.lo) / (c.hi - c.lo));
     if (was !== 'cannon') { sound.clunk(); sound.stretch?.(); buzz('light'); pop('In!', 'Hold to charge', 'gold'); fx.puff(wx(c.at), cur.y + 0.4, 0, 5, '#ffffff', 0.7); }
@@ -1939,11 +2093,60 @@ function trickStep(air, s, dt) {
     tossFrame(k);
   } else if (was) { flying = false; flip = 0; bird.root.visible = true; }
 }
+/** The jumps (v seeds), every frame of a run: lifted by the fan, rolling down the flipper, bouncing on the castle. True if it was one. */
+function jumpStep(L, was, air, s, dt) {
+  if (inTrick === 'fan') {
+    const f = L.fan, k = clamp01((s - f.a) / ((f.drift * f.fill) / 480));
+    if (was !== 'fan') { sound.gust(); buzz('light'); pop('Lift!', 'Hold to rise', 'gold'); fx.puff(wx(s), cur.y + 0.3, 0, 6, '#ffffff', 0.8); }
+    flying = true;
+    airY = fanY(f, s);
+    flip = Math.sin(time * 5) * 0.12; // bobbing on the air
+    cur.gear.fan?.lift(k);
+    if (Math.random() < dt * 30) fx.trail(bird.root.position.x + (Math.random() - 0.5) * 0.5, bird.root.position.y - 0.1, 0, '#ffffff', 0.08, 0.4, 0.25);
+    return true;
+  }
+  if (inTrick === 'flipper') {
+    const f = L.flipper;
+    if (was !== 'flipper') { sound.clunk(); buzz('light'); pop('Roll!', 'Hold on…', 'gold'); }
+    flying = true;
+    airY = flipY(f, s);
+    flip = -(s - f.a) / 0.3; // tucked up into a ball, rolling
+    cur.gear.flipper?.roll(s);
+    shake = Math.max(shake, calm.matches ? 0 : 0.015 + 0.03 * ((s - f.a) / f.len));
+    return true;
+  }
+  if (inTrick === 'bounce') {
+    const c = L.castle, left = bounceLeft(air);
+    if (was !== 'bounce' || left >= c.fly - 1 && air !== lastBounce) { bounces++; sound.sproing(bounces); buzz('light'); cur.gear.castle?.bounce(s); if (bounces === 1) pop('Boing!', '', 'gold'); }
+    lastBounce = air;
+    flying = true;
+    airY = bounceY(c, left);
+    flip = -0.35 * Math.sin(Math.PI * (1 - left / c.fly)); // a little lean forward at the top
+    return true;
+  }
+  return false;
+}
+let lastBounce = 0;
 /** Off it goes: fired from the cannon, or let go of the rope. too: held on too long, so it did it by itself. */
 function launchTrick(too = false) {
   const L = cur.ledge;
   tossed = true;
   bird.root.visible = true;
+  if (L.fan) { // jumps: glide off the fan, or blown away off the top of it
+    sound.whoosh();
+    buzz('light');
+    pop(too ? 'Blown away!' : 'Glide!', too ? 'let go sooner' : '', too ? 'bad' : 'gold');
+    return;
+  }
+  if (L.flipper) { // flipped
+    cur.gear.flipper?.flip();
+    sound.clunk(); sound.whoosh();
+    buzz('heavy');
+    shake = Math.max(shake, calm.matches ? 0 : 0.2);
+    fx.confetti(wx(L.flipper.a + L.flipper.len * 0.6), cur.y + 0.5, 0, 8);
+    pop(too ? 'Tilt!' : 'Flip!', too ? 'too long!' : '', too ? 'bad' : 'gold');
+    return;
+  }
   if (L.cannon) {
     cur.gear.cannon?.fire();
     sound.boom();
@@ -1959,6 +2162,13 @@ function launchTrick(too = false) {
     pop(too ? 'Hold on…' : 'Wheee!', too ? 'too long!' : '', too ? 'bad' : 'gold');
   }
 }
+/** A frame of a flop down out of a bounce (jumps: the bounce castle), k of the way through it: flat, no somersault. */
+function flopFrame(k, dt) {
+  if (!tossed) { tossed = true; sound.flop(); buzz('light'); }
+  flying = k < 1;
+  flip = damp(flip, 0.5, 14, dt); // belly first
+  if (k >= 1 && onCushion(cur.ledge, birdS)) cur.gear.castle?.bounce(birdS);
+}
 /** A frame of a throw, k of the way through it: one somersault, landing upright. */
 function tossFrame(k) {
   if (!tossed) launchTrick();
@@ -1970,7 +2180,12 @@ function tossFrame(k) {
 /** What to say at the bottom on a trick, the first few times: each wants something new of your finger. */
 function trickCoach() {
   const L = cur.ledge;
-  if (!(L.cannon || L.rope) || state !== 'run' || !run || run.alone && !L.course || ((store.tricks?.[L.cannon ? 'cannon' : 'rope'] ?? 0) >= TRICK_LESSONS && !run.test)) return null;
+  if (!trickKind(L) || state !== 'run' || !run || run.alone && !L.course || ((store.tricks?.[trickKind(L)] ?? 0) >= TRICK_LESSONS && !run.test)) return null;
+  // jumps: each its own words
+  if (inTrick === 'fan') return onTarget ? ['', 'Let go now!', 1, 'big'] : ['Keep holding', 'Rise to the gold', 0, 'down'];
+  if (inTrick === 'flipper') return onTarget ? ['', 'Let go now!', 1, 'big'] : ['Keep holding', 'Roll to the gold', 0, 'down'];
+  if (inTrick === 'bounce') return onTarget ? ['', 'Let go now!', 1, 'big'] : ['Keep holding', 'Boing… boing…', 0, 'down'];
+  if (L.fan || L.flipper || L.castle) return [L.castle ? 'Hold to bounce' : 'Run on, holding', '', 0, 'down'];
   if (inTrick === 'cannon') return onTarget ? ['', 'Let go now!', 1, 'big'] : ['Keep holding', 'Wait for gold', 0, 'down'];
   if (inTrick === 'rope') return onTarget ? ['', 'Let go now!', 1, 'big'] : ['Hang on…', 'Wait for the top', 0, 'down'];
   if (L.net != null && flying) return ['Keep holding!', 'Ride it down', 0, 'down']; // net to cannon: the throw
@@ -2005,10 +2220,10 @@ function netCoach() {
 /** Shows where you would stop if you let go now. */
 function aim(n) {
   const L = cur.ledge;
-  target.visible = ((flying && L.net != null) || inTrick === 'cannon' || inTrick === 'rope') && state === 'run'; // tricks: where it would throw you
+  target.visible = ((flying && L.net != null) || ['cannon', 'rope', 'fan', 'flipper', 'bounce'].includes(inTrick)) && state === 'run'; // tricks and jumps: where it would throw you
   if (!target.visible) { onTarget = false; return; }
   const s = stopPoint(L, path, n);
-  const end = judge(L, s), on = end === 'perfect' || (end === 'safe' && !netStunt(L) && !L.cannon && !L.rope); // not over a hole in the plank either (net stunts and tricks: gold only)
+  const end = judge(L, s), on = end === 'perfect' || (end === 'safe' && !netStunt(L) && !trickKind(L)); // not over a hole in the plank either (net stunts, tricks and jumps: gold only)
   if (on && !onTarget) sound.ding();
   onTarget = on;
   target.position.set(wx(s) - 0.1, cur.y + (s < L.cliff ? cur.height(s) : 0) + 0.03, 0);
@@ -2796,6 +3011,7 @@ function endRun() {
     : run.cause === 'loop' ? 'Not enough speed for the loop.'
     : run.cause === 'seesaw' ? 'You slid back down the see-saw.'
     : verdict === 'fall' && L.seesaw ? 'You went past the middle.'
+    : verdict === 'fall' && L.gap && (L.flipper || L.fan) && stop <= L.gap.a + 1e-3 ? (L.flipper ? 'Drained! Hold on to roll down the flipper.' : 'Keep holding over the fan: it lifts you.') // jumps: skidded off the lip
     : verdict === 'fall' && L.gap && stop < L.gap.b ? 'Straight down the hole.'
     : run.cause === 'slow' && style === 'hard' ? 'On Hard, hold before you land.'
     : run.cause === 'held' ? 'You have to let go at some point.'
@@ -2895,6 +3111,7 @@ function goHome() {
     b.lastChild.textContent = store.bests[m] ? `Best ${store.bests[m]}` : 'New'; // jumps
   }
   $('mode-line').textContent = MODES[run.style].line;
+  paintHow();
   const done = store.daily?.key === todayKey();
   $('daily-tag').textContent = done ? `${store.daily.cm} cm` : 'New';
   $('b-daily').classList.toggle('hot', !done);
@@ -2909,6 +3126,20 @@ function goHome() {
     setTimeout(() => toast('New scoring: the big number counts jumps. Golds and tricks pay corn'), 700);
   }
 }
+
+/** How to play on the home screen: three steps until you have a few runs behind you, then one line and a button that opens them. */
+const HOW_RUNS = 3;
+let howOpen = false;
+function paintHow() {
+  const brief = (store.runs ?? 0) >= HOW_RUNS;
+  $('hint').classList.toggle('brief', brief && !howOpen);
+  $('hint').classList.toggle('open', brief && howOpen);
+  $('home').classList.toggle('teach', !brief || howOpen); // a small screen makes room for the steps: no goal line, a smaller title
+  $('b-how').textContent = howOpen ? 'Got it' : 'How to play';
+  $('b-how').setAttribute('aria-expanded', String(howOpen));
+}
+$('b-how').addEventListener('pointerdown', (e) => e.stopPropagation());
+$('b-how').addEventListener('click', () => { wakeAudio(); sound.tap(); howOpen = !howOpen; $('b-how').blur(); paintHow(); });
 
 function setBird(id) {
   store.bird = id;
@@ -3975,8 +4206,12 @@ const LANE_AT = { h: 3, r: 5, k: 3, th: 4, tl: 5, tc: 3 }; // where a duel (or T
  * would see no power-ups at all on one, so the host deals a double seed only if every phone says so, else the older kind.
  * tricks2: builds a w seed's ledges with the tricks (pieces.js isTrickSeed). The host deals a w seed only if every phone says so,
  * else a y seed if they all say nets, else a z seed.
+ * rides3: deals the river raft, the bubble and the pogo stick from a seed with the rides mark (voyage.js isRideSeed). An older
+ * phone would deal other rides on it, so the host marks a seed that way only if every phone says so.
+ * jumps3: builds a v seed's ledges with the jumps (pieces.js isJumpSeed). The host deals a v seed only if every phone says so, else a w
+ * seed if they all say tricks2. A course with a jump part only if every phone says jumps3.
  */
-const CAN = ['ko2', 'ghost', 'band', 'bot2', 'nets', 'parts', 'powers', 'tricks2', 'double'];
+const CAN = ['ko2', 'ghost', 'band', 'bot2', 'nets', 'parts', 'powers', 'tricks2', 'double', 'pw3', 'rides3', 'jumps3'];
 /** Who won games in this room, by name, so an end card can say "Series: You 2 · Ann 1". People only: computer birds change. */
 const series = { games: 0, wins: new Map() };
 let room = null, tally = [0, 0], theirBird = 'hen', hostName = null, hostVer = null, asked = new Set(), heardAt = [0, 0, 0, 0], seats = [], match = null, lastInfo = null; // asked: the lanes that want a rematch
@@ -4476,7 +4711,7 @@ function hostMatch(fresh, fill = false) {
     dropInvites(); // it has started: invites nobody answered go
     // A y seed deals the net stunts, which a phone from before them would build differently: only if every phone says it can.
     const all = (can) => seats.every((s) => s.slot === 0 || s.bot || s.can?.includes(can)); // a w seed deals the tricks too: only if every phone can
-    const set = setupOf(store), seed = newSeed(all('tricks2') ? undefined : all('nets') ? 'y' : 'z', all('powers'), all('double')); // power-ups only if every phone deals them, and Double jumps only if they all know it
+    const set = setupOf(store), seed = newSeed(all('jumps3') ? undefined : all('tricks2') ? 'w' : all('nets') ? 'y' : 'z', all('powers'), all('double'), all('pw3'), all('rides3')); // a v seed deals the jumps only if every phone can, else a w seed. Power-ups only if every phone deals them, and Double jumps only if they all know it
     seats = seats.filter((s, k) => k === 0 || s.bot || (!s.gone && room.isUp(s.who)));
     for (const s of seats) if (s.bot) s.bird = s.name = null; // a rematch deals the computer birds afresh, so no two matches look alike
     for (const s of seats) if (s.bot) dressBot(s);
@@ -4724,7 +4959,7 @@ function finishParty(title, why, nums, rows, rematch, corn = 0) {
 /** Can every phone in the room build this course? The new courses need protocol 7, stunt parts 'parts' and the tricks 'tricks2' (CAN). */
 function buildable(c) {
   const v7 = seats.every((q) => q.bot || (q.ver ?? 0) >= 7), can = (k) => seats.every((q) => q.slot === 0 || q.bot || q.can?.includes(k));
-  return (v7 || !c.v7) && (can('parts') || !c.stunt) && (can('tricks2') || !needsTricks(c));
+  return (v7 || !c.v7) && (can('parts') || !c.stunt) && (can('tricks2') || !needsTricks(c)) && (can('jumps3') || !needsJumps(c));
 }
 function startPass(n) {
   finish.forget();
@@ -5340,14 +5575,14 @@ function ghostHeard(kind, x, who) {
   if (kind === 'yh' && i > pk.on[k]) pk.on[k] = i;
   if (room.host) for (const q of seats) if (q.slot > 0 && q.slot !== k && !q.bot && !q.away && !q.gone && q.can?.includes('ghost')) room.sendTo(q.who, kind, ...m, k);
 }
-/** Every frame: the ghosts on your ledge. Hidden on rides, jetpacks, replays, the pause screen and once you're out. */
+/** Every frame: the ghosts on your ledge and the next one. Hidden on rides, jetpacks, replays, the pause screen and once you're out. */
 function ghostFrame(dt) {
   const pk = run?.pack;
   if (!pk || pk.mine || pk.final || document.body.dataset.screen !== 'play' || replay || ['voyage', 'jet', 'over'].includes(state) || !cur) { ghosts.hide(); return; }
   const quiet = LIVE.has(state) ? 'hidden' : ''; // "2 ahead" makes way for the cm of your stop
   if (aheadChip.style.visibility !== quiet) aheadChip.style.visibility = quiet;
   const rate = pk.line.some((b, k) => !b.out && !pk.bots.has(k)) ? 1 : 4, now = performance.now();
-  const shown = ghosts.frame({ i: run.i, cur, now, vt: pk.vt + (Math.min(1000, now - pk.at) / 1000) * rate, edge: cur.ledge.edge, fogged: cur.fogged && !!cur.ledge.fog, dark, out: pk.line.map((b) => b.out), time, dt });
+  const shown = ghosts.frame({ i: run.i, cur, next, retry: pk.game === 'rush', now, vt: pk.vt + (Math.min(1000, now - pk.at) / 1000) * rate, edge: cur.ledge.edge, fogged: cur.fogged && !!cur.ledge.fog, dark, out: pk.line.map((b) => b.out), time, dt });
   if (shown && !pk.taught && now - pk.began > 3800) { // the first two games: say what they are
     pk.taught = true;
     if ((store.seen.ghosts ?? 0) < 2) { store.seen.ghosts = (store.seen.ghosts ?? 0) + 1; save(); toast('See-through birds are the others, live'); }
@@ -5522,7 +5757,7 @@ function specCamera(dt) {
   const from = riding ? viewOf.set(...riding.from).normalize() : looping ? VIEW_LOOP : VIEW_PLAY;
   if (ride) { rate = 11; if (riding) { ahead = riding.ahead; z = riding.z + ride.reveal * 0.07; lens = calm.matches ? 30 : (riding.lens ?? 34 + ride.speed * 9) + ride.reveal * 5; } else { ahead = 2.6; z = 0.9; } }
   else if (r.phase === 'hop') { ahead = 2.4 * r.wide; z = r.wide * (r.hop?.flip ? 1.14 : 1); }
-  else if (r.phase === 'run') { const high = r.air === 'net' || r.air === 'zip'; ahead = (high ? 3.4 : 4.5) * r.wide; if (high) z = r.wide * 1.12; }
+  else if (r.phase === 'run') { const high = r.air === 'net' || r.air === 'zip' || r.air === 'rope' || r.air === 'toss'; ahead = (high ? 3.4 : 4.5) * r.wide; if (high) z = r.wide * 1.12; }
   else if (r.phase === 'skid') { ahead = lerp(1.6, 4.2, clamp01((f?.v ?? 0) / 6)); z = r.close ? 0.55 : 0.86; rate = r.close ? 7 : 5; }
   else if (r.phase === 'rest' || r.phase === 'totter' || r.phase === 'midair') { ahead = 1.2; z = r.how === 'p' || r.phase === 'totter' ? 0.55 : 0.75; if (spec.zeroT > 0) { ahead = 0.35; z = 0.3; rate = 10; } }
   else if (r.phase === 'caught') { ahead = 0.4; z = 0.6; }
@@ -5699,7 +5934,7 @@ function poseBird(dt, pose) {
   const step = L.net != null && !flying && !airY && birdS <= L.net + 1e-6 ? PAD_HEIGHT * smooth(clamp01((birdS - L.net + 0.6) / 0.5)) : 0;
   // Toes sit exactly at birdS, so what you see is what is measured. Somersaults turn about the middle.
   const mid = 0.55 * grow;
-  const gap = L.gap && birdS > L.gap.a && birdS < L.gap.b ? Math.sin((Math.PI * (birdS - L.gap.a)) / (L.gap.b - L.gap.a)) * 0.32 : 0; // a hop over the hole
+  const gap = holeHop(L, birdS); // a hop over the hole
   bird.root.position.set(wx(birdS) - 0.2 * grow + Math.sin(flip) * mid, cur.y + cur.height(birdS) - (L.seesaw ? 0 : sag) + airY + step + gap + mid * (1 - Math.cos(flip)), 0);
   if (loopA) { // feet on the inside of the track
     const c = Math.cos(loopA), s = Math.sin(loopA);
@@ -5720,7 +5955,7 @@ function step(dt, now, gap) {
   if (replay) rollReplay(dt);
   turnTick();
   if (run.pack) packWatch(); // Endless online: your go, for your ghost on the others' phones
-  const teach = !run.alone && state === 'run' && !calm.matches && (L.loop ? loopA > 0 && (store.loops ?? 0) < SLAM_LESSONS : (inTrick === 'cannon' || inTrick === 'rope') ? (store.tricks?.[inTrick] ?? 0) < TRICK_LESSONS : flying && L.net != null && store.slams < SLAM_LESSONS); // tricks too: the first times, the gauge and the swing go slower
+  const teach = !run.alone && state === 'run' && !calm.matches && (L.loop ? loopA > 0 && (store.loops ?? 0) < SLAM_LESSONS : ['cannon', 'rope', 'fan', 'flipper', 'bounce'].includes(inTrick) ? (store.tricks?.[trickKind(L)] ?? 0) < TRICK_LESSONS : flying && L.net != null && store.slams < SLAM_LESSONS); // tricks too: the first times, the gauge and the swing go slower
   if (L.bubble && state === 'run' && birdS >= L.bubble.a) { // inside the bubble: the ledge's clock runs slow
     slow = L.bubble.slow;
     holdStart += dt * 1000 * (1 - slow);
@@ -5730,6 +5965,12 @@ function step(dt, now, gap) {
     slow = onTarget || band ? 0.38 : 0.62;
     holdStart += dt * 1000 * (1 - slow);
     plankFrom += dt * 1000 * (1 - slow);
+  }
+  const eyed = !replay ? eyeClock() : 1; // power-ups: the Hawk eye slows time at its gold strip, as a slow-mo bubble does
+  if (eyed < slow) {
+    holdStart += dt * 1000 * (slow - eyed);
+    plankFrom += dt * 1000 * (slow - eyed);
+    slow = eyed;
   }
   if (state === 'run' && gap > 100) { holdStart += gap - 40; plankFrom += gap - 40; } // a stutter must not teleport the bird
   if (run.left != null && run.started && !['voyage', 'over'].includes(state) && !(rest && state === 'ready') && !(state === 'hop' && hop.glide)) {
@@ -5842,7 +6083,7 @@ function step(dt, now, gap) {
       coached = true; // shown early: people take about a quarter of a second to react
       banner('Let go!', 'go');
     }
-    if (s > L.edge + (flying && L.net != null ? 1.3 : flying && L.zip ? 0.8 : 0)) { if (!bumpHeld(speed, n)) beginFall(speed, 'held'); } // off a net, or the zipline's end (power-ups: or the bumper bounces you back)
+    if (s > L.edge + (flying && L.net != null ? 1.3 : flying && L.zip ? 0.8 : 0)) { if (trickKind(L)) stop = s; if (!bumpHeld(speed, n)) beginFall(speed, 'held'); } // off a net, or the zipline's end (power-ups: or the bumper bounces you back). Tricks and jumps throw you over the hole: that's where you went over
   } else if (state === 'skid') {
     const v = skid.v[Math.min(skid.v.length - 1, Math.floor(skidAt))];
     const near = Math.min(Math.abs(stop - L.edge), Math.abs(stop - L.cliff), L.gap ? Math.abs(stop - L.gap.a) : 9, L.gap ? Math.abs(stop - L.gap.b) : 9);
@@ -5891,7 +6132,8 @@ function step(dt, now, gap) {
     if (skid.slam && !slammed) {
       const k = clamp01(n / skid.slam);
       airY = skid.from * (1 - k * k) + (skid.lift ?? 0) * 4 * k * (1 - k);
-      if (skid.toss) tossFrame(k); // tricks: fired, or let go of the rope: a somersault on the way
+      if (skid.flop) flopFrame(k, dt); // jumps: let go in a bounce, a flop straight down
+      else if (skid.toss) tossFrame(k); // tricks: fired, or let go of the rope: a somersault on the way
       else flip = damp(flip, Math.round(flip / 6.2832) * 6.2832, 30, dt);
       fx.trail(wx(birdS), cur.y + airY + 1.1, 0, '#ffffff', 0.12, 0.3, 0.3);
       foxPose = 'run';
@@ -5907,6 +6149,7 @@ function step(dt, now, gap) {
       return;
     }
     if (impact > 0) { impact -= dt; slow = 0.22; }
+    if (pwGo.armed && !flapping && anchorable()) dropAnchor(); // tapped in the air: down it goes as your feet touch the plank
     if (flapping) {
       poseBird(dt, 'air');
       bird.root.position.y += Math.sin((skidAt / skid.flap) * Math.PI) * 0.75;
@@ -6508,7 +6751,7 @@ window.__cluck = {
   get clip() { return filmBlob && { size: filmBlob.size, type: filmBlob.type }; },
   get marks() { return marks.map((m) => m.cm); },
   /** Endless online: every time a ghost came to rest on your screen, and what each one is doing now. */
-  get ghosts() { return { log: ghosts.log.slice(), now: ghosts.peek() }; },
+  get ghosts() { return { log: ghosts.log.slice(), now: ghosts.peek().map((q) => { const r = q && ghosts.rootOf(q.k); if (!r) return q; _v.copy(r.position).project(camera); return { ...q, sx: +(_v.x / 2 + 0.5).toFixed(3), sy: +(0.5 - _v.y / 2).toFixed(3) }; }) }; },
   get finish() { return { said: finish.said, pace: finish.pace, cam: { ...finish.cam }, busy: finish.busy, lines: finish.lines }; },
   /** Test helper: your bird's feet as drawn this frame (the lowest point, the back of what is down there) and the plank's top under them. */
   get feet() {
@@ -6525,7 +6768,7 @@ window.__cluck = {
   fitBar() { barKey = ''; fitBar(); }, // the checks in tools/
   /** Spectating once you're out: whose run, which ledge, what their bird is doing; and the room's chat log. */
   set specBehind(s) { fastBehind = s; },
-  get spec() { return spec && { k: spec.k, on: specView.on, i: specView.i, phase: spec.r?.phase ?? null, x: spec.r?.x ?? null, watch: spec.pk.watch?.slice() ?? null, shown: document.body.classList.contains('spectating'), air: spec.r?.air ?? '', how: spec.r?.how ?? null, close: !!spec.r?.close, ride: specView.ride, slow: document.body.classList.contains('spec-slow'), behind: +((performance.now() - spec.td) / 1000).toFixed(2), cards: spec.cards, chip: document.getElementById('spec-live')?.textContent ?? '', ledge: specView.i >= 0 ? ledgeFor(specView.i) : null, cam: { eye: camera.position.toArray().map((q) => +q.toFixed(2)), focus: focus.toArray().map((q) => +q.toFixed(2)), bird: specView.root?.position.toArray().map((q) => +q.toFixed(2)), zoom: +zoom.toFixed(2), fov } }; },
+  get spec() { return spec && { k: spec.k, on: specView.on, i: specView.i, phase: spec.r?.phase ?? null, x: spec.r?.x ?? null, watch: spec.pk.watch?.slice() ?? null, shown: document.body.classList.contains('spectating'), air: spec.r?.air ?? '', how: spec.r?.how ?? null, close: !!spec.r?.close, ride: specView.ride, slow: document.body.classList.contains('spec-slow'), behind: +((performance.now() - spec.td) / 1000).toFixed(2), cards: spec.cards, chip: document.getElementById('spec-live')?.textContent ?? '', ledge: specView.i >= 0 ? ledgeFor(specView.i) : null, cam: { eye: camera.position.toArray().map((q) => +q.toFixed(2)), focus: focus.toArray().map((q) => +q.toFixed(2)), bird: specView.root?.position.toArray().map((q) => +q.toFixed(2)), scale: specView.root ? +(Math.max(...specView.root.scale.toArray()) / Math.max(1e-6, specView.grown)).toFixed(3) : null, zoom: +zoom.toFixed(2), fov } }; },
   get chat() { return { log: chatLog.list.map((e) => [e.k, e.what, e.kind]), room: roomChat(), lane: chatLane(), you: lobbyYou }; },
   get plan() { return duoPlan; },
   openOnline,
@@ -6579,7 +6822,7 @@ window.__cluck = {
   get prizeX() { return cur?.prize?.x; },
   get painted() { return !!cur?.painted; },
   /** Test helper: power-ups. pw: planks left of each, egg: golds until it hatches, on: what works on this plank, orb: the bubble here. */
-  get power() { return run && { pw: { ...run.pw }, egg: run.egg, on: { ...cur?.pw }, orb: cur?.orb ? { kind: cur.orb.kind, s: cur.orb.s, taken: !!cur.orb.taken } : null, nextOrb: next?.orb?.kind ?? null, twin: cur?.twin ?? null, ring: pwRing.root.visible, gold: pwEyeGold, soon: pwEyeSoon, ticks, lead: eyeLead(pace * slow), go: { ...pwGo }, s: birdS, v: speed, stop, verdict, got: run.pwGot, anchors: run.anchors, bumps: run.bumps, twins: run.twins, hatched: run.hatched }; },
+  get power() { return run && { pw: { ...run.pw }, egg: run.egg, on: { ...cur?.pw }, orb: cur?.orb ? { kind: cur.orb.kind, s: cur.orb.s, taken: !!cur.orb.taken } : null, nextOrb: next?.orb?.kind ?? null, twin: cur?.twin ?? null, strip: pwStrip.root.visible, eye: pwEye?.w ? { ...pwEye.w, cue: eyeCue(pwEye.w), slow: pwEye.slow } : null, ticks, go: { ...pwGo }, s: birdS, v: speed, stop, verdict, got: run.pwGot, anchors: run.anchors, bumps: run.bumps, twins: run.twins, hatched: run.hatched, socked: run.socked, booted: run.booted, rained: run.rained, eyed: run.eyed }; },
   dropAnchor: () => dropAnchor(),
   get pace() { return pace; },
   /** Milliseconds you have been holding, by the ledge's own clock. */
@@ -6624,7 +6867,7 @@ window.__cluck = {
     if (extra.bait !== false) setBait(cur, extra.bait);
     if (extra.painted) cur.paint();
     setPrize(cur, extra.prize);
-    run.pw = { eye: 0, anchor: 0, bumper: 0, twin: 0, double: 0, ...extra.pw }; // power-ups: what you carry, and the bubble here
+    run.pw = { eye: 0, anchor: 0, bumper: 0, twin: 0, double: 0, socks: 0, boots: 0, rain: 0, ...extra.pw }; // power-ups: what you carry, and the bubble here
     setOrb(cur, extra.power);
     setTwist(cur, extra.twist);
     scene.add(cur.group);

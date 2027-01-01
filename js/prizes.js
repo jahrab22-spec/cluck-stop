@@ -220,6 +220,28 @@ const POWER_MODELS = {
     for (const a of [0.785, -0.785]) b.add('box', w, [-0.1, -0.01, z], [0.15, t, 0.03], [0, 0, a]); // the ×
     for (const [x, y, sx, sy] of [[0.09, 0.09, 0.12, t], [0.135, 0.045, t, 0.1], [0.09, 0, 0.12, t], [0.045, -0.045, t, 0.1], [0.09, -0.09, 0.12, t]]) b.add('box', w, [x, y, z], [sx, sy, 0.03]); // the 2
   },
+  socks(b) { // Springy socks: a striped sock on a spring
+    const k = 1.45, at = (x, y) => [x * k, y * k, 0], sz = (x, y, z) => [x * k, y * k, z * k];
+    b.add('tube', '#35c46a', at(-0.05, 0.1), sz(0.13, 0.3, 0.13)); // the leg
+    b.add('ball', '#35c46a', at(0.05, -0.06), sz(0.2, 0.1, 0.12)); // the foot
+    for (const y of [0.05, 0.13, 0.21]) b.add('tube', '#ffffff', at(-0.05, y), sz(0.135, 0.035, 0.135));
+    b.add('tube', '#eafff0', at(-0.05, 0.26), sz(0.15, 0.04, 0.15)); // the cuff
+    for (let n = 0; n < 3; n++) b.add('tube', '#c9d1de', at(0.04, -0.17 - n * 0.055), sz(0.09 - n * 0.006, 0.022, 0.09 - n * 0.006)); // the spring
+  },
+  boots(b) { // Sticky boots: a brown boot with studs under it
+    const k = 1.3, at = (x, y, z = 0) => [x * k, y * k, z * k], sz = (x, y, z) => [x * k, y * k, z * k];
+    b.add('box', '#c07a3a', at(-0.06, 0.08), sz(0.17, 0.3, 0.15)); // the shaft
+    b.add('box', '#e0a060', at(-0.06, 0.24), sz(0.2, 0.05, 0.17)); // the cuff
+    b.add('box', '#c07a3a', at(0.05, -0.1), sz(0.34, 0.13, 0.16)); // the foot
+    b.add('box', '#4a2e1a', at(0.05, -0.18), sz(0.37, 0.04, 0.17)); // the sole
+    for (const x of [-0.08, 0.04, 0.16]) b.add('cone', '#4a2e1a', at(x, -0.225), sz(0.04, 0.05, 0.04), [Math.PI, 0, 0]); // studs
+    b.add('box', '#ffe0b0', at(0.02, -0.06, 0.085), sz(0.1, 0.02, 0.01)); // laces
+  },
+  rain(b) { // Corn rain: a little cloud raining corn
+    const k = 1.35;
+    for (const [x, y, r] of [[-0.13, 0.12, 0.12], [0.02, 0.17, 0.15], [0.15, 0.11, 0.11], [0.02, 0.08, 0.13]]) b.add('ball', '#cfdcf5', [x * k, y * k, 0], [r * k, r * 0.85 * k, r * 0.8 * k]);
+    for (const [x, y] of [[-0.14, -0.08], [0.0, -0.13], [0.13, -0.06], [-0.07, -0.24], [0.08, -0.22]]) b.add('ball', '#ffcf1f', [x * k, y * k, 0.03], [0.06 * k, 0.08 * k, 0.05 * k]);
+  },
   mystery(b) { // a speckled egg
     b.add('ball', '#c9a8ff', [0, 0, 0], [0.2, 0.27, 0.2]);
     for (const [x, y, z, c] of [[0.1, 0.12, 0.13, '#ff7fbf'], [-0.12, 0.02, 0.13, '#ffe36b'], [0.05, -0.12, 0.16, '#6be0ff'], [-0.03, 0.2, 0.09, '#ffe36b'], [0.15, -0.04, 0.09, '#6be0ff'], [-0.1, -0.15, 0.1, '#ff7fbf']]) b.add('ball', c, [x, y, z], [0.045, 0.045, 0.03]);
@@ -258,23 +280,67 @@ export function makeOrb(kind, facing, color) {
   };
 }
 
-/** Hawk eye: the ring on the ground where you would stop if you let go now. White, gold when that's gold, red past the edge. */
-export function makeEyeRing() {
+/**
+ * Hawk eye: a gold strip across the run-up, where letting go stops you on gold. Length 1 (scale it), laid flat, with a
+ * teal rim so it never reads as part of the plank. `focus`: time is slowed right now, let go: it glows and breathes.
+ */
+export function makeEyeStrip(width = 1.66) {
   const root = new THREE.Group();
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.5, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95, depthWrite: false }));
-  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.1, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#22c9a6', transparent: true, opacity: 0.9, depthWrite: false }));
-  dot.position.y = 0.002;
-  root.add(ring, dot);
+  const gold = new THREE.Mesh(new THREE.BoxGeometry(1, 0.02, width), new THREE.MeshBasicMaterial({ color: '#ffcf1f', transparent: true, opacity: 0.92 }));
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(1, 0.012, width + 0.12), new THREE.MeshBasicMaterial({ color: '#22c9a6' }));
+  const ends = [-0.5, 0.5].map((x) => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, width + 0.12), new THREE.MeshBasicMaterial({ color: '#ffffff' })); m.position.x = x; return m; });
+  rim.position.y = -0.004;
+  const bar = new THREE.Group(); // scaled to the strip's length; the white ends keep their width
+  bar.add(rim, gold);
+  const posts = new Builder(); // a gold post with a flag each side, so the strip can be seen from the start of the ledge
+  for (const s of [-1, 1]) {
+    posts.add('tube', '#ffcf1f', [0, 0.3, s * (width / 2 + 0.08)], [0.05, 0.6, 0.05]);
+    posts.add('box', '#ffcf1f', [0.13, 0.52, s * (width / 2 + 0.08)], [0.24, 0.15, 0.02]);
+    posts.add('ball', '#22c9a6', [0, 0.62, s * (width / 2 + 0.08)], 0.06);
+  }
+  const flags = posts.mesh();
+  root.add(bar, ...ends, flags);
   root.renderOrder = 3;
   return {
     root,
-    show(end, t) {
-      const gold = end === 'perfect', soon = end === 'soon'; // soon: gold in a moment, get ready
-      ring.material.color.set(gold ? '#ffcf1f' : soon ? '#ff9a2e' : end === 'fall' ? '#ff4b3e' : end === 'short' ? '#c7cdd8' : '#ffffff');
-      dot.material.color.set(gold ? '#ffcf1f' : soon ? '#ff9a2e' : '#22c9a6');
-      root.scale.setScalar(gold ? 1.2 + Math.sin(t * 26) * 0.1 : soon ? 1.06 + Math.sin(t * 12) * 0.05 : 1);
+    /** From a to b along the ground (x), sloping by `tilt` radians. */
+    place(len, tilt = 0) { bar.scale.x = Math.max(0.2, len); ends[0].position.x = -bar.scale.x / 2; ends[1].position.x = bar.scale.x / 2; root.rotation.z = tilt; },
+    update(t, focus) {
+      gold.material.color.setHSL(0.13, 1, focus ? 0.6 + Math.sin(t * 14) * 0.08 : 0.55 + Math.sin(t * 5) * 0.04);
+      for (const e of ends) e.scale.y = focus ? 1.6 : 1;
+      flags.scale.y = focus ? 1.15 + Math.sin(t * 14) * 0.06 : 1;
     },
-    dispose() { root.removeFromParent(); ring.geometry.dispose(); dot.geometry.dispose(); ring.material.dispose(); dot.material.dispose(); },
+    dispose() { root.removeFromParent(); flags.geometry.dispose(); for (const m of [gold, rim, ...ends]) { m.geometry.dispose(); m.material.dispose(); } },
+  };
+}
+
+/**
+ * Springy socks: a green springboard past the edge, as far out as a stop still springs you back (SOCK_REACH). See-through,
+ * so the drop still shows. It squashes when it throws you back.
+ */
+export function makeSockPad(reach, width = 1.5) {
+  const root = new THREE.Group();
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(reach, 0.03, width), new THREE.MeshBasicMaterial({ color: '#35c46a', transparent: true, opacity: 0.55, depthWrite: false }));
+  pad.position.x = reach / 2;
+  const coils = new Builder();
+  for (const z of [-width * 0.35, width * 0.35]) for (let k = 0; k < 4; k++) coils.add('tube', '#c9d1de', [reach * 0.6, -0.06 - k * 0.07, z], [0.07, 0.025, 0.07]);
+  const springs = coils.mesh();
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, width), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+  lip.position.x = reach;
+  root.add(pad, springs, lip);
+  let wob = 0;
+  return {
+    root,
+    hit() { wob = 1; },
+    update(dt, t) {
+      wob = Math.max(0, wob - dt * 1.8);
+      const k = Math.sin(t * 30) * wob;
+      pad.position.y = -0.05 * wob + k * 0.03;
+      lip.position.y = pad.position.y;
+      springs.scale.y = 1 - 0.35 * wob + k * 0.12;
+      pad.material.opacity = 0.5 + Math.sin(t * 4) * 0.08;
+    },
+    dispose() { root.removeFromParent(); pad.geometry.dispose(); pad.material.dispose(); springs.geometry.dispose(); lip.geometry.dispose(); lip.material.dispose(); },
   };
 }
 

@@ -13,6 +13,7 @@
 import { makeBird, makeFox } from './birds.js';
 import { goAt } from './ghosts.js';
 import { LOOP_R, ZIP, ZIP_HANG, AIR_TICKS, PAD_HEIGHT, CM_PER_UNIT, flightHeight, springHeight, airOf, zipHeight, slopeAt, setPlank, gateDrop, isZero, surfaceAt, beltAt } from './physics.js';
+import { CANNON, ROPE, THROWN, THROW_TICKS, thrownLeft, autoToss, tossHeight, ropeY, ropeAt } from './physics.js'; // tricks: the cannon and the rope swing
 import { tickTwists } from './twists.js';
 import { GAP, BACK, WORLD } from './world.js';
 import { makeVoyage, rideFor, CUES } from './voyage.js';
@@ -115,6 +116,9 @@ const TPS = 480;
 const clamp01 = (k) => Math.max(0, Math.min(1, k));
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 const TOTTER = 0.8, MIDAIR = 0.62, CHOMP = 0.3; // as long as your own (main.js)
+const TURN = Math.PI * 2;
+/** A throw from the cannon or the rope, k (0 to 1) of the way: the somersault your own bird does (main.js tossFrame). */
+const tossFlip = (k) => -TURN * smooth(clamp01(k * 1.1));
 /** Hanging from the zipline: toes this far up (stuntgear.js hangY, here so node can test it). */
 const hangY = (z, s) => (zipHeight(z, s) - ZIP_HANG) * (1 - (1 - clamp01((s - z.a) / 0.45)) ** 2);
 /** The lip they went over: the end of the plank, or a hole in it. */
@@ -136,6 +140,9 @@ export function filmAt(go, e, edge = go.ledge.edge0) {
   if (at.phase === 'run') {
     const j = Math.min(P.s.length - 1, Math.floor(go.n == null ? Math.min(e, go.cap) : e)), air = P.air[j];
     if (air === ZIP && L.zip) { out.air = 'zip'; out.h = hangY(L.zip, at.s); }
+    else if (air === CANNON && L.cannon) { out.air = 'cannon'; out.hide = true; out.charge = clamp01((at.v - L.cannon.lo) / Math.max(1e-6, L.cannon.hi - L.cannon.lo)); } // in the barrel, charging
+    else if (air === ROPE && L.rope) { out.air = 'rope'; out.h = ropeY(L.rope, at.s); out.flip = -0.6 * ropeAt(L.rope, at.s); } // hanging on, leaning with the swing
+    else if (air <= THROWN && (L.cannon || L.rope)) { const k = 1 - thrownLeft(air) / THROW_TICKS; out.air = 'toss'; out.h = tossHeight(autoToss(L), k); out.flip = tossFlip(k); } // held on too long: off it goes by itself
     else if (air > 0) {
       const a = airOf(L, air);
       if (a.kind === 'net') { out.air = 'net'; out.h = flightHeight(air); out.flip = -Math.PI * 4 * smooth(clamp01((1 - air / AIR_TICKS) * 1.08)); }
@@ -148,7 +155,8 @@ export function filmAt(go, e, edge = go.ledge.edge0) {
   if (how === 'p' || how === 's') out.cm = Math.max(0, (edge - end) * CM_PER_UNIT);
   if (at.phase === 'skid') {
     const S = go.skid, j = Math.max(0, Math.floor(e - go.n));
-    if (S.slam && j < S.slam) { out.air = S.drop ? 'drop' : 'slam'; out.h = S.from * (1 - (j / S.slam) ** 2); }
+    if (S.slam && j < S.slam && S.toss) { const k = j / S.slam; out.air = 'toss'; out.h = S.from * (1 - k * k) + (S.lift ?? 0) * 4 * k * (1 - k); out.flip = tossFlip(k); } // fired, or let go of the rope
+    else if (S.slam && j < S.slam) { out.air = S.drop ? 'drop' : 'slam'; out.h = S.from * (1 - (j / S.slam) ** 2); }
     else if (L.spring != null || L.hops) { const air = S.air[Math.min(S.air.length - 1, j)]; if (air > 0) { const a = airOf(L, air); out.air = 'spring'; out.h = springHeight(a.kind === 'spring' ? a.left : air, at.v); } }
     // A long way over: it goes as soon as the toes are past the lip (no totter), hanging in the air a moment first.
     if ((how === 'f') && over > 0.16 * CM_PER_UNIT && at.s > lip) {
@@ -168,6 +176,29 @@ export function filmAt(go, e, edge = go.ledge.edge0) {
   if (how === 'f' && go.cross != null) { const q = t + (go.skid.s.length - 1 - go.cross) / TPS; return { ...out, phase: q < MIDAIR ? 'midair' : 'fall', s: lip + 0.05, since: q < MIDAIR ? q : q - MIDAIR }; }
   if (t < MIDAIR) return { ...out, phase: 'midair', since: t };
   return { ...out, phase: 'fall', since: t - MIDAIR };
+}
+
+/**
+ * Where a bird is drawn for a moment of a go (filmAt), on ledge c as it is drawn (c.x, c.y, c.height(s), c.tip, c.ledge),
+ * as the spectator's bird and your own are: toes at s, up in the air, round a loop, somersaulting about its middle,
+ * tottering, hanging in mid-air or falling. size: the bird's size (1: full). Returns { x, y, rz }.
+ */
+export function placeBird(f, c, size = 1) {
+  const L = c.ledge, s = f.s, mid = 0.55 * size;
+  if (f.phase === 'wait' || f.phase === 'rest' && !f.h) return { x: c.x + s - 0.2 * size, y: c.y + c.height(Math.min(s, L.edge + 2)), rz: 0 };
+  if (f.phase === 'fall') { const t = f.since; return { x: c.x + s - 0.2 * size + 0.8 * t, y: c.y + c.height(Math.min(s, L.edge)) - 12 * t * t, rz: -t * 5 }; }
+  if (f.phase === 'midair') return { x: c.x + s - 0.2 * size + Math.min(0.15, f.since * 0.5), y: c.y + 0.05 + Math.sin(f.since * 30) * 0.03, rz: 0 };
+  if (f.phase === 'totter') return { x: c.x + s - 0.2 * size, y: c.y + c.height(Math.min(s, L.edge - 0.01)), rz: -(clamp01((f.since - 0.45) / 0.35) ** 2) * 1.1 };
+  if (f.loop) {
+    const cs = Math.cos(f.loop), sn = Math.sin(f.loop);
+    return { x: c.x + L.loop.at + LOOP_R * sn - 0.2 * size * cs, y: c.y + LOOP_R * (1 - cs) - 0.2 * size * sn, rz: f.loop };
+  }
+  const pad = L.net != null && !f.air && s <= L.net + 1e-6 ? PAD_HEIGHT * smooth(clamp01((s - L.net + 0.6) / 0.5)) : 0;
+  const gap = L.gap && s > L.gap.a && s < L.gap.b && !f.air ? Math.sin((Math.PI * (s - L.gap.a)) / (L.gap.b - L.gap.a)) * 0.32 : 0;
+  const flip = f.flip || 0;
+  let rz = flip || (L.seesaw && s > L.cliff ? c.tip ?? 0 : s < L.cliff ? Math.atan(slopeAt(L, s)) : 0);
+  if (f.air === 'slam' || f.air === 'drop') rz = 0;
+  return { x: c.x + s - 0.2 * size + Math.sin(flip) * mid, y: c.y + c.height(Math.min(s, L.edge + 2)) + f.h + pad + gap + mid * (1 - Math.cos(flip)), rz };
 }
 
 /**
@@ -247,7 +278,7 @@ export function makeSpectator(o) {
     drop();
     const bird = makeBird(v.bird), fox = makeFox();
     o.scene.add(bird.root, fox.root);
-    view = { k: v.k, id: v.bird, i: v.i, led: fresh(v.i), old: null, nx: null, bird, fox, hop: null, ride: null, x: 0, y: 0, rz: 0, foxS: -2.4, film: null, key: null,
+    view = { size: bird.root.scale.y, k: v.k, id: v.bird, i: v.i, led: fresh(v.i), old: null, nx: null, bird, fox, hop: null, ride: null, x: 0, y: 0, rz: 0, foxS: -2.4, film: null, key: null,
       since: 0, locked: false, streak: v.streak?.(v.i - 1) ?? 0, grow: 1, growV: 0, step: 0, mark: 0, fell: false, from: 0, said: '' };
   }
   /** Where the next ledge goes: after this one, as main.js lays them, or a world away past a ride. */
@@ -319,6 +350,12 @@ export function makeSpectator(o) {
         play('twang'); fx?.puff(X(second ?? L.net) + 0.5, Y + PAD_HEIGHT, 0, 8, '#ffffff', 1); fx?.confetti(X(second ?? L.net) + 0.5, Y + PAD_HEIGHT, 0, 8);
         say('Boiiing!', name, 'gold');
       } else if (q.kind === 'zip') { play('whoosh'); say('Wheee!', `${name} on the zipline`); }
+      else if (q.kind === 'cannon') { play('clunk'); fx?.puff(X(L.cannon.at), Y + 0.4, 0, 5, '#ffffff', 0.7); say('In!', `${name} in the cannon`, 'gold'); }
+      else if (q.kind === 'rope') { play('whoosh'); say('Grab!', `${name} on the rope`, 'gold'); }
+      else if (q.kind === 'toss') {
+        if (L.cannon) { g.cannon?.fire(); play('boom'); fx?.puff(X(L.cannon.at + 0.9), Y + 0.9, 0, 14, '#ffffff', 1.4); fx?.confetti(X(L.cannon.at + 0.9), Y + 0.9, 0, 10); say('Boom!', name, 'gold'); view.shake = 0.3; }
+        else { play('whoosh'); say('Wheee!', name, 'gold'); }
+      }
       else if (q.kind === 'slam' || q.kind === 'drop') play('whoosh');
       else if (q.kind === 'thump') {
         play('slam');
@@ -395,7 +432,7 @@ export function makeSpectator(o) {
       return { x: r.position.x, y: r.position.y, s };
     }
     const s = f.s, mid = 0.55 * view.grow;
-    r.visible = !view.fell;
+    r.visible = !view.fell && !f.hide; // in the cannon's barrel: out of sight
     let x, y, rz = 0;
     if (f.phase === 'fall') {
       const t = f.since;
@@ -438,6 +475,9 @@ export function makeSpectator(o) {
     }
     if (f.air === 'slam' || f.air === 'drop') fx?.trail(x + 0.2, y + 1.1, 0, '#ffffff', 0.12, 0.3, 0.3);
     if (f.air === 'zip') c.gear.zip?.ride(s, f.v);
+    if (f.air === 'cannon') { c.gear.cannon?.charge(f.charge); if (Math.random() < dt * 25) fx?.trail(c.x + L.cannon.at - 0.8, c.y + 0.45, 0, Math.random() < 0.5 ? '#ffcf1f' : '#ff8a1f', 0.08, 0.35, 0.25); }
+    if (f.air === 'rope') c.gear.rope?.ride(s);
+    if (f.air === 'toss' && Math.random() < 0.5) fx?.trail(x - 0.2, y + 0.5, 0, '#ffffff', 0.1, 0.3, 0.2);
     if (L.elastic) c.gear.elastic?.stretch(s - L.elastic.at);
     if (L.pins && c.gear.pins && (f.phase === 'run' || f.phase === 'skid')) { const n = c.gear.pins.hit(s, f.v); if (n) play('pins', n); }
     const loaded = ['run', 'skid', 'rest', 'totter'].includes(f.phase) && s > L.cliff && s <= L.edge + 0.05;
@@ -490,6 +530,9 @@ export function makeSpectator(o) {
     b.root.visible = voy.bird.show;
     const sq = voy.bird.squash, w = 1 / Math.sqrt(Math.max(0.3, sq));
     b.update(d, time, voy.bird.pose, 0);
+    // From its own size every frame: squashing the scale it had last frame compounds, bounce after bounce, until the bird
+    // fills the screen (a trampoline ride squashes it on every landing).
+    b.grow(view.grow);
     b.root.scale.set(b.root.scale.x * w, b.root.scale.y * sq, b.root.scale.z * w);
     view.fox.root.position.copy(voy.fox.p);
     view.fox.root.quaternion.copy(voy.fox.q);
@@ -503,6 +546,8 @@ export function makeSpectator(o) {
     get biome() { return (view?.ride && view.ride.v.wall.on ? view.nx?.biome : view?.led.biome) ?? null; },
     /** Who is drawn, and where: for the cheers over their head. */
     get root() { return view?.bird.root ?? null; },
+    /** For tests: the size the bird is drawn at when nothing squashes it (its root scale). */
+    get grown() { return view ? view.size * view.grow : 1; },
     /** For tests and the camera: what is on screen. */
     get ride() { return view?.ride ? { kind: view.ride.v.kind, u: view.ride.v.u, phase: view.ride.v.phase, rate: view.ride.rate } : null; },
     stop: drop,

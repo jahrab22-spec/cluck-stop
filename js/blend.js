@@ -5,7 +5,7 @@
 // something new are left as they are, so the game still teaches itself.
 // No graphics here, so tests and the simulator use it too. levels.js builds what this deals, and checks it is fair.
 import { hashString, makeRng } from './rng.js';
-import { PIECES, piecesFor, isBlend, isNetSeed, isTrickSeed, TRICK_STUNTS } from './pieces.js';
+import { PIECES, piecesFor, isBlend, isNetSeed, isTrickSeed, isJumpSeed, TRICK_STUNTS, JUMP_STUNTS } from './pieces.js';
 import { clashes, debutsFor, welcomes } from './levels.js';
 
 /** The floors a room or a run can pick. 'mix' is each style as it always was, except Hard, which gets the blend. */
@@ -23,6 +23,8 @@ export const RUN_CRAZY = [
 export const NET_CRAZY = [['net', 'nethop'], ['net', 'nethop', 'wind'], ['net', 'hop'], ['net', 'hop', 'long'], ['net', 'cart'], ['net', 'cart', 'chili']];
 /** And on a w seed (since the tricks), the cannon, the rope swing and a net into the cannon. */
 export const TRICK_CRAZY = [['cannon'], ['cannon', 'wind'], ['rope'], ['rope', 'ice'], ['net', 'cannon'], ['net', 'cannon', 'wind']];
+/** And on a v seed (since the jumps), the fan lift, the flipper and the bounce castle. */
+export const JUMP_CRAZY = [['fan'], ['fan', 'wind'], ['flipper'], ['flipper', 'ice'], ['castle'], ['castle', 'long']];
 /** On Easy, Crazy is gentler: one thing to learn at a time, and nothing that has to be timed in the air. */
 export const EASY_CRAZY = [['spring'], ['spring', 'water'], ['spring', 'hill'], ['portal'], ['portal', 'water'], ['portal', 'wind'], ['loop'], ['zip'], ['hop']];
 /** What a Chaos ledge piles up. */
@@ -42,6 +44,9 @@ export const STUNT_TIPS = {
   cannon: 'Cannon: run in and hold still. Let go when the gauge is on gold',
   rope: 'Rope swing: hold to grab it, then let go at the top of the swing',
   netcannon: 'Net to cannon: keep holding through the throw, into the cannon, then charge it',
+  fan: 'Fan lift: hold over the fan to float up. Let go a little early: you glide on',
+  flipper: 'Flipper: hold to roll down it, faster and faster. Let go and it flips you',
+  castle: 'Bounce castle: hold to bounce on. Let go over a cushion or the plank to drop',
 };
 
 /**
@@ -76,9 +81,11 @@ const RECENT_PIECES = 4, RECENT_FLOORS = 6;
 
 const keyOf = (f) => [...f].sort().join();
 /** The pool a Crazy or Chaos ledge is dealt from, for this style. */
-const poolOf = (kind, style, seed) => (kind === 'crazy' ? (style === 'easy' ? (isTrickSeed(seed) ? [...EASY_CRAZY, ...EASY_TRICKS] : EASY_CRAZY) : isTrickSeed(seed) ? [...RUN_CRAZY, ...NET_CRAZY, ...TRICK_CRAZY] : isNetSeed(seed) ? [...RUN_CRAZY, ...NET_CRAZY] : RUN_CRAZY) : chaosPool(style !== 'easy'));
+const poolOf = (kind, style, seed) => (kind === 'crazy' ? (style === 'easy' ? (isJumpSeed(seed) ? [...EASY_CRAZY, ...EASY_TRICKS, ...EASY_JUMPS] : isTrickSeed(seed) ? [...EASY_CRAZY, ...EASY_TRICKS] : EASY_CRAZY) : isJumpSeed(seed) ? [...RUN_CRAZY, ...NET_CRAZY, ...TRICK_CRAZY, ...JUMP_CRAZY] : isTrickSeed(seed) ? [...RUN_CRAZY, ...NET_CRAZY, ...TRICK_CRAZY] : isNetSeed(seed) ? [...RUN_CRAZY, ...NET_CRAZY] : RUN_CRAZY) : chaosPool(style !== 'easy'));
 /** Easy Crazy on a w seed: the cannon on its own (nothing in the air to time, and a gauge to watch). */
 export const EASY_TRICKS = [['cannon']];
+/** Easy Crazy on a v seed: the flipper too (it is on the ground, and it flips you as you let go). */
+export const EASY_JUMPS = [['flipper']];
 
 /**
  * What ledge i deals, or null when the blend has nothing to do with it (then it is built exactly as it always was).
@@ -124,7 +131,7 @@ function walk(seed, i, style, w, picked) {
     }
     if (d.kind === 'piece') { // the ones you haven't had this run first, and never one of the last few
       // The tricks (only a w seed has them) are new, so they come round a little more often until you have had them.
-      const ok = piecesFor(seed).filter((id) => PIECES[id].min <= n && !pieces.includes(id)), weigh = (id) => (had.has(id) ? 1 : TRICK_STUNTS.includes(id) ? 6 : 3);
+      const ok = piecesFor(seed).filter((id) => PIECES[id].min <= n && !pieces.includes(id)), weigh = (id) => (had.has(id) ? 1 : JUMP_STUNTS.includes(id) ? 7 : TRICK_STUNTS.includes(id) ? 6 : 3); // the jumps (v seeds) newer still
       let at = rng.next() * ok.reduce((a, id) => a + weigh(id), 0);
       const id = ok.find((q) => (at -= weigh(q)) <= 0) ?? ok.at(-1);
       if (id) { d.piece = id; pieces = [id, ...pieces].slice(0, RECENT_PIECES); had.add(id); } else d = { kind: 'plain' };
@@ -150,5 +157,5 @@ export function dealFeatures(deal, seed, i, k = 0) {
 
 /** A few words for the banner on a Chaos finale or a Crazy burst. */
 const NAMES = { water: 'Water', ice: 'Ice', mud: 'Mud', hill: 'Hills', boost: 'Boost', wind: 'Wind', belt: 'Belt', chili: 'Chilli', crates: 'Crates', gap: 'Broken plank', slide: 'Moving plank', giant: 'Mega bird',
-  spring: 'Trampoline', net: 'Bouncy net', portal: 'Portals', loop: 'Loop', hop: 'Springboard', zip: 'Zipline', hay: 'Haystack', warp: 'Wormhole', nethop: 'Second net', cart: 'Gold cart', cannon: 'Cannon', rope: 'Rope swing' };
+  spring: 'Trampoline', net: 'Bouncy net', portal: 'Portals', loop: 'Loop', hop: 'Springboard', zip: 'Zipline', hay: 'Haystack', warp: 'Wormhole', nethop: 'Second net', cart: 'Gold cart', cannon: 'Cannon', rope: 'Rope swing', fan: 'Fan lift', flipper: 'Flipper', castle: 'Bounce castle' };
 export const dealLine = (features) => features.filter((f) => NAMES[f]).map((f) => (f === 'gap' && features.includes('long') ? 'Long jump' : NAMES[f])).join(' + ');

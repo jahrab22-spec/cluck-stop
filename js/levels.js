@@ -1,11 +1,11 @@
 // Ledge generator. Difficulty is set in milliseconds of release window, then the
 // physics is solved backwards to find how long the safe plank has to be.
 import { hashString, makeRng } from './rng.js';
-import { runPath, stopPoint, ticksToReach, targetSpeed, TICK, AIR_TICKS, TICKS_PER_MS, BOOST, SPRING_TICKS } from './physics.js';
+import { runPath, stopPoint, ticksToReach, targetSpeed, TICK, AIR_TICKS, TICKS_PER_MS, BOOST, SPRING_TICKS, onCushion } from './physics.js';
 import { BUBBLE_SLOW, setCart } from './twists.js';
-import { isFresh, pieceFor, pieceFeatures, STUNTS, TRICK_STUNTS } from './pieces.js';
+import { isFresh, pieceFor, pieceFeatures, STUNTS, TRICK_STUNTS, JUMP_STUNTS } from './pieces.js';
 import { dealFor, dealFeatures } from './blend.js';
-import { cannonPlank, ropePlank } from './tricks.js';
+import { cannonPlank, ropePlank, fanPlank, flipperPlank, castlePlank } from './tricks.js';
 
 export const DAILY_LEDGES = 5;
 export const WORLD = 10; // ledges in each world
@@ -66,8 +66,12 @@ const CLASHES = [['slide', 'crumble'], ['slide', 'fog'], ['crumble', 'fog'], ['c
   ...['spring', 'net', 'loop', 'portal', 'belt', 'boost', 'crates', 'hay', 'barrel', 'gate', 'hill', 'seesaw', 'slide', 'crumble', 'elastic', 'chicks', 'pins', 'tide', 'cart', 'bridge', 'bubble', 'fog', 'dark', 'giant', 'chili', 'warp'].map((f) => ['zip', f]),
   // tricks (w seeds): the cannon and the rope swing own the plank too, and the cannon stops you, so nothing between it and the brink
   ...['gap', 'seesaw', 'slide', 'crumble', 'fog', 'dark', 'loop', 'elastic', 'pins', 'chicks', 'cart', 'bridge', 'bubble', 'tide', 'hay', 'warp', 'giant', 'barrel', 'zip', 'hop', 'nethop', 'spring', 'portal', 'belt', 'boost', 'crates', 'gate', 'rope', 'mud', 'water', 'ice'].map((f) => ['cannon', f]),
-  ...['gap', 'seesaw', 'slide', 'crumble', 'fog', 'dark', 'loop', 'elastic', 'pins', 'chicks', 'cart', 'bridge', 'bubble', 'tide', 'hay', 'warp', 'giant', 'barrel', 'zip', 'hop', 'nethop', 'spring', 'net', 'portal', 'belt', 'boost', 'crates', 'gate', 'mud'].map((f) => ['rope', f])];
-export const clashes = (a, b) => CLASHES.some((p) => p.includes(a) && p.includes(b));
+  ...['gap', 'seesaw', 'slide', 'crumble', 'fog', 'dark', 'loop', 'elastic', 'pins', 'chicks', 'cart', 'bridge', 'bubble', 'tide', 'hay', 'warp', 'giant', 'barrel', 'zip', 'hop', 'nethop', 'spring', 'net', 'portal', 'belt', 'boost', 'crates', 'gate', 'mud'].map((f) => ['rope', f]),
+  // jumps (v seeds): the fan, the flipper and the bounce castle own the plank as well, and each other
+  ...['fan', 'flipper', 'castle'].flatMap((j) => ['gap', 'seesaw', 'slide', 'crumble', 'fog', 'dark', 'loop', 'elastic', 'pins', 'chicks', 'cart', 'bridge', 'bubble', 'tide', 'hay', 'warp', 'giant', 'barrel', 'zip', 'hop', 'nethop', 'spring', 'net', 'portal', 'belt', 'boost', 'crates', 'gate', 'mud', 'cannon', 'rope', 'fan', 'flipper', 'castle'].filter((f) => f !== j).map((f) => [j, f]))];
+// Looked up, not searched: it is asked thousands of times for every ledge built. The same answers as CLASHES.some(pair has both).
+const CLASH_KEYS = new Set(CLASHES.flatMap(([a, b]) => [`${a}|${b}`, `${b}|${a}`])), CLASHING = new Set(CLASHES.flat());
+export const clashes = (a, b) => (a === b ? CLASHING.has(a) : CLASH_KEYS.has(`${a}|${b}`));
 
 export function debutsFor(seed) {
   const rng = makeRng(hashString(`deck/${seed}`));
@@ -393,6 +397,14 @@ export function makeLedge(seed, i, opts = {}) {
     ledge.edge0 = ledge.edge; ledge.gold0 = ledge.gold;
     ledge.tiny = false;
   }
+  if (has('fan') || has('flipper') || has('castle')) {
+    // Jumps (v seeds): the fan lift, the flipper, the bounce castle, over a hole to a plank (tricks.js). Windows in ticks, as the
+    // tricks; these are new to read, so the plank never goes below about a tenth of a second, whatever the level.
+    const want = { safe: Math.round(Math.max(safeMs, 110) * TICKS_PER_MS), gold: Math.max(gold, Math.round(34 * TICKS_PER_MS)), len: 1.3 * size, n: has('long') ? 3 : 2 };
+    if (has('fan')) fanPlank(ledge, want); else if (has('flipper')) flipperPlank(ledge, want); else castlePlank(ledge, want);
+    ledge.edge0 = ledge.edge; ledge.gold0 = ledge.gold;
+    ledge.tiny = false;
+  }
   if (ledge.zip) ledge.zip.b = Math.max(ledge.edge0, ledge.gap?.b ?? 0) + 0.9; // the far post, out past the plank
   ledge.dark = has('dark');
   if (has('chicks')) ledge.chicks = chickTrail(ledge);
@@ -466,7 +478,7 @@ export function windows(L, step = 2) {
   const path = runPath(L, Math.max(L.edge0, L.edge) + 4), out = { safe: 0, gold: 0, monotone: true, lastFalls: true, runs: [] };
   let before = -Infinity, was = '';
   for (let n = 30; n < path.s.length; n += step) {
-    const s = stopPoint(L, path, n), v = s > L.edge ? 'fall' : L.gap && s > L.gap.a && s < L.gap.b ? 'fall' : s < L.cliff ? 'short' : s >= Math.max(L.gold, L.gap?.b ?? 0) ? 'perfect' : 'safe';
+    const s = stopPoint(L, path, n), v = s > L.edge ? 'fall' : L.castle && onCushion(L, s) ? 'safe' : L.gap && s > L.gap.a && s < L.gap.b ? 'fall' : s < L.cliff ? 'short' : s >= Math.max(L.gold, L.gap?.b ?? 0) ? 'perfect' : 'safe';
     if (s < before - 1e-6) out.monotone = false;
     before = s;
     if (v === 'safe' || v === 'perfect') out.safe += step;
@@ -482,7 +494,7 @@ export function windows(L, step = 2) {
 /** Fair enough to deal: a later let-go always stops further on, there is room to land and a gold, and holding on falls. */
 const dealable = (L) => { const w = windows(L); return w.monotone && w.lastFalls && w.safeMs >= 55 && w.goldMs >= 14 && L.edge - L.cliff <= 7.5 && stuntFair(L, w); };
 /** And for the stunts: a gold that is a real decision (no long stretch where it makes no odds when you let go), and room to land past the hole. */
-const stuntFair = (L, w) => w.goldMs <= 190 && (!(L.hops || L.zip || L.nets || L.cannon || L.rope) || !L.gap || L.edge0 - L.gap.b >= 0.7);
+const stuntFair = (L, w) => w.goldMs <= 190 && (!(L.hops || L.zip || L.nets || L.cannon || L.rope || L.fan || L.flipper || L.castle) || !L.gap || L.edge0 - L.gap.b >= 0.7);
 
 /** A Crazy or Chaos ledge from the blend (blend.js), or null if none of a few tries came out fair. */
 function dealtLedge(seed, i, deal) {
@@ -503,7 +515,7 @@ export function pieceLedge(seed, i, piece) {
     if (tweak && !tweak(L)) continue;
     const w = windows(L);
     if (!w.monotone || !w.lastFalls || w.safeMs < 55 || w.goldMs < 14 || L.edge - L.cliff > 7.5) continue;
-    if ((STUNTS.includes(piece) || TRICK_STUNTS.includes(piece)) && !stuntFair(L, w)) continue;
+    if ((STUNTS.includes(piece) || TRICK_STUNTS.includes(piece) || JUMP_STUNTS.includes(piece)) && !stuntFair(L, w)) continue;
     return Object.assign(L, { i, piece });
   }
   return null;

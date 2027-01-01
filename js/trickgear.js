@@ -2,6 +2,7 @@
 // Models and movement only. How they play is in physics.js (ledge.cannon, ledge.rope); how they are built is in tricks.js.
 import { THREE, Builder, SHAPES, paintInstanced } from './gfx.js';
 import { runPath, stopPoint, judge, CANNON, CANNON_TOP, ropeAt, ropeTop, ROPE_HANG } from './physics.js';
+import { makeJumpGear, jumpNear } from './jumpgear.js'; // the jumps (v seeds)
 
 const _o = new THREE.Object3D(), _c = new THREE.Color();
 const clamp01 = (k) => Math.max(0, Math.min(1, k));
@@ -179,7 +180,8 @@ export function makeTrickGear(ledge, b, y) {
   const all = {};
   if (ledge.cannon) all.cannon = cannon(ledge, b, y);
   if (ledge.rope) all.rope = rope(ledge, b, y);
+  Object.assign(all, makeJumpGear(ledge, b, y)); // the fan lift, the flipper, the bounce castle
   return all;
 }
 /** Keeps scenery away from the cannon and the rope's hook. */
-export const trickNear = (ledge, x) => (!!ledge.cannon && Math.abs(x - ledge.cannon.at) < 1.2) || (!!ledge.rope && Math.abs(x - ledge.rope.a) < 0.8);
+export const trickNear = (ledge, x) => (!!ledge.cannon && Math.abs(x - ledge.cannon.at) < 1.2) || (!!ledge.rope && Math.abs(x - ledge.rope.a) < 0.8) || jumpNear(ledge, x);

@@ -143,7 +143,7 @@ export function zipHeight(zip, s) {
   return zip.top - 0.45 * k - 0.25 * Math.sin(Math.PI * k);
 }
 /** Touching down in the hole a hop, a drop or a throw was meant to clear: you are in it (a plain broken plank you can skid across). */
-const inHole = (ledge, x) => !!(ledge.hops || ledge.zip || ledge.nets || ledge.cannon || ledge.rope) && !!ledge.gap && x > ledge.gap.a && x < ledge.gap.b;
+const inHole = (ledge, x) => !!(ledge.hops || ledge.zip || ledge.nets || ledge.cannon || ledge.rope || ledge.fan || ledge.flipper || ledge.castle) && !!ledge.gap && x > ledge.gap.a && x < ledge.gap.b && !(ledge.castle && onCushion(ledge, x));
 
 /* ---------- tricks (w seeds): the cannon and the rope swing ---------- */
 // cannon { at, fill, lo, hi, top }  a barrel cannon at the brink. Run into its mouth still holding and you are in it: you stop,
@@ -182,6 +182,8 @@ export const ropeY = (r, s) => ropeTop(r) - r.len * Math.cos(ropeAt(r, s)) - ROP
 export const thrownLeft = (air) => (air <= THROWN ? THROWN - air : -1);
 /** The throw that goes off by itself: the cannon when it is full, the rope at the top of its swing. */
 export function autoToss(ledge) {
+  if (ledge.fan) return { from: ledge.fan.top, lift: 0.2 + 0.05 * ledge.fan.hi * OVERCHARGE };
+  if (ledge.flipper) return { from: 0, lift: 0.35 + 0.065 * ledge.flipper.hi * OVERCHARGE };
   if (ledge.cannon) return { from: CANNON_TOP, lift: 0.35 + 0.075 * ledge.cannon.hi * OVERCHARGE };
   const r = ledge.rope;
   return { from: Math.max(0, ropeY(r, ropeX(r, r.swing))), lift: 0.25 + 0.05 * r.hi * OVERCHARGE };
@@ -191,10 +193,61 @@ export function tossOf(ledge, s, v, air) {
   if (ledge.cannon && air === CANNON) return { from: CANNON_TOP, lift: 0.35 + 0.075 * v };
   if (ledge.rope && air === ROPE) return { from: Math.max(0, ropeY(ledge.rope, s)), lift: 0.25 + 0.05 * v };
   if ((ledge.cannon || ledge.rope) && air <= THROWN) return { from: tossHeight(autoToss(ledge), 1 - thrownLeft(air) / THROW_TICKS), lift: 0 }; // let go on the way: you just come down
+  // jumps (v seeds): a glide off the fan, a flip, or a flop down out of a bounce (that one is shorter: `ticks`)
+  if (ledge.fan && air === FAN) return { from: fanY(ledge.fan, s), lift: 0.12 };
+  if (ledge.flipper && air === FLIPPER) return { from: flipY(ledge.flipper, s), lift: 0.35 + 0.065 * v };
+  if (jumpOf(ledge) && air <= THROWN) return { from: tossHeight(autoToss(ledge), 1 - thrownLeft(air) / THROW_TICKS), lift: 0 };
+  if (ledge.castle && bounceLeft(air) > 0) return { from: bounceY(ledge.castle, bounceLeft(air)), lift: 0, ticks: FLOP_TICKS };
   return null;
 }
 /** Height above the ground k (0 to 1) of the way through a throw. */
 export const tossHeight = (t, k) => t.from * (1 - k * k) + t.lift * 4 * k * (1 - k);
+
+/* ---------- jumps (v seeds): the fan lift, the flipper and the bounce castle ---------- */
+// fan     { a, drift, top, fill, lo, hi }  a big fan down in the hole, blowing up. Reach a still holding and it lifts you
+//                        (path.air is FAN): you rise, fast at first and slower near the top, drifting on at `drift`. Let go and
+//                        you glide down and on, further the higher you were (lo to hi). Hold on to the top and it blows you off.
+// flipper { a, len, fill, lo, hi }  a pinball flipper at the lip, sloping down over the hole. Reach a still holding and you
+//                        tuck into a ball and roll down it (path.air is FLIPPER), faster and faster. Let go and it flips: the
+//                        nearer its tip you are, the harder (lo to hi). Roll all the way to the tip and it kicks far too hard.
+// castle  { q, pads, u, fly }  a bounce castle: a big cushion at the lip (pads[0]) and more on posts over the hole. Reach the
+//                        first still holding and you bounce from cushion to cushion (path.air is BOUNCE less the ticks of the
+//                        bounce left), at the castle's own pace, u, each bounce `fly` ticks. Let go and you flop straight down
+//                        where you are: on a cushion, it holds you; in the hole, you are in it; on the plank, a short skid.
+//                        Skid onto the first cushion instead and it just holds you. Ride the last bounce out and you are off
+//                        the end.
+// As with the cannon and the rope, the fan and the flipper throw you (path.air is THROWN less the ticks left) for THROW_TICKS
+// and you land rolling with THROW_LAND of your speed. Everything only grows while you hold, so a later let-go lands further.
+export const FAN = -4, FLIPPER = -5, BOUNCE = -100;
+export const FLIP_TOP = 0.42; // the flipper's pivot end, above the plank; its tip is down at it
+export const FLOP_TICKS = 60, FLOP_K = 0.35, FLOP_KEEP = 0.3; // letting go in a bounce: the flop down, how much of the way on it keeps, and the skid after
+export const CASTLE_H = 0.95; // how high a bounce goes
+/** Ticks of a castle bounce left, from path.air, or -1 when air isn't one. */
+export const bounceLeft = (air) => (air <= BOUNCE && air > THROWN ? BOUNCE - air : -1);
+/** Where the fan has you after `n` ticks in it, along the lane and up. */
+export const fanX = (f, n) => f.a + f.drift * Math.min(n, f.fill) * TICK;
+export const fanRise = (f, n) => { const k = clamp1(n / f.fill); return f.top * (1 - (1 - k) * (1 - k)); };
+export const fanThrow = (f, n) => f.lo + (f.hi - f.lo) * clamp1(n / f.fill);
+/** How high the fan has you when your toes are at s. */
+export const fanY = (f, s) => fanRise(f, (s - f.a) / (f.drift * TICK));
+/** Where you are on the flipper after `n` ticks rolling down it, and how hard it flips you from there. */
+export const flipX = (f, n) => f.a + f.len * clamp1(n / f.fill) ** 2;
+export const flipThrow = (f, n) => f.lo + (f.hi - f.lo) * clamp1(n / f.fill) ** 2;
+/** How high the flipper's top is at s: from FLIP_TOP at its pivot down to the plank at its tip. */
+export const flipY = (f, s) => FLIP_TOP * (1 - clamp1((s - f.a) / f.len));
+/** How high a castle bounce has you, with `left` ticks of it to go. */
+export const bounceY = (c, left) => (left > 0 ? CASTLE_H * Math.sin(Math.PI * (1 - left / c.fly)) : 0);
+/** On a cushion of the bounce castle: somewhere safe to stop, even over the hole. */
+export const onCushion = (ledge, s) => !!ledge.castle && ledge.castle.pads.some(([a, b]) => s >= a && s <= b);
+/** How high the toes are on any trick you are holding on to, from path.air (the cannon is on the ground), or 0. For the picture. */
+export function trickY(ledge, s, air) {
+  if (air === ROPE && ledge.rope) return ropeY(ledge.rope, s);
+  if (air === FAN && ledge.fan) return fanY(ledge.fan, s);
+  if (air === FLIPPER && ledge.flipper) return flipY(ledge.flipper, s);
+  if (bounceLeft(air) > 0 && ledge.castle) return bounceY(ledge.castle, bounceLeft(air));
+  return 0;
+}
+const jumpOf = (ledge) => !!(ledge.fan || ledge.flipper);
 
 /* ---------- net stunts: a second net (ledge.nets), and a trampoline on a ledge with a net ---------- */
 // ledge.nets [at, ...]  more nets, past the first (ledge.net). Each throws you if you are still holding, and catches you
@@ -231,6 +284,9 @@ function trackOf(ledge) {
   if (ledge.hops) for (const at of ledge.hops) t.push({ at, kind: 'spring' });
   if (ledge.nets) for (const at of ledge.nets) t.push({ at, kind: 'net' });
   if (ledge.cannon) t.push({ at: ledge.cannon.at, kind: 'cannon' });
+  if (ledge.fan) t.push({ at: ledge.fan.a, kind: 'fan' });
+  if (ledge.flipper) t.push({ at: ledge.flipper.a, kind: 'flipper' });
+  if (ledge.castle) t.push({ at: ledge.castle.q[0], kind: 'castle' });
   return t.length > 1 ? t.sort((p, q) => p.at - q.at) : t;
 }
 const kicked = (u, energy) => Math.sqrt(Math.max(0, u * u + energy));
@@ -261,6 +317,8 @@ export function runPath(ledge, until, from = 0) {
   let hop = false; // on a ledge with a net: this flight is a trampoline's, not a throw
   const { cannon, rope } = ledge;
   let charge = -1, swing = -1, swung = false, toss = 0; // in the cannon; on the rope; thrown (ticks left)
+  const { fan, flipper, castle } = ledge;
+  let lift = -1, roll = -1, bounce = 0, cushion = 0; // jumps: in the fan; on the flipper; bouncing (ticks left), and off which cushion
   for (let n = 0; n < 480 * 12 && x < until; n++) {
     if (cannon || rope) { // tricks: in the cannon, on the rope, or thrown by either
       if (charge >= 0 && ++charge >= cannon.fill) { charge = -1; toss = THROW_TICKS; u = cannon.hi * OVERCHARGE; } // full: it goes off
@@ -270,6 +328,31 @@ export function runPath(ledge, until, from = 0) {
         if (swing >= 0) x = ropeX(rope, swing);
         while (k < track.length && track[k].at <= x) k++;
         s.push(x); v.push(charge >= 0 ? muzzle(cannon, charge) : ropeThrow(rope, swing)); air.push(charge >= 0 ? CANNON : ROPE); arc.push(0);
+        continue;
+      }
+      if (toss > 0) {
+        toss--;
+        x += u * TICK;
+        if (!toss) u *= THROW_LAND; // down, rolling
+        while (k < track.length && track[k].at <= x) k++;
+        s.push(x); v.push(u); air.push(toss ? THROWN - toss : 0); arc.push(0);
+        continue;
+      }
+    }
+    if (fan || flipper || castle) { // jumps: lifted by the fan, rolling down the flipper, bouncing, or thrown by the fan or the flipper
+      if (lift >= 0 && ++lift >= fan.fill) { lift = -1; toss = THROW_TICKS; u = fan.hi * OVERCHARGE; x = fanX(fan, fan.fill); } // the top: blown off
+      if (roll >= 0 && ++roll >= flipper.fill) { roll = -1; toss = THROW_TICKS; u = flipper.hi * OVERCHARGE; x = flipX(flipper, flipper.fill); } // the tip: it kicks
+      if (lift >= 0 || roll >= 0) {
+        x = lift >= 0 ? fanX(fan, lift) : flipX(flipper, roll);
+        while (k < track.length && track[k].at <= x) k++;
+        s.push(x); v.push(lift >= 0 ? fanThrow(fan, lift) : flipThrow(flipper, roll)); air.push(lift >= 0 ? FAN : FLIPPER); arc.push(0);
+        continue;
+      }
+      if (bounce > 0) {
+        x += u * TICK;
+        if (!--bounce && ++cushion < castle.q.length) bounce = castle.fly; // down on the next cushion: and up again
+        while (k < track.length && track[k].at <= x) k++;
+        s.push(x); v.push(u); air.push(bounce ? BOUNCE - bounce : 0); arc.push(0);
         continue;
       }
       if (toss > 0) {
@@ -314,6 +397,11 @@ export function runPath(ledge, until, from = 0) {
         else if (hit.kind === 'hay') u = Math.max(2.5, kicked(u, -ledge.hay.cost));
         else if (hit.kind === 'barrel') u *= BARREL_KEEP;
         else if (hit.kind === 'cannon') { charge = 0; u = 0; } // in: it starts to charge
+        else if (hit.kind === 'fan') lift = 0; // jumps: it lifts you
+        else if (hit.kind === 'flipper') roll = 0; // onto it, rolling
+        else if (hit.kind === 'castle') { bounce = castle.fly; cushion = 0; u = castle.u; } // boing
+        if (lift === 0 || roll === 0) { s.push(x); v.push(lift === 0 ? fan.lo : flipper.lo); air.push(lift === 0 ? FAN : FLIPPER); arc.push(0); continue; }
+        if (bounce === castle?.fly && hit.kind === 'castle') { s.push(x); v.push(u); air.push(BOUNCE - bounce); arc.push(0); continue; }
       } else x = to;
     }
     s.push(x);
@@ -364,6 +452,28 @@ function slide(ledge, s0, v0, fly, turn, out) {
     if (inHole(ledge, x)) { u = 0; log(); return x; } // came down in the hole
     u *= THROW_LAND;
   }
+  if (ledge.castle && bounceLeft(fly) > 0) { // jumps: let go in a bounce, and you flop straight down where you are
+    fly = 0;
+    for (let q = FLOP_TICKS - 1; q >= 0; q--) {
+      x += u * FLOP_K * TICK;
+      if (out) { out.s.push(x); out.v.push(u * FLOP_K); out.air.push(q ? THROWN - q : 0); out.arc.push(0); }
+    }
+    if (onCushion(ledge, x) || x < ledge.gap.a) { u = 0; log(); return x; } // into a cushion: it holds you
+    if (inHole(ledge, x)) { u = 0; log(); return x; } // down the hole
+    u *= FLOP_KEEP; // on the plank: a short skid
+    while (k < track.length && track[k].at <= x) k++;
+  }
+  if (jumpOf(ledge) && (fly === FAN || fly === FLIPPER || fly <= THROWN)) { // jumps: let go in the fan (a glide) or on the flipper (it flips), or thrown on
+    const left = fly <= THROWN ? THROWN - fly : THROW_TICKS;
+    fly = 0;
+    for (let q = left - 1; q >= 0; q--) {
+      x += u * TICK;
+      if (out) { out.s.push(x); out.v.push(u); out.air.push(q ? THROWN - q : 0); out.arc.push(0); }
+    }
+    if (inHole(ledge, x)) { u = 0; log(); return x; } // came down in the hole
+    u *= THROW_LAND;
+    while (k < track.length && track[k].at <= x) k++;
+  }
   while (u > 0 || beltAt(ledge, x)) {
     while (k < track.length && track[k].at <= x) k++;
     if (fly > 0) {
@@ -399,6 +509,7 @@ function slide(ledge, s0, v0, fly, turn, out) {
         else if (hit.kind === 'hay') u = kicked(u, -ledge.hay.cost); // too little left and you stop in the straw
         else if (hit.kind === 'barrel') u *= BARREL_KEEP;
         else if (hit.kind === 'cannon') u = 0; // into its mouth, and no further
+        else if (hit.kind === 'castle') u = 0; // jumps: skid onto the first cushion and it holds you
       } else {
         u = slower;
         x = to;
@@ -431,7 +542,7 @@ export function skidPath(ledge, s0, v0, fly = 0, turn = 0) {
   const slam = ledge.net != null && fly > 0 && fly <= HOP_AIR ? SLAM_TICKS : drop;
   const toss = tossOf(ledge, s0, v0, fly);
   if (toss) { // tricks: a throw, drawn as an arc from where it starts (out.lift)
-    const out = { s: [s0], v: [v0], air: [fly], arc: [turn], slam: fly <= THROWN ? thrownLeft(fly) : THROW_TICKS, from: toss.from, lift: toss.lift, drop: false, toss: true };
+    const out = { s: [s0], v: [v0], air: [fly], arc: [turn], slam: toss.ticks ?? (fly <= THROWN ? thrownLeft(fly) : THROW_TICKS), from: toss.from, lift: toss.lift, drop: false, toss: true, ...(toss.ticks ? { flop: true } : {}) };
     slide(ledge, s0, v0, fly, turn, out);
     return out;
   }
@@ -513,6 +624,7 @@ export function flapPath(ledge, s0, v0) {
 /** 'short' (the fox gets you), 'safe', 'perfect' or 'fall'. */
 export function judge(ledge, stop) {
   if (stop > ledge.edge) return 'fall';
+  if (ledge.castle && onCushion(ledge, stop)) return 'safe'; // jumps: a cushion of the bounce castle holds you, even over the hole
   if (ledge.gap && stop > ledge.gap.a && stop < ledge.gap.b) return 'fall'; // a broken plank: straight down the hole
   if (stop < ledge.cliff) return 'short';
   if (ledge.cart) return stop >= ledge.cart.a && stop <= ledge.cart.b ? 'perfect' : 'safe'; // the gold is wherever the cart is
