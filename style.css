@@ -333,6 +333,7 @@ body[data-screen=friends] #friends{display:flex}#friends [hidden]{display:none}
 .dt-more-box{grid-column:1/-1;margin-top:7px;padding-top:7px;border-top:2px dashed rgb(42 26 58/.18);cursor:auto}.dt-more-box small{display:block;font-size:13px;line-height:1.3;opacity:.75;overflow-wrap:anywhere}
 .fr-row.dare .acts{margin-top:7px}.fr-row.dare .acts .btn.quiet{flex:1}
 .fr-row.dare:focus-visible,.fr-row.friend:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+.fr-row.sd-run{grid-template-columns:1fr auto}.sd-run .dt-who{grid-column:1;flex-direction:column;align-items:flex-start;gap:1px}.sd-run .dt-level{max-width:100%}
 .fr-row .acts .btn,.fr-row .acts .btn.icon{min-height:44px}.fr-row .acts .btn.icon{width:44px}
 /* Play online: your friends, a tap away */
 #n-friends,#n-ask{margin-top:16px;padding-top:12px;border-top:3px dashed rgb(42 26 58/.18)}
@@ -529,6 +530,30 @@ body.pocketr #egg-chip{position:fixed;right:max(12px,calc(env(safe-area-inset-ri
 body.pocketr #bag-hint,body.pocketr #egg-hint{left:auto;right:var(--hint-r,70px);max-width:min(176px,calc(100vw - 100px));animation-name:hintside}body.pocketr #bag-hint::before,body.pocketr #egg-hint::before{right:auto;left:100%;border-right-color:transparent;border-left-color:var(--ink)}body.pocketr #egg-hint::before{border-left-color:#5a3a00}
 @keyframes hintside{50%{transform:translateX(4px)}}@keyframes hintsidel{50%{transform:translateX(-4px)}}@keyframes hintup{50%{transform:translateY(-4px)}}
 @media (max-height:720px){#bag{--bag-b:44px;gap:9px 8px}#bag button svg{width:26px;height:26px}#egg-chip{height:28px}#egg-chip svg{width:21px;height:21px}#egg-chip i{font-size:12px}#egg-chip b{left:12px}}
+/* By your thumb (the shop's default: body.pthumb, body.pthumbl on the left). Standing on a plank (body.pstand), what you
+   carry is a short column on the thumb's side, its foot 38% up the screen, the buttons 16px in from the edge (main.js
+   bagPlace), one abreast up to three kinds, else two; it hides the moment you run. After you let go, the quick slot
+   (#quick) offers what suits the moment: one big button (68px), its foot 28% up and 16px in, and at most one smaller
+   one (50px) right above it. main.js quickDown fires it as the finger lands, and only a touch that starts on it. */
+body.pthumb #bag{--bag-b:52px;position:fixed;right:max(8px,env(safe-area-inset-right,0px));top:var(--bag-top,45%);margin:0;padding:8px;z-index:3;direction:rtl;transition:opacity .15s}body.pthumb #bag button{direction:ltr}body.pthumb #bag.one{grid-template-columns:var(--bag-b)}
+body.pthumbl #bag{right:auto;left:max(8px,env(safe-area-inset-left,0px));direction:ltr}
+body.pthumb:not(.pstand) #bag,body.pthumb:not(.pstand) #bag-more,body.pthumb:not(.pstand) #bag-hint{visibility:hidden;opacity:0;transition:none}body.pthumb:not(.pstand) #bag button,body.pthumb:not(.pstand) #bag-more{pointer-events:none}
+body.pthumb #bag-more{position:fixed;right:max(16px,calc(env(safe-area-inset-right,0px) + 8px));margin:0;z-index:6}body.pthumbl #bag-more{right:auto;left:max(16px,calc(env(safe-area-inset-left,0px) + 8px))}
+body.pthumb:not(.pthumbl) #bag-hint{left:auto;right:var(--hint-r,70px);max-width:min(176px,calc(100vw - 100px));animation-name:hintside}body.pthumb:not(.pthumbl) #bag-hint::before{right:auto;left:100%;border-right-color:transparent;border-left-color:var(--ink)}
+#quick{--q-in:max(16px,calc(env(safe-area-inset-right,0px) + 8px));--q-foot:max(28%,calc(env(safe-area-inset-bottom,0px) + 96px));position:fixed;right:var(--q-in);bottom:var(--q-foot);display:flex;flex-direction:column-reverse;align-items:center;gap:12px;z-index:5;pointer-events:none}
+body.pthumbl #quick{--q-in:max(16px,calc(env(safe-area-inset-left,0px) + 8px));right:auto;left:var(--q-in)}
+#quick[hidden],body:not([data-screen=play]) #quick,body.paused #quick,body.film #quick,body.spectating #quick,body[data-play=close] #quick,body[data-play=duo] #quick{display:none}
+#quick .qs{--q:68px;position:relative;width:var(--q);height:var(--q);min-height:0;padding:0;margin:0;border:3.5px solid var(--ink);border-radius:50%;background:#fff;box-shadow:0 5px 0 var(--ink),0 0 0 6px rgb(255 207 31/.6);display:grid;place-items:center;pointer-events:auto;touch-action:none;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;animation:quickin .16s cubic-bezier(.3,1.5,.5,1)}
+#quick .qs.two{--q:50px;border-width:3px;box-shadow:0 4px 0 var(--ink)}#quick .qs[hidden]{display:none}
+#quick .qs svg{width:60%;height:60%;pointer-events:none}
+#quick .qs b{position:absolute;right:-6px;bottom:-5px;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:var(--ink);color:#fff;font:400 13px/22px "Titan One",sans-serif;pointer-events:none}#quick .qs.two b{min-width:19px;height:19px;font-size:11px;line-height:19px;right:-7px}
+#quick .qs.fired{animation:bagpop .45s cubic-bezier(.3,1.7,.5,1)}#quick .qs.nope{animation:rattle .3s}
+@keyframes quickin{from{transform:scale(.6);opacity:0}}
+#quick-hint{position:fixed;right:calc(max(16px,calc(env(safe-area-inset-right,0px) + 8px)) + 84px);bottom:calc(max(28%,calc(env(safe-area-inset-bottom,0px) + 96px)) + 16px);max-width:min(190px,calc(100vw - 124px));margin:0;padding:7px 10px 6px;border-radius:11px;background:var(--ink);color:#fff;font:700 15px/1.15 "Baloo 2",system-ui,sans-serif;pointer-events:none;z-index:5;animation:hintside 1.6s ease-in-out infinite}
+#quick-hint::before{content:"";position:absolute;left:100%;top:50%;margin-top:-8px;border:8px solid transparent;border-left-color:var(--ink)}
+body.pthumbl #quick-hint{right:auto;left:calc(max(16px,calc(env(safe-area-inset-left,0px) + 8px)) + 84px);animation-name:hintsidel}body.pthumbl #quick-hint::before{left:auto;right:100%;border-left-color:transparent;border-right-color:var(--ink)}
+#quick-hint[hidden],#quick[hidden]~#quick-hint,body:not([data-screen=play]) #quick-hint,body.paused #quick-hint,body.film #quick-hint,body.spectating #quick-hint{display:none}
+@media (max-height:720px){body.pthumb #bag{--bag-b:46px}#quick .qs{--q:62px}#quick .qs.two{--q:46px}}
 /* Double jumps: the +2 that flies up by the big number, the ×2 chip, and the end card's "(6 doubled)". */
 #hud{--twice:#ff8fd0}
 #twice{position:absolute;left:calc(50% + 46px);top:6px;font:400 34px/1 "Titan One",sans-serif;color:var(--twice);text-shadow:var(--line);opacity:0;pointer-events:none}
@@ -537,13 +562,13 @@ body.pocketr #bag-hint,body.pocketr #egg-hint{left:auto;right:var(--hint-r,70px)
 /* AUTO or TAP on a power-up chip: does it work by itself, or do you tap? (powerups.js how) */
 #kit .live.pw{position:relative}#kit:has(.how){row-gap:10px;padding-top:3px}#kit .live .how{position:absolute;right:-5px;top:-7px;padding:1px 4px 0;border-radius:6px;background:#fff;color:var(--ink);border:1.5px solid var(--ink);font:400 9px/1.15 "Titan One",sans-serif;font-style:normal;letter-spacing:.03em;text-shadow:none;pointer-events:none}#kit .live .how.tap{background:var(--corn)}
 #o-nums .twice{color:#f0479b;font-weight:700;text-transform:none;letter-spacing:0}
-@media (prefers-reduced-motion:reduce){#bag button.fired,#bag-hint,#egg-hint,#egg-chip.fired,#twice.show{animation:none}}
+@media (prefers-reduced-motion:reduce){#bag button.fired,#bag-hint,#egg-hint,#egg-chip.fired,#twice.show,#quick .qs,#quick-hint{animation:none}}
 #f-kit .kit-row{position:relative;display:flex;min-width:0}#f-kit .kit-row>button:first-child{flex:1;min-width:0}
 #f-kit .kit-row:last-child:nth-child(odd){grid-column:1/-1}
 #f-kit .have{position:absolute;left:8px;top:8px;min-width:24px;height:24px;padding:0 6px;border-radius:12px;background:var(--ink);color:#fff;font:400 14px/24px "Titan One",sans-serif;font-style:normal}
 #f-kit .kit-row .back{position:absolute;right:6px;top:6px;width:34px;height:34px;min-height:0;padding:0;border-radius:50%;font-size:18px;line-height:1;display:grid;place-items:center;border:3px solid var(--ink);background:#fff;flex-direction:row}
 #f-how{margin:0 0 10px;padding:8px 12px;border:3px solid var(--ink);border-radius:16px;background:#fff8dc;font:600 14px/1.3 "Baloo 2",system-ui,sans-serif}#f-how summary{cursor:pointer;font-weight:800;font-size:16px}#f-how p{margin:7px 0 0}#f-how p b{font-weight:800}#f-how .how{display:inline-block;padding:1px 5px 0;border-radius:6px;background:#fff;border:1.5px solid var(--ink);font:400 10px/1.2 "Titan One",sans-serif;font-style:normal;vertical-align:1px}#f-how .how.tap{background:var(--corn)}
-#f-side{display:flex;align-items:center;gap:6px;margin:0 0 10px;font:700 14px/1.2 "Baloo 2",system-ui,sans-serif}#f-side span{flex:1}#f-side button{min-height:36px;padding:3px 11px 4px;border:3px solid var(--ink);border-radius:13px;background:#fff;font:700 14px/1 "Baloo 2",system-ui,sans-serif;color:var(--ink)}#f-side button.sel{background:var(--corn)}
+#f-side,#f-at{display:flex;align-items:center;gap:6px;margin:0 0 10px;font:700 14px/1.2 "Baloo 2",system-ui,sans-serif}#f-at{margin-bottom:6px}#f-side span,#f-at span{flex:1}#f-side button,#f-at button{min-height:36px;padding:3px 11px 4px;border:3px solid var(--ink);border-radius:13px;background:#fff;font:700 14px/1 "Baloo 2",system-ui,sans-serif;color:var(--ink)}#f-side button.sel,#f-at button.sel{background:var(--corn)}
 .kit-note{display:block;font:700 13px/1.2 "Baloo 2",system-ui,sans-serif;opacity:.75;text-transform:none;letter-spacing:0;margin-top:2px}
 #ver{margin-top:10px;font-size:12px;opacity:.6;color:#fff;text-shadow:0 1px 2px rgb(42 26 58/.6);letter-spacing:.02em}
 /* A ride's perfect counter (main.js, rideCount): gold while still on, grey once missed, glowing when done. */

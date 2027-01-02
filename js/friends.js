@@ -3,7 +3,7 @@
 // share(text), link(hash), modes, courseName(dare), last(), dareBack(dare), open() (the friends screen),
 // place() (Together's place on screen), room() (hosting a room open for more), invite(friend), said(uid) (what their invite is doing) }
 import { isOnline, cleanName, randomName, readFriendCode, friendHash, jumpBests, jumpBest } from './cloud.js';
-import { groupDares, historyText, levelName, needCount, scoreText, unreadIds, sections, cardText, daysLeft } from './dares.js';
+import { groupDares, historyText, levelName, needCount, scoreText, unreadIds, sections, cardText, daysLeft, unitOf } from './dares.js';
 import { birdById } from './birds.js';
 
 const $ = (id) => document.getElementById(id);
@@ -160,6 +160,10 @@ export function makeFriends(g) {
     box.append(el('small', 'dt-meta', when));
     const x = el('div', 'acts');
     if (c.status === 'won') x.append(btn(`Dare ${them} back`, 'hot', () => g.dareBack(d)));
+    if (!c.live && c.kind !== 'course' && c.holder === 'me' && Number.isFinite(c.toBeat)) { // your score on it: dare anyone else with it too
+      const yours = { kind: 'score', seed: d.seed, style: d.style, target: c.toBeat, ...(unitOf(d) === 'jumps' ? { mode: 'jumps' } : {}) };
+      x.append(btn('Dare another friend', '', () => pick(yours, null)));
+    }
     const sure = clearing === c.key, risky = where === 'turn';
     const clear = btn(sure ? 'Sure? Clear it' : c.live ? 'Not now' : 'Clear', 'quiet', () => {
       if (c.live) { g.cloud.dismiss(d.id); return; }
@@ -198,13 +202,37 @@ export function makeFriends(g) {
     return s < 90 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
   }
 
+  /** Your scores to dare with, best first: every level you've made jumps on lately, the last run among them. */
+  const myRuns = () => {
+    const list = [...(g.runs?.() ?? [])], last = g.last();
+    if (last && !list.some((r) => r.seed === last.seed && r.style === last.style)) list.unshift(last);
+    return list;
+  };
   function dareLast(f) {
+    const runs = myRuns();
+    if (!runs.length) { g.toast('Finish a run first, then dare them to beat it'); return; }
+    if (runs.length === 1) { send(f, runs[0]); return; }
+    choose(f, runs);
+  }
+  /** The sheet turned round: one friend, which of your scores to dare them with. */
+  function choose(f, runs) {
+    $('send').querySelector('h2').textContent = 'Which score?';
+    $('sd-line').textContent = `Dare ${f.name} to beat one of yours`;
     const last = g.last();
-    if (!last) { g.toast('Finish a run first, then dare them to beat it'); return; }
-    send(f, last);
+    $('sd-list').replaceChildren(...runs.map((r) => {
+      const b = el('button', 'fr-row friend sd-run'), what = el('div', 'dt-who');
+      const newest = last && r.seed === last.seed && r.style === last.style;
+      what.append(el('b', '', scoreText(r, r.target)), el('span', 'dt-level', `${level(r)}${newest ? ' · last run' : ''}`));
+      b.append(what, el('span', 'rec', '›'));
+      b.onclick = () => { g.tap(); send(f, r); $('send').classList.remove('show'); };
+      return b;
+    }));
+    $('sd-link').hidden = true;
+    $('send').classList.add('show');
   }
   async function send(f, dare) {
-    try { await g.cloud.send(f.uid, dare); g.toast(`Dare sent to ${f.name}`); g.sound.goal(); } catch { g.toast('Couldn’t send it. Check the internet'); }
+    const { at, top, ...clean } = dare; // only what a dare carries
+    try { await g.cloud.send(f.uid, clean); g.toast(`Dare sent to ${f.name}`); g.sound.goal(); } catch { g.toast('Couldn’t send it. Check the internet'); }
   }
   async function remove(f) {
     if (open !== f.uid) return;
@@ -298,10 +326,12 @@ export function makeFriends(g) {
   /** The picker for sending a dare from the end of a run or a course. */
   function pick(dare, external) {
     const list = g.cloud.ready ? g.cloud.friends() : [];
-    if (!list.length) { external(); return false; }
+    if (!list.length) { if (external) external(); else g.toast('Add a friend first, then dare them'); return false; }
+    $('send').querySelector('h2').textContent = 'Dare who?';
     $('sd-line').textContent = `Beat ${scoreText(dare, dare.target)} on ${level(dare)}`;
+    $('sd-link').hidden = !external;
     $('sd-list').replaceChildren(...list.map((f) => { const b = el('button', 'fr-row friend'); b.append(face(f.bird, isOnline(f)), el('b', '', f.name), el('span', 'rec', '›')); b.onclick = () => { g.tap(); send(f, dare); $('send').classList.remove('show'); }; return b; }));
-    $('sd-link').onclick = () => { g.tap(); $('send').classList.remove('show'); external(); };
+    $('sd-link').onclick = () => { g.tap(); $('send').classList.remove('show'); external?.(); };
     $('send').classList.add('show');
     return true;
   }

@@ -85,3 +85,57 @@ export function whyNot(id, s) {
   }
 }
 export const canFire = (id, s) => !whyNot(id, s);
+
+/* ---------- By your thumb: the quick slot ---------- */
+// Played with one thumb, the pocket lives in one place on the thumb's side (the shop's "By your thumb"): standing on a
+// plank, what you carry sits in a short column there; once you let go, one big button (the quick slot) offers what suits
+// that moment, and nothing shows while you run. main.js draws them and feeds in the moment; the rules are here.
+
+/** States where you are going, or gone: over the edge, tottering on it, falling, in the fox's jaws. */
+const FALLING = ['midair', 'totter', 'falling', 'caught'];
+
+/**
+ * Where a run is, for the pocket: 'stand' (on a plank, before you run), 'run' (holding to run), 'slide' (let go, sliding),
+ * 'pounce' (the fox is crouched to bite and you can still dodge), 'fall' (over the edge, tottering, falling, in its
+ * jaws), or '' for anything else (a ride, the jetpack, a jump between ledges, a trick: they take their own taps).
+ * g: { state, ride, before, lunging } as bagNow() has them, ride: on a ride, the jetpack, a trick jump or a loop.
+ */
+export function momentOf(g) {
+  if (g.ride) return '';
+  if (g.state === 'ready') return g.before ? 'stand' : '';
+  if (g.state === 'run') return g.before ? 'run' : '';
+  if (g.state === 'skid') return 'slide';
+  if (g.state === 'lunge') return g.lunging ? 'pounce' : '';
+  if (FALLING.includes(g.state)) return 'fall';
+  return '';
+}
+
+/**
+ * What suits each moment, best first. Sliding: a spare feather (you have none to flap with), then the Sleepy fox (a slide
+ * that stops short is a bite), then Double jumps (the jump you are finishing counts twice). The fox mid-pounce: put it to
+ * sleep, else a feather dodges. Over the edge: a feather flaps you back, else the Golden egg hatches you back.
+ */
+export const QUICK = { slide: ['feather', 'nap', 'double'], pounce: ['nap', 'feather'], fall: ['feather', 'egg'] };
+export const QUICK_MAX = 2;
+
+/**
+ * The quick slot: which of what you carry to offer right now, best first, at most QUICK_MAX ([] hides it).
+ * s: what whyNot reads, plus { moment, tapFree, flap }.
+ *  - tapFree: a tap on the game would do nothing now (no feather to flap or dodge with, no anchor to drop). Only then does
+ *    the slot show, so it never takes a tap the game had a use for.
+ *  - flap: a feather would be spent at once (over the edge in time, or in the jaws in time). Too late, and a feather is
+ *    no help: the egg is all that is left.
+ */
+export function forMoment(s, bag) {
+  const want = QUICK[s.moment];
+  if (!want || !s.tapFree) return [];
+  return want.filter((id) => count(bag, id) > 0 && canFire(id, s) && !(id === 'feather' && s.moment === 'fall' && !s.flap)).slice(0, QUICK_MAX);
+}
+
+/** The first few times the slot shows, what a tap on it does, by it. */
+export const QUICK_SAY = {
+  slide: { feather: 'Tap for a spare feather!', nap: 'Tap to put the fox to sleep!', double: 'Tap: this jump counts twice!' },
+  pounce: { nap: 'Tap to put the fox to sleep!', feather: 'Tap to dodge with a feather!' },
+  fall: { feather: 'Tap to flap back up!', egg: 'Tap: your egg hatches you back!' },
+};
+export const quickSay = (moment, id) => QUICK_SAY[moment]?.[id] ?? `Tap: ${POWERS[id]?.name ?? 'power-up'}!`;

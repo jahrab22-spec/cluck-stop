@@ -62,6 +62,8 @@
 <div id="left"><div id="timer"><div id="clock" aria-label="Time left"></div><b id="gain" aria-hidden="true"></b></div><div id="fuse" aria-label="Fuse"><i></i></div><div id="purse" aria-label="Corn this run"><svg viewBox="0 0 24 24"><use href="#i-corn"/></svg><b>0</b></div><div id="ride-count" hidden><span><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-corn"/></svg><b></b></span><small></small></div><div id="bag" aria-label="Your power-ups"></div><button id="bag-more" type="button" tabindex="-1" hidden></button><div id="egg-chip" role="note" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-egg"/></svg><i>Double-tap</i><b></b></div><div id="kit"></div></div><!-- ride-count: on a ride, how many so far; gold while a perfect ride (the fox falls off) is still on, grey once it's gone (main.js, rideCount) -->
 <!-- the pocket is a cluster top left, under the corn (main.js bagPlace): the Golden egg is a chip, as a double tap anywhere fires it, and the rest are buttons two abreast -->
 <p id="bag-hint" role="status" hidden>Tap to use your power-ups when you want</p><p id="egg-hint" role="status" hidden>Double-tap anywhere to use your golden egg</p>
+<!-- by your thumb (the shop's default): after you let go, the quick slot offers what suits that moment, a big button and at most one smaller one above it (main.js quickFrame, bag.js forMoment) -->
+<div id="quick" aria-label="Power-up for this moment" hidden><button type="button" class="qs" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-feather"/></svg><b></b></button><button type="button" class="qs two" tabindex="-1" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-feather"/></svg><b></b></button></div><p id="quick-hint" role="status" hidden></p>
 <div id="danger"></div>
 <div id="dark" aria-hidden="true"></div>
 <div id="veil"></div>
@@ -130,11 +132,12 @@
     <div id="f-scroll">
       <h3>Power-ups <small class="kit-note">Kept in your pocket. Tap one in a run, when you want it</small></h3>
       <details id="f-how"><summary>How power-ups work</summary>
-        <p><b>From the shop:</b> they wait in your pocket, the round buttons high on the side of a run, under your feathers. Nothing happens until you tap one: a quick tap fires it, and a finger that stays down just runs. Tapping never stops you running.</p>
+        <p><b>From the shop:</b> they wait in your pocket, round buttons by your thumb. Standing on a plank, tap one to use it: a quick tap fires it, and a finger that stays down just runs. Once you let go, a big button pops up with the one that can help right now: a feather as you go over the edge, the Sleepy fox as it pounces. The Golden egg: double-tap anywhere. "Top corner" puts them all high in a corner instead.</p>
         <p><b>Bubbles on the run-up:</b> run through one to grab it. Most work by themselves (<i class="how">AUTO</i> on the chip): the Bumper bounces you back if you overshoot, the Hawk eye’s ring shows where you’ll stop, Twin gold adds a gold spot. Only the Anchor needs you (<i class="how tap">TAP</i>): let go, then tap to stop dead.</p>
         <p>Not in the daily, dares or online: those are the same for everybody.</p>
       </details>
-      <div id="f-side" role="group" aria-label="Pocket buttons"><span>Pocket buttons</span><button type="button" data-side="left">On the left</button><button type="button" data-side="right">On the right</button></div>
+      <div id="f-at" role="group" aria-label="Where the pocket buttons go"><span>Pocket buttons</span><button type="button" data-at="thumb">By your thumb</button><button type="button" data-at="corner">Top corner</button></div>
+      <div id="f-side" role="group" aria-label="Which side"><span>Which side</span><button type="button" data-side="left">On the left</button><button type="button" data-side="right">On the right</button></div>
       <div id="f-kit"></div>
       <h3>Birds</h3>
       <div id="f-list"></div>

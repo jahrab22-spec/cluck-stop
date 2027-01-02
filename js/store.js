@@ -6,7 +6,7 @@ const KEY = slot ? `cluckstop.v1.${slot}` : 'cluckstop.v1';
 export const SCORING = 2;
 const fresh = () => ({ corn: 0, best: 0, bestCm: null, bird: 'hen', runs: 0, sfx: true, music: true, daily: null, streak: 0, lastDaily: null, seen: {}, flaps: 0, rides: 0,
   mode: 'easy', bests: { easy: 0, hard: 0, rush: 0, nest: 0 }, goal: 0, did: null, slams: 0, dodges: 0, steered: 0, running: 0, leaps: 0, told: 0, owned: null, kit: {}, bag: {}, rode: {},
-  courses: { best: {}, stars: {}, mine: [] }, name: null, cloud: false, dareSeen: [], tallied: [], lastRun: null, scoring: SCORING, oldBests: null, nestBank: 0,
+  courses: { best: {}, stars: {}, mine: [] }, name: null, cloud: false, dareSeen: [], tallied: [], lastRun: null, dareRuns: [], scoring: SCORING, oldBests: null, nestBank: 0,
   voiceMute: false, talked: false, talkHints: 0 }); // hold to talk (voice.js): friends' voices muted; has talked once; online games the hint was shown in
 
 /**

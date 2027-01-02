@@ -14,7 +14,7 @@ import { MODES, RUSH, NEST, nestExtra, leapFor, nextGoal, goalsDone, grace, bite
 import { sound, softly, screech, initAudio, wakeAudio, sleepAudio, setAudio, setHeat, setPace, setTune, tickMusic, duck, hushFor, playBytes, micHush } from './audio.js';
 import { store, save } from './store.js';
 import { isEmote, mine, addMine, dropMine, openPicker, closePicker } from './emotes.js';
-import { unitOf, scoreText } from './dares.js';
+import { unitOf, scoreText, keepRun } from './dares.js';
 import { parseDare, dareHash, gameUrl, shareText, saveFile, buzz } from './share.js';
 import { COURSES, courseLedge, courseHash, parseCourse, courseKey, starsFor, STARS, needsTricks, needsJumps } from './courses.js';
 import { fillCourses, openMaker, keepCourse, markCourse, courseStars, showNext } from './menus.js';
@@ -46,7 +46,7 @@ import { makeTwistSign } from './twistgear.js';
 import { makeFinish, verdictOf, chase as chaseMark, fmtGap, stampsFor } from './finish.js';
 import { makeBest, paintCard, placeOf } from './highlight.js';
 import { POWERUPS, powerFor, orbAt, powerWorks, eyeWindow, eyeCue, eyeSlowAt, EYE_SLOW, anchorSkid, anchorTap, bumpSkid, twinSpot, twinJudge, inTwin, hatchFor, powerSeed, plainSeed, doubleSeed, pw3Seed, MAX_DOUBLE, countJump, doubledNote, sockCatch, sockSkid, SOCK_REACH, grippy, rainCorn } from './powerups.js'; // power-ups: bubbles on the run-up
-import { whyNot as bagWhy, take as bagTake, carried as bagCarried, buy as bagBuy, giveBack as bagGiveBack, count as bagCount, MAX_BAG } from './bag.js'; // your pocket: shop power-ups you fire when you like
+import { whyNot as bagWhy, take as bagTake, carried as bagCarried, buy as bagBuy, giveBack as bagGiveBack, count as bagCount, MAX_BAG, momentOf, forMoment, quickSay } from './bag.js'; // your pocket: shop power-ups you fire when you like
 import { EGG_TAP, eggPair, eggPhase, eggMercy } from './eggtap.js'; // the Golden egg by double tap
 import { makeOrb, makeEyeStrip, makeSockPad, makeRail, makeTwinPatch, makeAnchor, makePowerItem } from './prizes.js';
 
@@ -917,13 +917,17 @@ const anchorable = () => !!cur?.pw?.anchor && run.pw.anchor > 0 && !pwGo.anchore
  * press, before the feather. True when the tap was the anchor's, whatever it did.
  */
 function anchorPress() {
-  if (state !== 'skid' || replay || !run?.pw || !skid || !cur) return false;
-  const k = anchorTap({ carried: run.pw.anchor, here: !!cur.pw?.anchor, used: pwGo.anchored || pwGo.armed, ground: grounded(), back: pwGo.bumpHit, short: verdict === 'short', feathers: run.feathers, fits: powerWorks('anchor', cur.ledge) });
+  const k = anchorWill();
   if (k === 'pass') return false;
   if (k === 'drop') { dropAnchor(); return true; }
   if (k === 'arm') { pwGo.armed = true; buzz('light'); pop('Anchor ready!', 'It drops as you land'); return true; }
   if (!cur.pw?.anchor && !pwGo.told) { pwGo.told = true; sound.clunk(); toast('Your anchor works from the next ledge'); } // 'eat'
   return true;
+}
+/** What a tap in a slide would be to the anchor right now (powerups.js anchorTap): 'pass' leaves it to the rest. */
+function anchorWill() {
+  if (state !== 'skid' || replay || !run?.pw || !skid || !cur) return 'pass';
+  return anchorTap({ carried: run.pw.anchor, here: !!cur.pw?.anchor, used: pwGo.anchored || pwGo.armed, ground: grounded(), back: pwGo.bumpHit, short: verdict === 'short', feathers: run.feathers, fits: powerWorks('anchor', cur.ledge) });
 }
 /** Anchor: a tap in mid-slide and you stop dead. From press. */
 function dropAnchor() {
@@ -1094,9 +1098,9 @@ function bagNow() {
     before: (state === 'ready' || state === 'run') && !jet && !(rest && !rest.seen) && !loopA && !inTrick && !flying, jetRoom: !!next && !voyage && !(run?.jet > 0) && toRide() > START_JET,
   };
 }
-/** Fire one: out of the pocket, and on at once. From a tap on its button, or keys 1 to 9. */
-function fireItem(id) {
-  const why = bagWhy(id, bagNow()), btn = id === 'egg' ? $('egg-chip') : $('bag').querySelector(`[data-id="${id}"]`); // the egg is a chip: a double tap fires it
+/** Fire one: out of the pocket, and on at once. From a tap on its button (el: the one tapped), or keys 1 to 9. */
+function fireItem(id, el = null) {
+  const why = bagWhy(id, bagNow()), btn = el ?? (id === 'egg' ? $('egg-chip') : $('bag').querySelector(`[data-id="${id}"]`)); // the egg is a chip: a double tap fires it
   if (why) {
     sound.clunk();
     toast(why);
@@ -1124,14 +1128,12 @@ function fireItem(id) {
 }
 /** What each one does when fired. bag.js whyNot has already said it can. */
 const FIRE = {
-  feather() { // a feather now, and in a fix it is spent at once: a dodge mid-pounce, a flap back from over the edge
+  feather() { // a feather now, and in a fix it is spent at once: a dodge mid-pounce, a flap back from over the edge, a flap on from a slide that stops short
     run.feathers++;
     if (winged()) fullWings();
-    const inAir = state === 'totter' || state === 'midair' || (state === 'falling' && clock < 0.3);
-    const pounced = state === 'caught' && clock < 0.28 && ['short', 'crates', 'hay', 'belt', 'seesaw'].includes(run.cause);
     if (state === 'lunge' && lunge && !lunge.shut) dodge();
-    else if (inAir || pounced) useFeather();
-    else pop('Spare feather!', 'Spend it to dodge, flap or slide', 'gold');
+    else if (flapNow()) useFeather();
+    else if (!(state === 'skid' && verdict === 'short' && useFeather())) pop('Spare feather!', 'Spend it to dodge, flap or slide', 'gold');
   },
   magnet() { run.kit.magnet = true; if (voyage) voyage.magnet = true; pop('Corn magnet!', 'Every ride’s corn comes to you', 'gold'); },
   nap() {
@@ -1182,12 +1184,32 @@ let bagKey = '', bagHintAt = 0, eggHintAt = 0, bagPlaced = 0;
 let tapLast = null, tapNow = null, eggHold = false, eggWait = false; // the Golden egg by double tap (below, by the canvas's touches)
 /** Never lower than BAG_FLOOR of the screen, where thumbs come down to run, and no more than BAG_ROWS rows: a small cluster. */
 const BAG_FLOOR = 0.56, BAG_ROWS = 3;
-const pocketRight = () => store.pocketSide === 'right'; // left is the default: the user's pick, and the near corner for a left thumb
+/** By your thumb (the shop's default): standing, the column's foot is BAG_FOOT up the screen and its head no higher than
+ *  BAG_HEAD, in one column up to BAG_ONE kinds, else two. The quick slot sits under it (style.css #quick), 28% up. */
+const BAG_FOOT = 0.38, BAG_HEAD = 0.62, BAG_ONE = 3;
+const byThumb = () => store.pocketAt !== 'corner'; // the shop's "Pocket buttons: By your thumb / Top corner"
+/** Which side: by your thumb, the right unless you pick the left (most thumbs are right ones); in the top corner, the
+ *  left unless you pick the right (the user's pick in version 40, and under the corn). */
+const pocketRight = () => (byThumb() ? store.pocketSide !== 'left' : store.pocketSide === 'right');
 const rectOf = (id) => { const q = $(id)?.getBoundingClientRect(); return q && q.height > 0 ? q : null; };
 function bagPlace() {
   const box = $('bag'), right = pocketRight(), b = box.children[0], cs = getComputedStyle(box);
   const gap = parseFloat(cs.rowGap) || 10, size = b ? b.offsetHeight : 46, step = size + gap;
   let top;
+  if (byThumb()) { // a short column by your thumb, its foot BAG_FOOT up: whole rows, growing upwards
+    const n = box.children.length, cols = n > BAG_ONE ? 2 : 1, colGap = parseFloat(cs.columnGap) || 9;
+    box.classList.toggle('one', cols === 1);
+    const rows = Math.max(1, Math.min(Math.ceil(n / cols), Math.floor((innerHeight * (BAG_HEAD - BAG_FOOT) + gap) / step)));
+    const h = rows * step - gap + 16; // 8px above and below for the TAP tags and counts
+    box.style.maxHeight = `${h}px`;
+    document.body.style.setProperty('--bag-top', `${Math.round(innerHeight * (1 - BAG_FOOT) - h)}px`);
+    document.body.style.removeProperty('--bag-w'); // the egg's chip, under the corn, keeps its own width
+    $('bag-more').style.width = `${cols * size + (cols - 1) * colGap}px`; // the tab: as wide as the column
+    hintPlace();
+    return;
+  }
+  box.classList.remove('one');
+  $('bag-more').style.width = '';
   if (right) { // under whatever sits in that corner: the pause button, the feathers, the free dodge
     top = Math.round(Math.max(56, ...['feathers', 'freebie', 'b-pause'].map(rectOf).filter(Boolean).map((q) => q.bottom)) + 8);
     document.body.style.setProperty('--bag-top', `${top}px`);
@@ -1200,8 +1222,8 @@ function bagPlace() {
 /** The first runs' hints: beside what they mean, and below the score, its line and the dots, so they never cover them. */
 function hintPlace() {
   const clear = Math.max(0, ...['score', 'under', 'trip'].map(rectOf).filter(Boolean).map((q) => q.bottom)) + 8;
-  const side = Math.max(...['bag', 'egg-chip'].map(rectOf).filter(Boolean).map((q) => q.right), 110) + 6;
-  const at = (hint, q, left = true) => {
+  const rightOf = (ids) => Math.max(...ids.map(rectOf).filter(Boolean).map((q) => q.right), 110) + 6; // top left, the buttons and the chip share the column
+  const at = (hint, q, left = true, side = rightOf(byThumb() ? [hint.id === 'egg-hint' ? 'egg-chip' : 'bag'] : ['bag', 'egg-chip'])) => {
     if (!q || hint.hidden) return;
     const y = Math.max(q.top - 2, clear);
     if (left) hint.style.setProperty('--hint-x', `${Math.round(side + 8)}px`);
@@ -1211,14 +1233,18 @@ function hintPlace() {
   };
   const box = $('bag').getBoundingClientRect(), first = rectOf('bag') && { top: box.top + 8, height: Math.min(box.height - 16, 56), left: box.left, right: box.right };
   at($('bag-hint'), first, !pocketRight());
-  at($('egg-hint'), rectOf('egg-chip'), !pocketRight());
+  at($('egg-hint'), rectOf('egg-chip'), byThumb() || !pocketRight()); // by your thumb, the egg's chip stays under the corn
 }
 function bagFrame(force = false) {
   const s = bagNow(), list = s.solo ? bagCarried(store.bag).filter(([id]) => id !== 'egg') : [], eggs = s.solo ? bagCount(store.bag, 'egg') : 0;
   const eggNo = eggs ? bagWhy('egg', s) : '';
   const key = `${list.map(([id, n]) => `${id}${n}${bagWhy(id, s) ? '-' : '+'}`).join(' ')}|${eggs}${s.egg ? 'on' : eggNo ? '-' : '+'}`;
   if (document.body.classList.contains('bagged') !== list.length > 0) { document.body.classList.toggle('bagged', list.length > 0); bagPlaced = 0; }
-  if (document.body.classList.contains('pocketr') !== pocketRight()) { document.body.classList.toggle('pocketr', pocketRight()); bagPlaced = 0; } // moved corners: place it all now
+  const thumb = byThumb(), cl = document.body.classList;
+  for (const [k, on] of [['pocketr', !thumb && pocketRight()], ['pthumb', thumb], ['pthumbl', thumb && !pocketRight()]]) if (cl.contains(k) !== on) { cl.toggle(k, on); bagPlaced = 0; } // moved: place it all now
+  const m = s.solo ? momentOf({ state, ride: eggGame().ride, before: s.before, lunging: s.lunging }) : '';
+  if (cl.contains('pstand') !== (m === 'stand')) cl.toggle('pstand', m === 'stand'); // by your thumb, the buttons show only standing on a plank
+  quickFrame(s, m);
   // Taught: the egg's double tap first (it is new to the finger), in the first three runs you carry one, until you have
   // done it; then the buttons, until the first one is fired. A few seconds each, never over a banner.
   const ban = $('banner'), busy = ban.classList.contains('show') && ban.getAnimations().some((a) => a.playState === 'running'), now = performance.now();
@@ -1315,23 +1341,88 @@ function bagUp(e, lifted) {
   if (lifted && on) fireItem(touch.id);
 }
 
+/*
+ * The quick slot (by your thumb): after you let go, one big button by the thumb offers what suits the moment (bag.js
+ * forMoment), and a smaller one above it if a second thing fits. It shows only when a tap on the game would do nothing
+ * (no feather to flap or dodge with, no anchor to drop), so it never takes a tap the game wanted, and never while you
+ * stand or run. It fires as the finger lands, as a fall won't wait for it to lift, but only a touch that starts on it:
+ *  - a finger already down (holding, or drifting over) never fires it: a touch belongs to where it started;
+ *  - a touch within QUICK_SEEN of the slot showing, or of the item in it changing, was aimed before it was there;
+ *  - a touch within BAG_RHYTHM of a press on the game (a double tap for the egg, tapping away) is the game's.
+ * Those go to the game as if they had landed on it.
+ */
+const QUICK_SEEN = 150; // ms
+let quickKey = '', quickIds = '', quickAt = -1e9, quickHint = '', gamePressAt = -1e9;
+/** A feather would be spent at once: over the edge in time, or in the fox's jaws in time (as FIRE.feather spends it). */
+const flapNow = () => state === 'totter' || state === 'midair' || (state === 'falling' && clock < 0.3) || (state === 'caught' && clock < 0.28 && ['short', 'crates', 'hay', 'belt', 'seesaw'].includes(run?.cause));
+/** Would a tap on the game do nothing right now? Then, and only then, the slot may take it. */
+function tapFree(m) {
+  if (!run) return false;
+  if (m === 'slide') return !run.feathers && ['pass', 'eat'].includes(anchorWill()); // no flap in hand, no anchor to drop
+  if (m === 'pounce') return !run.feathers && !run.free; // a tap would dodge
+  if (m === 'fall') return !(run.feathers > 0 && flapNow()); // a tap would flap you back
+  return false;
+}
+function quickFrame(s, m) {
+  const ids = s.solo && byThumb() ? forMoment({ ...s, moment: m, tapFree: tapFree(m), flap: flapNow() }, store.bag) : [];
+  const key = `${ids.map((id) => `${id}${bagCount(store.bag, id)}`).join(' ')}|${m}`;
+  if (key === quickKey) return;
+  quickKey = key;
+  if (ids.join() !== quickIds) { quickIds = ids.join(); quickAt = performance.now(); }
+  const box = $('quick');
+  box.hidden = !ids.length;
+  [...box.children].forEach((b, k) => {
+    const id = ids[k];
+    b.hidden = !id;
+    if (!id) { delete b.dataset.id; b.classList.remove('fired', 'nope'); return; } // or the pop plays again the next time it shows
+    b.dataset.id = id;
+    b.querySelector('use').setAttribute('href', `#i-${id === 'double' ? 'pw-double' : id}`);
+    b.lastChild.textContent = bagCount(store.bag, id);
+    b.setAttribute('aria-label', `${POWERS[id].name}, ${bagCount(store.bag, id)} left. ${quickSay(m, id)}`);
+  });
+  // Taught: the first three times it shows, what a tap does, by it, until you have fired one from it.
+  const hint = $('quick-hint'), say = ids.length && !store.seen.quick ? quickSay(m, ids[0]) : '';
+  if (say && !quickHint && (store.quickHints ?? 0) < 3) { store.quickHints = (store.quickHints ?? 0) + 1; save(); quickHint = say; }
+  else if (!ids.length) quickHint = '';
+  else if (quickHint && say) quickHint = say;
+  hint.hidden = !quickHint || !say;
+  if (!hint.hidden) hint.textContent = quickHint;
+}
+function quickDown(e, b) {
+  e.preventDefault();
+  e.stopPropagation();
+  wakeAudio();
+  if (e.button > 0) return;
+  const t = stamp(e), id = b.dataset.id;
+  if (!id || $('quick').hidden || performance.now() - quickAt < QUICK_SEEN || t - gamePressAt < BAG_RHYTHM) { gameDown(e, b); return; } // not the slot's: the game's, as if it had landed there
+  if (!fireItem(id, b)) return;
+  if (!store.seen.quick) { store.seen.quick = true; save(); } // they know now: the hint goes for good
+  $('quick-hint').hidden = true;
+}
+for (const b of $('quick').children) {
+  b.addEventListener('pointerdown', (e) => quickDown(e, b));
+  b.addEventListener('pointerup', (e) => lift(e)); // only a touch that went to the game has a let-go
+  b.addEventListener('pointercancel', (e) => lift(e));
+  b.addEventListener('click', (e) => { if (e.detail === 0 && b.dataset.id) fireItem(b.dataset.id, b); }); // a keyboard or a screen reader
+}
+
 /** More kinds than fit: a tab under the buttons, as wide as them, says how many are out of sight, and a tap brings the
  *  next row or two in. A swipe can't do it: the buttons take no swipes, so a thumb can't scroll them by accident either. */
 function bagMore() {
   const box = $('bag'), tab = $('bag-more'), r = box.getBoundingClientRect();
   const out = [...box.children].filter((b) => { const q = b.getBoundingClientRect(); return q.top < r.top - 2 || q.bottom > r.bottom + 2; });
   const hide = !out.length || getComputedStyle(box).display === 'none';
-  if (tab.hidden !== hide) { tab.hidden = hide; if (!pocketRight()) requestAnimationFrame(hintPlace); } // in the column: the chips move
+  if (tab.hidden !== hide) { tab.hidden = hide; if (!byThumb() && !pocketRight()) requestAnimationFrame(hintPlace); } // in the column: the chips move
   if (hide) { eggPlace(); return; }
   const below = out.filter((b) => b.getBoundingClientRect().top > r.bottom - 2).length; // none below: the tab takes you back up
   tab.textContent = below ? `▼ +${below}` : `▲ +${out.length}`;
   tab.setAttribute('aria-label', `${below || out.length} more power-ups`);
-  tab.style.top = pocketRight() ? `${Math.round(r.bottom - 4)}px` : ''; // top right: fixed under them. Top left: in the column
+  tab.style.top = byThumb() || pocketRight() ? `${Math.round(r.bottom - 4)}px` : ''; // by your thumb, or top right: fixed under them. Top left: in the column
   eggPlace();
 }
 /** Top right, the egg's chip goes there too, under the buttons and their tab. Top left it is in the column already. */
 function eggPlace() {
-  if (!pocketRight()) return;
+  if (byThumb() || !pocketRight()) return; // by your thumb, the chip stays in the column under the corn
   const tab = rectOf('bag-more'), box = rectOf('bag');
   const top = tab ? tab.bottom + 10 : box ? box.bottom + 2 : parseFloat(document.body.style.getPropertyValue('--bag-top')) || 130;
   document.body.style.setProperty('--egg-top', `${Math.round(top)}px`);
@@ -1477,6 +1568,7 @@ function checkRecord() {
   const line = run.target ?? store.bests[run.style];
   if (run.record || run.mode === 'daily' || !line || (run.target != null ? dareCount() : run.score) <= line) return;
   run.record = true;
+  if (run.target != null && run.dare) dareDone(dareCount(), { leaving: true, quiet: true }); // a friend's dare: beaten now, so it reaches them even if the run never ends
   sound.unlock();
   buzz('win');
   const b = bird.root.position;
@@ -1672,7 +1764,7 @@ const stamp = (e) => (Math.abs(e.timeStamp - performance.now()) < 1000 ? e.timeS
 let pressUsed = false; // the last press did something of its own (a dodge, a ride, the anchor, a flap): never half of a double tap
 function press(ts) {
   wakeAudio();
-  gameTouchAt = ts; // the pocket leaves taps in the game's rhythm to the game
+  gameTouchAt = gamePressAt = ts; // the pocket leaves taps in the game's rhythm to the game
   pressUsed = true;
   const s = document.body.dataset.screen;
   if (s === 'over') { if (state === 'over' && clock > 0.55) again(); return; }
@@ -1796,13 +1888,17 @@ canvas.addEventListener('pointerdown', (e) => {
     duo.press(k, stamp(e));
     return;
   }
+  gameDown(e);
+});
+/** A touch on the game: on the canvas, or one the quick slot left to it (el: what holds on to it till it lifts). */
+function gameDown(e, el = canvas) {
   if (pointer !== null || e.button > 0) return;
   pointer = e.pointerId;
-  try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
+  try { el.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
   const t = stamp(e), phase = eggPhase(eggGame()); // where it landed, before the press changes anything
   press(t);
   eggDown(t, e.clientX, e.clientY, phase, pressUsed);
-});
+}
 const lift = (e) => {
   if (thumbs.has(e.pointerId)) { const k = thumbs.get(e.pointerId); thumbs.delete(e.pointerId); duo?.release(k, stamp(e)); return; }
   if (e.pointerId !== pointer) return;
@@ -1939,9 +2035,11 @@ function restart() {
   if (run.pass) { startPass(run.pass.n); return; }
   if (duo) { startDuo(duoRobot); return; }
   if (run.mode === 'close') { playCourse(run.course, { mark: run.mark ?? undefined, test: run.test ?? undefined }); return; }
+  const fd = run.mode === 'duel' ? run.friendDare : null;
   abandon();
   sound.go();
-  if (run.mode === 'duel') beginRun('duel', { seed: run.seed, target: run.target, style: run.style }); else beginRun('endless', { style: run.style });
+  if (fd && (fd.from === cloud.me?.uid ? run.redare : true)) { playDare(fd); return; } // a friend's dare stays that dare: a win still reaches them
+  if (run.mode === 'duel') beginRun('duel', { seed: run.seed, target: run.target, style: run.style, unit: run.unit }); else beginRun('endless', { style: run.style });
   screen('play');
   showScore();
 }
@@ -1955,6 +2053,7 @@ function quit() {
   if (duo) { showParty(duo.far ? null : place); return; } // back to the setup it came from
   if (run.mode === 'close') { leaveCourse(); return; }
   if (run.pack) { goHome(); return; } // Endless online: the host counts you out, with what you made
+  if (run.mode === 'duel' && run.started) dareDone(dareCount(), { leaving: true }); // beaten before you left: it still counts
   abandon();
   goHome();
 }
@@ -3104,7 +3203,7 @@ function endRun() {
   if (best) store.bests[style] = run.score;
   store.best = store.bests.easy;
   if (run.closest !== null && (store.bestCm === null || run.closest < store.bestCm)) store.bestCm = run.closest;
-  if (run.score > 0 && ['easy', 'hard', 'rush', 'nest'].includes(style)) store.lastRun = { kind: 'score', seed: run.seed, style, target: run.score, mode: 'jumps' };
+  if (run.score > 0 && ['easy', 'hard', 'rush', 'nest'].includes(style)) { store.lastRun = { kind: 'score', seed: run.seed, style, target: run.score, mode: 'jumps' }; store.dareRuns = keepRun(store.dareRuns, store.lastRun); }
   dareDone(dareCount());
   syncProfile();
   const L = cur.ledge;
@@ -3195,7 +3294,7 @@ function again() {
   duck(1);
   if (run?.rematch) { run.rematch(); return; }
   const fd = run?.friendDare;
-  if (fd && run.mode === 'duel' && (fd.from === cloud.me?.uid ? run.redare : !run.answered?.won)) { playDare(fd); return; }
+  if (fd && run.mode === 'duel' && (fd.from === cloud.me?.uid ? run.redare : true)) { playDare(fd); return; } // theirs: a better go replaces your last
   if (run?.mode === 'duel') beginRun('duel', { seed: run.seed, target: run.target, style: run.style, unit: run.unit });
   else beginRun('endless');
   screen('play');
@@ -4913,7 +5012,7 @@ const courseOf = (h) => parseCourse(h)?.course ?? null;
 const friendName = (uid) => cloud.friend(uid)?.name ?? 'your friend';
 const friendsUI = makeFriends({
   cloud, store, save, toast, sound, screen, modes: MODES, tap: () => sound.tap(),
-  raceName: (k) => RACES[k]?.name ?? 'Duel', courseName: (d) => courseOf(d.course)?.name ?? 'a course', last: () => store.lastRun,
+  raceName: (k) => RACES[k]?.name ?? 'Duel', courseName: (d) => courseOf(d.course)?.name ?? 'a course', last: () => store.lastRun, runs: () => store.dareRuns,
   share: (t) => shareText(t), link: (h) => gameUrl(h), play: playDare, dareBack, live: liveInvite,
   open: (tab) => { const was = document.body.dataset.screen, prev = backTo; openFriends(tab); if (was === 'party') backTo = { on: 'friends', go: () => { showParty('online'); backTo = prev; } }; },
   room: () => !!(room?.host && room.code && !match && document.body.dataset.screen === 'online' && !$('n-lobby').hidden), // the host's room, open for more
@@ -4991,16 +5090,16 @@ function playDare(d) {
   run.friendDare = d;
 }
 /** A run or a landing finished: answer the dare it was for, or send a new one back. */
-function dareDone(got) {
+function dareDone(got, { leaving = false, quiet = false } = {}) {
   const d = run.dare, close = run.mode === 'close';
+  if (leaving && d && !beats(d, got)) return; // mid-run or quitting: only a win is sent, never a loss
   if (d && !close) run.answered = { d, got, won: beats(d, got) };
-  if (d && cloud.ready && !(d.best != null && !beats({ kind: close ? 'course' : 'score', target: d.best }, got))) { // only a better go replaces the last
+  if (d && cloud.ready && !(d.best != null && !beats({ kind: close ? 'course' : 'score', target: d.best }, got))) { // only a better go replaces the last, so the run goes on being the dare
     d.best = got;
-    if (!close) run.dare = null;
     cloud.answer(d.id, got).then((won) => {
       if (won == null) return;
       if (!store.tallied.includes(d.id)) { store.tallied = [...store.tallied, d.id].slice(-300); save(); cloud.tally(d.from, won).catch(() => {}); }
-      setTimeout(() => toast(won ? `You beat ${run.dareName ? `${run.dareName}’s` : 'their'} dare! They’ll see it` : `${run.dareName ?? 'They'} will see you got ${close ? `${fmt(got)} cm` : unitText(got, run.unit)}`), 900);
+      if (!quiet) setTimeout(() => toast(won ? `You beat ${run.dareName ? `${run.dareName}’s` : 'their'} dare! They’ll see it` : `${run.dareName ?? 'They'} will see you got ${close ? `${fmt(got)} cm` : unitText(got, run.unit)}`), 900);
     }).catch(() => {});
   }
   if (run.redare && cloud.ready && got > 0 && (run.redareAt == null || beats({ kind: close ? 'course' : 'score', target: run.redareAt }, got))) {
@@ -5940,8 +6039,14 @@ function fillShop() {
   $('f-corn').lastChild.textContent = store.corn;
   const kit = $('f-kit');
   kit.replaceChildren();
-  for (const b of $('f-side').querySelectorAll('button')) { // the pocket's corner: top left unless you pick top right
-    const on = (store.pocketSide === 'right') === (b.dataset.side === 'right');
+  for (const b of $('f-at').querySelectorAll('button')) { // by your thumb unless you pick the top corner (version 40's cluster)
+    const on = byThumb() === (b.dataset.at === 'thumb');
+    b.className = on ? 'sel' : '';
+    b.setAttribute('aria-pressed', on);
+    b.onclick = () => { if (on) return; store.pocketAt = b.dataset.at; sound.tap(); save(); fillShop(); };
+  }
+  for (const b of $('f-side').querySelectorAll('button')) { // which side: by your thumb the right, in the top corner the left, unless you pick the other
+    const on = pocketRight() === (b.dataset.side === 'right');
     b.className = on ? 'sel' : '';
     b.setAttribute('aria-pressed', on);
     b.onclick = () => { if (on) return; store.pocketSide = b.dataset.side; sound.tap(); save(); fillShop(); };

@@ -165,3 +165,18 @@ export function cardText(c, them, { now = Date.now(), raceName = () => 'Duel', s
     default: return { main: 'They won', aside: `${short(d.target)} vs ${s(d.got)}`, act: 'rematch' }; // lost
   }
 }
+
+/**
+ * The scores you can dare a friend with, best first: one per level (seed and mode), the better one kept, at most `most`.
+ * The newest run is always kept, so the one you just played is there even when it is your lowest. `r`: a score dare
+ * ({ kind, seed, style, target, mode }), `at` when it was made.
+ */
+export function keepRun(list, r, { most = 8, at = Date.now() } = {}) {
+  const ok = (x) => x && typeof x.seed === 'string' && Number.isFinite(x.target) && x.target > 0;
+  const all = (Array.isArray(list) ? list : []).filter(ok);
+  if (!ok(r)) return all.slice(0, most);
+  const key = (x) => `${x.seed}:${x.style ?? 'easy'}:${x.mode ?? ''}`, same = all.find((x) => key(x) === key(r));
+  const fresh = { ...r, at, target: Math.max(r.target, same?.target ?? 0) }; // a worse go on the same ledges keeps the better score
+  const rest = all.filter((x) => key(x) !== key(r)).sort((a, b) => b.target - a.target || (b.at ?? 0) - (a.at ?? 0));
+  return [fresh, ...rest].slice(0, most).sort((a, b) => b.target - a.target || (b.at ?? 0) - (a.at ?? 0));
+}
