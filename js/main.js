@@ -47,6 +47,7 @@ import { makeFinish, verdictOf, chase as chaseMark, fmtGap, stampsFor } from './
 import { makeBest, paintCard, placeOf } from './highlight.js';
 import { POWERUPS, powerFor, orbAt, powerWorks, eyeWindow, eyeCue, eyeSlowAt, EYE_SLOW, anchorSkid, anchorTap, bumpSkid, twinSpot, twinJudge, inTwin, hatchFor, powerSeed, plainSeed, doubleSeed, pw3Seed, MAX_DOUBLE, countJump, doubledNote, sockCatch, sockSkid, SOCK_REACH, grippy, rainCorn } from './powerups.js'; // power-ups: bubbles on the run-up
 import { whyNot as bagWhy, take as bagTake, carried as bagCarried, buy as bagBuy, giveBack as bagGiveBack, count as bagCount, MAX_BAG } from './bag.js'; // your pocket: shop power-ups you fire when you like
+import { EGG_TAP, eggPair, eggPhase, eggMercy } from './eggtap.js'; // the Golden egg by double tap
 import { makeOrb, makeEyeStrip, makeSockPad, makeRail, makeTwinPatch, makeAnchor, makePowerItem } from './prizes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -287,7 +288,8 @@ function beginRun(mode, opts = {}) {
   run.free = style === 'easy' ? 1 : 0; // Easy: one dodge a run without a feather. Hard never gives one
   run.nap = 0;
   run.doubled = run.fired = 0; // jumps that counted twice; power-ups fired from your pocket
-  bagHintAt = 0; // the pocket's hint, once a run
+  bagHintAt = eggHintAt = 0; // the pocket's hints, once a run
+  tapLast = null; // a double tap never spans two runs
   powerStart();
   for (const c of treats) c.visible = false;
   mercy = stale = false;
@@ -1094,7 +1096,7 @@ function bagNow() {
 }
 /** Fire one: out of the pocket, and on at once. From a tap on its button, or keys 1 to 9. */
 function fireItem(id) {
-  const why = bagWhy(id, bagNow()), btn = $('bag').querySelector(`[data-id="${id}"]`);
+  const why = bagWhy(id, bagNow()), btn = id === 'egg' ? $('egg-chip') : $('bag').querySelector(`[data-id="${id}"]`); // the egg is a chip: a double tap fires it
   if (why) {
     sound.clunk();
     toast(why);
@@ -1103,13 +1105,15 @@ function fireItem(id) {
   }
   if (!bagTake(store, id)) return false;
   run.fired++;
-  store.seen.bag = true; // they know now: the hint goes for good
-  store.bagFired = (store.bagFired ?? 0) + 1;
+  if (id !== 'egg') { // the egg is a double tap, not a button: it teaches its own
+    store.seen.bag = true; // they know now: the hint goes for good
+    store.bagFired = (store.bagFired ?? 0) + 1;
+  }
   save();
-  sound.fire();
+  if (id === 'egg') sound.hatch(); else sound.fire();
   buzz('light');
   const b = bird.root.position;
-  fx.puff(b.x, b.y + 0.8, 0, 8, '#ffffff', 0.8);
+  fx.puff(b.x, b.y + 0.8, 0, 8, id === 'egg' ? '#ffe27a' : '#ffffff', 0.8);
   if (btn) { btn.classList.remove('fired'); void btn.offsetWidth; btn.classList.add('fired'); }
   FIRE[id]();
   showScore();
@@ -1137,7 +1141,15 @@ const FIRE = {
     if (fall?.warned && state === 'ready') fall = null;
     pop('Sleepy fox!', `Harmless for ${NAP} ledges`, 'gold');
   },
-  egg() { run.kit.egg = true; pop('Golden egg!', 'Your next fall hatches you back', 'gold'); },
+  egg() { // a golden crack and a pop of shell, gold round you, and the toast says what it means
+    run.kit.egg = true;
+    const b = bird.root.position;
+    fx.ring(b.x, b.y + 0.4, 14, '#ffcf1f', 0.9);
+    fx.feathers(b.x, b.y + 1, 0, 6, '#fff3c4');
+    pop('Crack!', 'Golden egg', 'gold');
+    toast('Golden egg ready: your next fall hatches you back');
+    $('egg-hint').hidden = true;
+  },
   lucky() {
     run.kit.lucky = true;
     if (next && !next.prize) setPrize(next);
@@ -1163,33 +1175,72 @@ const FIRE = {
     if (!store.seen['pw-double']) { store.seen['pw-double'] = true; save(); setTimeout(() => { if (document.body.dataset.screen === 'play') toast('Every jump adds 2 while the ×2 lasts'); }, 900); }
   },
 };
-/** The buttons, a rail high on the outside edge (right, or left for left hands): one for each kind you carry, with how many. Greyed out when it can't be used right now. */
-let bagKey = '', bagHintAt = 0, bagPlaced = 0;
-/** Where the rail goes: under whatever sits in that top corner (the feathers and the free dodge, or the chips), and never below BAG_FLOOR of the screen, where thumbs come down to run. */
-const BAG_FLOOR = 0.56;
+/** The buttons: a cluster top left, under the corn, two abreast (top right under the feathers with the shop's "On the
+ *  right"). One for each kind you carry but the Golden egg, with how many, greyed out when it can't be used right now.
+ *  The egg is a chip under them instead: a double tap anywhere fires it (eggtap.js). */
+let bagKey = '', bagHintAt = 0, eggHintAt = 0, bagPlaced = 0;
+let tapLast = null, tapNow = null, eggHold = false, eggWait = false; // the Golden egg by double tap (below, by the canvas's touches)
+/** Never lower than BAG_FLOOR of the screen, where thumbs come down to run, and no more than BAG_ROWS rows: a small cluster. */
+const BAG_FLOOR = 0.56, BAG_ROWS = 3;
+const pocketRight = () => store.pocketSide === 'right'; // left is the default: the user's pick, and the near corner for a left thumb
+const rectOf = (id) => { const q = $(id)?.getBoundingClientRect(); return q && q.height > 0 ? q : null; };
 function bagPlace() {
-  const box = $('bag'), lefty = store.pocketSide === 'left';
-  const under = (lefty ? ['left'] : ['feathers', 'freebie', 'b-pause']).map((id) => $(id)?.getBoundingClientRect()).filter((q) => q && q.height > 0).map((q) => q.bottom);
-  const top = Math.round(Math.max(56, ...under) + 8), b = box.children[0];
-  const gap = parseFloat(getComputedStyle(box).rowGap) || 9, step = b ? b.offsetHeight + gap : 59; // only whole buttons show; the rest are a tap on the tab away
-  const fit = Math.max(2, Math.floor((innerHeight * BAG_FLOOR - top - 16 + gap) / step));
-  document.body.style.setProperty('--bag-top', `${top}px`);
-  box.style.maxHeight = `${fit * step + 16 - gap}px`; // 8px padding above and below: whole buttons only
+  const box = $('bag'), right = pocketRight(), b = box.children[0], cs = getComputedStyle(box);
+  const gap = parseFloat(cs.rowGap) || 10, size = b ? b.offsetHeight : 46, step = size + gap;
+  let top;
+  if (right) { // under whatever sits in that corner: the pause button, the feathers, the free dodge
+    top = Math.round(Math.max(56, ...['feathers', 'freebie', 'b-pause'].map(rectOf).filter(Boolean).map((q) => q.bottom)) + 8);
+    document.body.style.setProperty('--bag-top', `${top}px`);
+  } else top = box.getBoundingClientRect().top + 8; // in the column under the corn (and the Rush clock, the fuse, a ride's corn)
+  const rows = Math.max(1, Math.min(BAG_ROWS, Math.floor((innerHeight * BAG_FLOOR - top + gap) / step)));
+  box.style.maxHeight = `${rows * step - gap + 16}px`; // whole rows only, and 8px above and below for the TAP tags and counts
+  document.body.style.setProperty('--bag-w', `${2 * size + (parseFloat(cs.columnGap) || 9)}px`);
+  hintPlace();
+}
+/** The first runs' hints: beside what they mean, and below the score, its line and the dots, so they never cover them. */
+function hintPlace() {
+  const clear = Math.max(0, ...['score', 'under', 'trip'].map(rectOf).filter(Boolean).map((q) => q.bottom)) + 8;
+  const side = Math.max(...['bag', 'egg-chip'].map(rectOf).filter(Boolean).map((q) => q.right), 110) + 6;
+  const at = (hint, q, left = true) => {
+    if (!q || hint.hidden) return;
+    const y = Math.max(q.top - 2, clear);
+    if (left) hint.style.setProperty('--hint-x', `${Math.round(side + 8)}px`);
+    else hint.style.setProperty('--hint-r', `${Math.round(innerWidth - q.left + 14)}px`);
+    hint.style.setProperty('--hint-y', `${Math.round(y)}px`);
+    hint.style.setProperty('--hint-a', `${Math.round(Math.max(6, Math.min(q.top + q.height / 2 - y - 8, hint.offsetHeight - 22)))}px`); // the arrow: level with it, or as near as it can be
+  };
+  const box = $('bag').getBoundingClientRect(), first = rectOf('bag') && { top: box.top + 8, height: Math.min(box.height - 16, 56), left: box.left, right: box.right };
+  at($('bag-hint'), first, !pocketRight());
+  at($('egg-hint'), rectOf('egg-chip'), !pocketRight());
 }
 function bagFrame(force = false) {
-  const s = bagNow(), list = s.solo ? bagCarried(store.bag) : [];
-  const key = list.map(([id, n]) => `${id}${n}${bagWhy(id, s) ? '-' : '+'}`).join(' ');
-  document.body.classList.toggle('bagged', list.length > 0);
-  document.body.classList.toggle('lefty', store.pocketSide === 'left');
-  // Taught once: until the first one is fired, for a few seconds in each of the first runs that has any.
-  const ban = $('banner'), busy = ban.classList.contains('show') && ban.getAnimations().some((a) => a.playState === 'running'); // never over a banner
-  const hint = $('bag-hint'), show = list.length > 0 && !store.seen.bag && (store.bagHints ?? 0) < 3 && (!busy || !!bagHintAt);
-  if (show && !bagHintAt) { bagHintAt = performance.now(); store.bagHints = (store.bagHints ?? 0) + 1; save(); }
-  const up = show && !busy && performance.now() - bagHintAt < 7000;
-  if (hint.hidden === up) hint.hidden = !up;
-  if (list.length && performance.now() - bagPlaced > 400) { bagPlaced = performance.now(); bagPlace(); bagMore(); } // the chips over a lefty rail come and go
+  const s = bagNow(), list = s.solo ? bagCarried(store.bag).filter(([id]) => id !== 'egg') : [], eggs = s.solo ? bagCount(store.bag, 'egg') : 0;
+  const eggNo = eggs ? bagWhy('egg', s) : '';
+  const key = `${list.map(([id, n]) => `${id}${n}${bagWhy(id, s) ? '-' : '+'}`).join(' ')}|${eggs}${s.egg ? 'on' : eggNo ? '-' : '+'}`;
+  if (document.body.classList.contains('bagged') !== list.length > 0) { document.body.classList.toggle('bagged', list.length > 0); bagPlaced = 0; }
+  if (document.body.classList.contains('pocketr') !== pocketRight()) { document.body.classList.toggle('pocketr', pocketRight()); bagPlaced = 0; } // moved corners: place it all now
+  // Taught: the egg's double tap first (it is new to the finger), in the first three runs you carry one, until you have
+  // done it; then the buttons, until the first one is fired. A few seconds each, never over a banner.
+  const ban = $('banner'), busy = ban.classList.contains('show') && ban.getAnimations().some((a) => a.playState === 'running'), now = performance.now();
+  const eggHint = $('egg-hint'), eggShow = eggs > 0 && !s.egg && !store.seen.eggTap && (store.eggHints ?? 0) < 3 && (!busy || !!eggHintAt);
+  if (eggShow && !eggHintAt) { eggHintAt = now; store.eggHints = (store.eggHints ?? 0) + 1; save(); }
+  const eggUp = eggShow && !busy && now - eggHintAt < 6500;
+  if (eggHint.hidden === eggUp) { eggHint.hidden = !eggUp; hintPlace(); }
+  const hint = $('bag-hint'), show = list.length > 0 && !store.seen.bag && (store.bagHints ?? 0) < 3 && !eggUp && (!busy || !!bagHintAt) && !(eggHintAt && now - eggHintAt < 6800);
+  if (show && !bagHintAt) { bagHintAt = now; store.bagHints = (store.bagHints ?? 0) + 1; save(); }
+  const up = show && !busy && now - bagHintAt < 7000;
+  if (hint.hidden === up) { hint.hidden = !up; hintPlace(); }
+  if ((list.length || eggs) && now - bagPlaced > 400) { bagPlaced = now; bagPlace(); bagMore(); } // a ride's corn, the Rush clock and the chips come and go
   if (key === bagKey && !force) return;
   bagKey = key;
+  const chip = $('egg-chip');
+  chip.hidden = !eggs;
+  if (eggs) {
+    chip.querySelector('b').textContent = eggs;
+    chip.querySelector('i').textContent = s.egg ? 'Ready' : 'Double-tap';
+    chip.classList.toggle('on', !!s.egg);
+    chip.setAttribute('aria-label', `Golden egg, ${eggs} left. ${s.egg ? 'One is ready: your next fall hatches you back' : 'Double-tap the game to use one, or press E'}`);
+  }
   const box = $('bag'), have = new Map([...box.children].map((b) => [b.dataset.id, b]));
   const keep = list.map(([id, n]) => {
     let b = have.get(id);
@@ -1213,8 +1264,8 @@ function bagFrame(force = false) {
   box.replaceChildren(...keep);
   box.classList.toggle('new', (store.bagFired ?? 0) < 3); // TAP on each button, until you have fired a few
   bagPlace();
-  const gap = parseFloat(getComputedStyle(box).rowGap) || 9, step = box.children[0] ? box.children[0].offsetHeight + gap : 59;
-  box.scrollTop = Math.min(box.scrollHeight - box.clientHeight, Math.round(box.scrollTop / step) * step); // one used up never leaves half a button showing
+  const gap = parseFloat(getComputedStyle(box).rowGap) || 10, step = box.children[0] ? box.children[0].offsetHeight + gap : 56;
+  box.scrollTop = Math.min(box.scrollHeight - box.clientHeight, Math.round(box.scrollTop / step) * step); // one used up never leaves half a row showing
   bagPlaced = performance.now();
   bagMore();
 }
@@ -1264,23 +1315,32 @@ function bagUp(e, lifted) {
   if (lifted && on) fireItem(touch.id);
 }
 
-/** More kinds than fit: a tab under the rail shows how many are out of sight, and a tap brings the next ones in. A swipe
- *  can't do it: the rail takes no swipes, so a thumb can't scroll it by accident either. */
+/** More kinds than fit: a tab under the buttons, as wide as them, says how many are out of sight, and a tap brings the
+ *  next row or two in. A swipe can't do it: the buttons take no swipes, so a thumb can't scroll them by accident either. */
 function bagMore() {
   const box = $('bag'), tab = $('bag-more'), r = box.getBoundingClientRect();
   const out = [...box.children].filter((b) => { const q = b.getBoundingClientRect(); return q.top < r.top - 2 || q.bottom > r.bottom + 2; });
-  tab.hidden = !out.length || getComputedStyle(box).display === 'none';
-  if (tab.hidden) return;
+  const hide = !out.length || getComputedStyle(box).display === 'none';
+  if (tab.hidden !== hide) { tab.hidden = hide; if (!pocketRight()) requestAnimationFrame(hintPlace); } // in the column: the chips move
+  if (hide) { eggPlace(); return; }
   const below = out.filter((b) => b.getBoundingClientRect().top > r.bottom - 2).length; // none below: the tab takes you back up
   tab.textContent = below ? `▼ +${below}` : `▲ +${out.length}`;
   tab.setAttribute('aria-label', `${below || out.length} more power-ups`);
-  tab.style.top = `${Math.round(r.bottom - 7)}px`; // over the padding, where the next button's TAP would peek in
+  tab.style.top = pocketRight() ? `${Math.round(r.bottom - 4)}px` : ''; // top right: fixed under them. Top left: in the column
+  eggPlace();
+}
+/** Top right, the egg's chip goes there too, under the buttons and their tab. Top left it is in the column already. */
+function eggPlace() {
+  if (!pocketRight()) return;
+  const tab = rectOf('bag-more'), box = rectOf('bag');
+  const top = tab ? tab.bottom + 10 : box ? box.bottom + 2 : parseFloat(document.body.style.getPropertyValue('--bag-top')) || 130;
+  document.body.style.setProperty('--egg-top', `${Math.round(top)}px`);
 }
 function bagPage() {
   const box = $('bag'), r = box.getBoundingClientRect(), kids = [...box.children]; // the first kind sits at the top
   const next = kids.find((b) => b.getBoundingClientRect().top > r.bottom - 2); // the first one under the window, or round to the start
   box.style.scrollSnapType = 'none';
-  box.scrollTop = next ? box.scrollTop + next.getBoundingClientRect().top - (r.top + 8) : 0; // it lands where the top button sits
+  box.scrollTop = next ? box.scrollTop + next.getBoundingClientRect().top - (r.top + 8) : 0; // it lands where the top row sits
   box.style.scrollSnapType = '';
   bagMore();
 }
@@ -1609,9 +1669,11 @@ document.addEventListener('visibilitychange', keepAwake); // the phone lets go w
 
 const stamp = (e) => (Math.abs(e.timeStamp - performance.now()) < 1000 ? e.timeStamp : performance.now());
 
+let pressUsed = false; // the last press did something of its own (a dodge, a ride, the anchor, a flap): never half of a double tap
 function press(ts) {
   wakeAudio();
   gameTouchAt = ts; // the pocket leaves taps in the game's rhythm to the game
+  pressUsed = true;
   const s = document.body.dataset.screen;
   if (s === 'over') { if (state === 'over' && clock > 0.55) again(); return; }
   if (s === 'play' && replay) { skipReplay(); return; }
@@ -1623,6 +1685,7 @@ function press(ts) {
   if (anchorPress()) return; // power-ups: a tap in mid-slide is the anchor's, with one in hand
   if (run.feathers > 0 && useFeather()) return;
   if (notMyGo()) return;
+  pressUsed = false;
   held = true;
   if (state === 'ready' && !(rest && !rest.seen)) startHold(bent(ts)); // leftover taps from a ride don't count, nor can you run before you can see
 }
@@ -1652,12 +1715,12 @@ function release(ts) {
 /** ts: a moment on the ledge's own clock. */
 function letGo(ts) {
   const n = Math.max(0, Math.min(path.s.length - 1, Math.round((ts - holdStart) * TICKS_PER_MS)));
-  if (n < (rest ? 120 : 50) && !replay) { // a tap, not a hold: forgive it, and be kinder still to a thumb that was busy steering
+  if ((n < (rest ? 120 : 50) || eggHold) && !replay) { // a tap, not a hold: forgive it, and be kinder still to a thumb that was busy steering (or tapping for the egg, eggtap.js)
     const late = waited + clock;
     go('ready');
     clock = late;
     birdS = startS;
-    toast('Press and hold to run');
+    if (!eggWait) toast(eggHold && (store.eggTaps ?? 0) < 3 ? 'Hold to run. Double-tap: golden egg' : 'Press and hold to run'); // the second tap of two: the egg says its own
     myGo('tc');
     return;
   }
@@ -1736,11 +1799,54 @@ canvas.addEventListener('pointerdown', (e) => {
   if (pointer !== null || e.button > 0) return;
   pointer = e.pointerId;
   try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
-  press(stamp(e));
+  const t = stamp(e), phase = eggPhase(eggGame()); // where it landed, before the press changes anything
+  press(t);
+  eggDown(t, e.clientX, e.clientY, phase, pressUsed);
 });
 const lift = (e) => {
   if (thumbs.has(e.pointerId)) { const k = thumbs.get(e.pointerId); thumbs.delete(e.pointerId); duo?.release(k, stamp(e)); return; }
-  if (e.pointerId !== pointer) return; pointer = null; release(stamp(e)); };
+  if (e.pointerId !== pointer) return;
+  pointer = null;
+  const t = stamp(e);
+  eggHold = !!tapNow && tapNow.phase === 'stand' && e.type === 'pointerup' && eggMercy(t - tapNow.down) && eggCan(); // standing with an egg: a tap never runs
+  release(t);
+  eggHold = false;
+  eggUp(t, e.type === 'pointerup');
+};
+
+/*
+ * The Golden egg by double tap (eggtap.js): two quick taps anywhere, when you carry one and it can be used. Each touch
+ * goes to the game first; only touches it had no use for count. Standing, it fires as the second finger lifts; sliding
+ * or falling, as it lands. Never on a ride.
+ */
+const eggGame = () => ({ state, ride: state === 'voyage' || state === 'jet' || !!jet || flying || !!loopA || !!inTrick, rest: !!(rest && !rest.seen) });
+/** Carrying one, and it could be fired right now. */
+const eggCan = () => bagCount(store.bag, 'egg') > 0 && !bagWhy('egg', bagNow());
+function eggDown(t, x, y, phase, used) {
+  tapNow = { down: t, x, y, phase, used };
+  const k = eggPair(tapLast, tapNow);
+  eggWait = k === 'wait' && eggCan();
+  if (k === 'fire') { tapLast = tapNow = null; eggFire(); }
+}
+function eggUp(t, lifted) {
+  const a = tapLast, b = tapNow;
+  tapNow = null;
+  eggWait = false;
+  if (!b) return;
+  b.up = lifted ? t : t + 1e6; // a cancelled touch is no tap
+  if (eggPair(a, b) === 'fire') { tapLast = null; eggFire(); return; }
+  tapLast = b;
+}
+/** A double tap: the egg if it can be, or why not (only if you carry one: otherwise a double tap is just two taps). */
+function eggFire() {
+  if (!bagCount(store.bag, 'egg') || document.body.dataset.screen !== 'play') return;
+  const why = bagWhy('egg', bagNow());
+  if (why) { if (why !== 'Only in your own runs') toast(why); return; } // softly: no clunk for a gesture
+  if (!fireItem('egg')) return;
+  store.eggTaps = (store.eggTaps ?? 0) + 1;
+  store.seen.eggTap = true; // they have done it: the hint goes for good
+  save();
+}
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
 addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1749,6 +1855,7 @@ addEventListener('keydown', (e) => {
   if ((e.key === 'Escape' || e.key === 'p' || e.key === 'P') && paused) { e.preventDefault(); resume(); return; }
   if (paused) return;
   if ((e.key === 'Escape' || e.key === 'p' || e.key === 'P') && playing()) { e.preventDefault(); pauseGame(); return; }
+  if (e.code === 'KeyE' && !duo && document.body.dataset.screen === 'play' && bagCount(store.bag, 'egg') > 0) { e.preventDefault(); if (!e.repeat) fireItem('egg'); return; } // the Golden egg, from the keyboard (a double tap on a screen)
   if (/^[1-9]$/.test(e.key) && !duo && document.body.dataset.screen === 'play') { const b = $('bag').children[+e.key - 1]; if (b && !e.repeat) { e.preventDefault(); fireItem(b.dataset.id); } return; } // the pocket, from the keyboard
   if (e.key === 'Escape' && document.body.dataset.screen !== 'play') { goHome(); return; }
   if (duo && document.body.dataset.screen === 'play') { if (document.activeElement instanceof HTMLButtonElement && document.body.classList.contains('picking')) return; const k = duoKey(e.code); if (k >= 0) { e.preventDefault(); if (!e.repeat) duo.press(k, stamp(e)); } return; }
@@ -5833,8 +5940,8 @@ function fillShop() {
   $('f-corn').lastChild.textContent = store.corn;
   const kit = $('f-kit');
   kit.replaceChildren();
-  for (const b of $('f-side').querySelectorAll('button')) { // the pocket's corner: right for right thumbs, left for left
-    const on = (store.pocketSide === 'left') === (b.dataset.side === 'left');
+  for (const b of $('f-side').querySelectorAll('button')) { // the pocket's corner: top left unless you pick top right
+    const on = (store.pocketSide === 'right') === (b.dataset.side === 'right');
     b.className = on ? 'sel' : '';
     b.setAttribute('aria-pressed', on);
     b.onclick = () => { if (on) return; store.pocketSide = b.dataset.side; sound.tap(); save(); fillShop(); };

@@ -488,28 +488,47 @@ body.spectating #score,body.spectating #under,body.spectating #trip,body.spectat
 #over .card{max-height:100%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain}
 #o-nums .num{font-size:clamp(54px,19vw,82px)}
 
-/* Your pocket (bag.js): the shop's power-ups, a slim rail of round buttons high on the outside edge, just under the
-   feathers (right-handed) or the chips (body.lefty, the shop's "Pocket on the left"). Not in the bottom corner: that is
-   where a thumb comes down to run, and run presses kept landing on buttons. The rail stops above the middle of the
-   screen, and main.js (bagTouch) fires a button only on a quick tap: a touch that stays down is a run press and goes to
-   the game, as does a touch hard on the heels of a tap on the game. main.js sets --bag-top and the height. */
-#bag{position:fixed;right:max(4px,env(safe-area-inset-right,0px));top:var(--bag-top,calc(var(--top) + 130px));max-height:40vh;scroll-snap-type:y mandatory;scroll-padding:8px 0;display:none;flex-direction:column;gap:9px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:8px 6px 8px 8px;z-index:3;touch-action:none}#bag::-webkit-scrollbar{display:none}
-body.lefty #bag{right:auto;left:max(4px,env(safe-area-inset-left,0px));padding:8px 8px 8px 6px}
-body[data-screen=play].bagged #bag{display:flex}
-body.paused #bag,body.film #bag,body.spectating #bag,body.paused #bag-hint,body.film #bag-hint{visibility:hidden}
-#bag button{position:relative;flex:none;scroll-snap-align:start;width:50px;height:50px;min-height:0;padding:0;margin:0;border:3px solid var(--ink);border-radius:50%;background:#fff;box-shadow:0 4px 0 var(--ink);display:grid;place-items:center;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:filter .2s,opacity .2s,transform .08s}
-#bag button svg{width:30px;height:30px;pointer-events:none}
+/* Your pocket (bag.js): the shop's power-ups, a cluster top left, just under the corn, round buttons two abreast. It sits
+   in #left's column, so the Rush clock, the fuse and a ride's corn push it down and the chips follow it (main.js
+   bagPlace sets its height: whole rows only, never lower than 56% of the screen, where thumbs come down to run). The
+   Golden egg is no button: a double tap anywhere fires it, so it is a chip that says so. The shop's "Pocket buttons: On
+   the right" (body.pocketr) puts the buttons top right instead, under the feathers. main.js (bagTouch) fires a button
+   only on a quick tap: a touch that stays down is a run press and goes to the game, as does a touch hard on the heels
+   of a tap on the game. Between the buttons a touch falls through to the game. */
+#bag{--bag-b:46px;display:none;grid-template-columns:repeat(2,var(--bag-b));grid-auto-rows:var(--bag-b);gap:10px 9px;overflow-y:auto;scroll-snap-type:y mandatory;scroll-padding:8px 0;overscroll-behavior:contain;scrollbar-width:none;padding:8px 8px 8px 0;margin:-3px -8px -8px 0;pointer-events:none;touch-action:none}#bag::-webkit-scrollbar{display:none}
+body.pocketr #bag{position:fixed;right:max(4px,env(safe-area-inset-right,0px));top:var(--bag-top,calc(var(--top) + 130px));margin:0;padding:8px 8px 8px 6px;z-index:3;direction:rtl}body.pocketr #bag button{direction:ltr}
+body[data-screen=play].bagged #bag{display:grid}
+body.paused #bag,body.film #bag,body.spectating #bag,body.paused #bag-hint,body.film #bag-hint,body.paused #egg-hint,body.film #egg-hint{visibility:hidden}
+#bag button{position:relative;scroll-snap-align:start;width:var(--bag-b);height:var(--bag-b);min-height:0;padding:0;margin:0;border:3px solid var(--ink);border-radius:50%;background:#fff;box-shadow:0 4px 0 var(--ink);display:grid;place-items:center;pointer-events:auto;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:filter .2s,opacity .2s,transform .08s}
+#bag button svg{width:28px;height:28px;pointer-events:none}
 #bag button b{position:absolute;right:-6px;bottom:-5px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--ink);color:#fff;font:400 12px/20px "Titan One",sans-serif;pointer-events:none}
 #bag button i{display:none;position:absolute;left:50%;top:-8px;transform:translateX(-50%);padding:1px 5px 0;border-radius:7px;background:var(--corn);color:var(--ink);border:2px solid var(--ink);font:400 10px/1.2 "Titan One",sans-serif;font-style:normal;letter-spacing:.04em;pointer-events:none}#bag.new button i{display:block}
 #bag button.down:not(.no){transform:translateY(4px);box-shadow:0 0 0 var(--ink);background:#fff3c4}
 #bag button.no{filter:grayscale(1);opacity:.5;box-shadow:0 1px 0 var(--ink)}
 #bag button.fired{animation:bagpop .45s cubic-bezier(.3,1.7,.5,1)}#bag button.nope{animation:rattle .3s}
 @keyframes bagpop{0%{transform:scale(1)}35%{transform:scale(1.32);background:var(--corn)}100%{transform:scale(1)}}
-#bag-hint{position:fixed;right:70px;top:var(--bag-top,130px);max-width:min(176px,calc(100vw - 100px));margin:0;padding:7px 10px 6px;border-radius:11px;background:var(--ink);color:#fff;font:700 14px/1.15 "Baloo 2",system-ui,sans-serif;pointer-events:none;z-index:3;animation:hintside 1.6s ease-in-out infinite}
-#bag-hint::before{content:"";position:absolute;left:100%;top:16px;border:8px solid transparent;border-left-color:var(--ink)}#bag-hint[hidden],body:not(.bagged) #bag-hint,body:not([data-screen=play]) #bag-hint{display:none}
-body.lefty #bag-hint{right:auto;left:70px;animation-name:hintsidel}body.lefty #bag-hint::before{left:auto;right:100%;border-left-color:transparent;border-right-color:var(--ink)}
+/* More kinds than fit: a tab under the buttons, as wide as them, pages through (a swipe can't: a button fires on touch). */
+#bag-more{width:calc(var(--bag-w,101px));min-height:0;height:26px;padding:0;margin:-3px 0 0;border:3px solid var(--ink);border-radius:13px;background:var(--corn);color:var(--ink);font:400 14px/1 "Titan One",sans-serif;box-shadow:0 3px 0 var(--ink);pointer-events:auto;touch-action:none}
+body.pocketr #bag-more{position:fixed;right:max(12px,calc(env(safe-area-inset-right,0px) + 8px));margin:0;z-index:6}
+#bag-more[hidden],body:not([data-screen=play]) #bag-more,body:not(.bagged) #bag-more,body.paused #bag-more,body.film #bag-more,body.spectating #bag-more{display:none}
+/* The Golden egg: a gold chip, how many you carry, and what to do. Not a button: a touch on it is the game's too. */
+#egg-chip{position:relative;display:flex;align-items:center;gap:2px;width:var(--bag-w,101px);height:30px;padding:0 4px 0 3px;border:2.5px solid var(--ink);border-radius:15px;background:linear-gradient(#ffe88f,#ffcf1f);color:var(--ink);box-shadow:0 3px 0 var(--ink);white-space:nowrap;pointer-events:none}
+#egg-chip svg{width:24px;height:24px;flex:none}
+#egg-chip b{position:absolute;left:15px;bottom:-7px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:var(--ink);color:#fff;font:400 11px/18px "Titan One",sans-serif;text-align:center}
+#egg-chip i{flex:1;text-align:center;font:700 13px/1 "Baloo 2",system-ui,sans-serif;font-style:normal;letter-spacing:-.01em}
+body.pocketr #egg-chip{position:fixed;right:max(12px,calc(env(safe-area-inset-right,0px) + 8px));top:var(--egg-top,130px);z-index:3}
+#egg-chip[hidden],body:not([data-screen=play]) #egg-chip{display:none}
+#egg-chip.on{background:#fff;box-shadow:0 0 0 2px var(--corn),0 3px 0 var(--ink)}
+#egg-chip.fired{animation:eggpop .5s cubic-bezier(.3,1.7,.5,1)}#egg-chip.nope{animation:rattle .3s}
+@keyframes eggpop{0%{transform:scale(1)}30%{transform:scale(1.22) rotate(-6deg);filter:drop-shadow(0 0 10px #ffcf1f)}60%{transform:scale(1.1) rotate(5deg)}100%{transform:none}}
+/* The first runs say what to do, beside what they mean: main.js bagPlace puts them clear of the score and the dots. */
+#bag-hint,#egg-hint{position:fixed;left:var(--hint-x,130px);top:var(--hint-y,130px);max-width:min(176px,calc(100vw - var(--hint-x,130px) - 12px));margin:0;padding:7px 10px 6px;border-radius:11px;background:var(--ink);color:#fff;font:700 14px/1.15 "Baloo 2",system-ui,sans-serif;pointer-events:none;z-index:3;animation:hintsidel 1.6s ease-in-out infinite}
+#bag-hint::before,#egg-hint::before{content:"";position:absolute;right:100%;top:var(--hint-a,12px);border:8px solid transparent;border-right-color:var(--ink)}
+#egg-hint{background:#5a3a00;box-shadow:0 0 0 2px var(--corn)}#egg-hint::before{border-right-color:#5a3a00}
+#bag-hint[hidden],body:not(.bagged) #bag-hint,body:not([data-screen=play]) #bag-hint,#egg-hint[hidden],body:not([data-screen=play]) #egg-hint{display:none}
+body.pocketr #bag-hint,body.pocketr #egg-hint{left:auto;right:var(--hint-r,70px);max-width:min(176px,calc(100vw - 100px));animation-name:hintside}body.pocketr #bag-hint::before,body.pocketr #egg-hint::before{right:auto;left:100%;border-right-color:transparent;border-left-color:var(--ink)}body.pocketr #egg-hint::before{border-left-color:#5a3a00}
 @keyframes hintside{50%{transform:translateX(4px)}}@keyframes hintsidel{50%{transform:translateX(-4px)}}@keyframes hintup{50%{transform:translateY(-4px)}}
-@media (max-height:720px){#bag{gap:8px}#bag button{width:46px;height:46px}#bag button svg{width:28px;height:28px}#bag-hint{right:64px}body.lefty #bag-hint{left:64px}}
+@media (max-height:720px){#bag{--bag-b:44px;gap:9px 8px}#bag button svg{width:26px;height:26px}#egg-chip{height:28px}#egg-chip svg{width:21px;height:21px}#egg-chip i{font-size:12px}#egg-chip b{left:12px}}
 /* Double jumps: the +2 that flies up by the big number, the ×2 chip, and the end card's "(6 doubled)". */
 #hud{--twice:#ff8fd0}
 #twice{position:absolute;left:calc(50% + 46px);top:6px;font:400 34px/1 "Titan One",sans-serif;color:var(--twice);text-shadow:var(--line);opacity:0;pointer-events:none}
@@ -518,7 +537,7 @@ body.lefty #bag-hint{right:auto;left:70px;animation-name:hintsidel}body.lefty #b
 /* AUTO or TAP on a power-up chip: does it work by itself, or do you tap? (powerups.js how) */
 #kit .live.pw{position:relative}#kit:has(.how){row-gap:10px;padding-top:3px}#kit .live .how{position:absolute;right:-5px;top:-7px;padding:1px 4px 0;border-radius:6px;background:#fff;color:var(--ink);border:1.5px solid var(--ink);font:400 9px/1.15 "Titan One",sans-serif;font-style:normal;letter-spacing:.03em;text-shadow:none;pointer-events:none}#kit .live .how.tap{background:var(--corn)}
 #o-nums .twice{color:#f0479b;font-weight:700;text-transform:none;letter-spacing:0}
-@media (prefers-reduced-motion:reduce){#bag button.fired,#bag-hint,#twice.show{animation:none}}
+@media (prefers-reduced-motion:reduce){#bag button.fired,#bag-hint,#egg-hint,#egg-chip.fired,#twice.show{animation:none}}
 #f-kit .kit-row{position:relative;display:flex;min-width:0}#f-kit .kit-row>button:first-child{flex:1;min-width:0}
 #f-kit .kit-row:last-child:nth-child(odd){grid-column:1/-1}
 #f-kit .have{position:absolute;left:8px;top:8px;min-width:24px;height:24px;padding:0 6px;border-radius:12px;background:var(--ink);color:#fff;font:400 14px/24px "Titan One",sans-serif;font-style:normal}
@@ -537,7 +556,3 @@ body.lefty #bag-hint{right:auto;left:70px;animation-name:hintsidel}body.lefty #b
 @keyframes rc-done{40%{transform:scale(1.25)}}
 #ride-count small{max-width:128px;font:700 14px/1.2 "Baloo 2",system-ui,sans-serif;color:#fff;text-shadow:var(--line)}#ride-count small:empty{display:none}
 #banner.perfect{color:var(--corn);top:27%}#banner.perfect.show{animation-duration:2.4s}
-#bag-more{position:fixed;right:max(4px,env(safe-area-inset-right,0px));width:62px;min-height:0;height:28px;padding:0;margin:0;border:3px solid var(--ink);border-radius:14px;background:var(--corn);color:var(--ink);font:400 14px/1 "Titan One",sans-serif;box-shadow:0 3px 0 var(--ink);z-index:6;touch-action:none}
-#bag-more[hidden],body:not([data-screen=play]) #bag-more,body:not(.bagged) #bag-more,body.paused #bag-more,body.film #bag-more,body.spectating #bag-more{display:none}
-body.lefty #bag-more{right:auto;left:max(4px,env(safe-area-inset-left,0px))}
-@media (max-height:720px){#bag-more{width:58px}}

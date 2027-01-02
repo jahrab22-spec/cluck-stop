@@ -253,6 +253,7 @@ export const sound = {
   /** A power-up out of your pocket: a soft low whoomp and two warm notes. */
   fire: run(() => { tone({ type: 'triangle', f: 120, f2: 300, a: 0.01, d: 0.2, v: 0.32, filter: ['lowpass', 800, 0.8] }); hiss({ f: 300, f2: 900, q: 0.7, a: 0.04, d: 0.18, v: 0.12 }); [0, 4].forEach((s, i) => chime(s, 0.07 + i * 0.08, 0.36)); }),
   /** A doubled jump: two low notes, one after the other, so you hear the "two". */
+  hatch: run(() => { [0, 0.08].forEach((t) => tone({ type: 'triangle', f: 230, f2: 140, t, a: 0.004, d: 0.07, v: 0.26, filter: ['lowpass', 800, 0.7] })); hiss({ f: 600, f2: 300, q: 0.8, t: 0.02, a: 0.004, d: 0.1, v: 0.12, type: 'lowpass' }); [0, 2, 4].forEach((s, i) => chime(s, 0.18 + i * 0.08, 0.34)); }), // the Golden egg: a soft tock-tock of a crack, then three low notes
   twice: run(() => { [2, 2].forEach((s, i) => chime(s + i * 2, i * 0.11, 0.38)); }),
   grow: run((t0 = 0) => { [48, 55, 60, 67].forEach((n, i) => tone({ type: 'sawtooth', f: midi(n), f2: midi(n + 5), t: t0 + i * 0.07, d: 0.16, v: 0.2, filter: ['lowpass', 1400, 2] })); cluck(0.5, t0 + 0.3, 0.22, 0.6); }),
   /** Swallowing the capsule: glug, glug, then it fizzes. */
